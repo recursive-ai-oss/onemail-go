@@ -162,7 +162,10 @@ func compose(orig item.Item, v verb, opts []Option) (*Result, error) {
 // conversation.
 func (c *composer) thread(orig item.Item, v verb, stripped string, h *headers) error {
 	// Outlook gives a forward of its own items the threading of a reply.
-	_, outlook := orig.(*mapi.Message)
+	// Whatever holds an Outlook item, it has a recipient table.
+	_, outlook := orig.(interface {
+		RecipientTable() ([]*mapi.Recipient, error)
+	})
 	index := orig.ConversationIndex()
 	threads := outlook || len(index) > 0
 

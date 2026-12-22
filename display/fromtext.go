@@ -22,7 +22,9 @@ func FromFlowed(delSp bool) FromTextOption {
 // FromText writes plain text as HTML: a blank line ends a paragraph, a line end
 // is a <br>, each leading ">" is one level of quotation (at most 32), leading
 // and repeated spaces are kept, and web and mail addresses become links.
-// Control characters are removed. The result is safe to show: all of the text
+// Control characters are removed, and in the text of a link so that it cannot
+// pose as another, invisible characters and direction overrides are
+// percent-encoded. The result is safe to show: all of the text
 // is escaped. It has no limits of its own; its size is linear in the text's.
 func FromText(text string, opts ...FromTextOption) string {
 	var o fromTextOptions
@@ -130,7 +132,7 @@ func appendRich(b []byte, line string) []byte {
 			href = "http://" + href
 		}
 		b = appendAttr(append(b, "<a"...), "href", href)
-		b = append(appendText(append(b, '>'), seg.text), "</a>"...)
+		b = append(appendText(append(b, '>'), showURL(seg.text)), "</a>"...)
 		space = false
 	}
 	return b

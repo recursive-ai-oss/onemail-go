@@ -177,7 +177,7 @@ func appendHeader(b []byte, it item.Item) []byte {
 			if i > 0 {
 				w.WriteString(", ")
 			}
-			name, addr := clip(a.Name, 200), clip(a.Addr, 320)
+			name, addr := clip(a.Name, 200), showURL(clip(a.Addr, 320))
 			switch {
 			case name == "":
 				w.WriteString(addr)
@@ -432,8 +432,13 @@ func (s *sanitizer) plain(body Body) {
 			s.out = append(s.out, "<div><br></div>"...)
 			return true
 		}
+		start := len(s.out)
 		s.out = append(s.out, "<div>"...)
 		for _, seg := range findLinks(text, []string{"http://", "https://"}, false) {
+			if len(s.out) > s.o.limits.MaxOutput {
+				break
+			}
+			mark := len(s.out)
 			if seg.link {
 				if u, form := classify(seg.text); form == urlRemote {
 					if target, ok := s.remote(u, KindLink, "text"); ok {
@@ -442,15 +447,21 @@ func (s *sanitizer) plain(body Body) {
 						if !s.o.sameWindow {
 							s.out = append(s.out, ` target="_blank"`...)
 						}
-						s.out = append(appendText(append(s.out, '>'), seg.text), "</a>"...)
+						s.out = append(appendText(append(s.out, '>'), showURL(seg.text)), "</a>"...)
+						s.fits(mark)
 						continue
 					}
 				}
 			}
 			s.out = appendText(s.out, seg.text)
+			s.fits(mark)
 		}
-		s.out = append(s.out, "</div>"...)
-		return true
+		if s.stop && len(s.out) == start+len("<div>") {
+			s.out = s.out[:start]
+		} else {
+			s.out = append(s.out, "</div>"...)
+		}
+		return !s.stop
 	}
 	if body.Flowed {
 		for _, p := range ParseFlowed(text, body.DelSp) {
