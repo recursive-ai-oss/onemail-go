@@ -137,9 +137,9 @@ func sameValue(a *mapi.Object, p mapi.Property, b *mapi.Object, q mapi.Property)
 // merge adds what a TNEF stream says to the message built from the header.
 func (im *importer) merge(out *mapi.Message, t tnefPart, path string, mimeHTML bool) error {
 	m := t.file.Message()
-	im.mime("Content-Type", path, item.LossInternal, "tnef-part-unpacked", "the content is in the item")
+	im.mime("Content-Type", path, item.LossInternal, CodeTNEFPartUnpacked, "the content is in the item")
 	if t.trailingCRLF {
-		im.mime("Content-Type", path, item.LossInternal, "tnef-trailing-cr-lf-ignored", "a line break follows the stream")
+		im.mime("Content-Type", path, item.LossInternal, CodeTNEFTrailingCRLFIgnored, "a line break follows the stream")
 	}
 
 	// The stream's 8-bit strings keep its code page. A second stream with
@@ -177,7 +177,7 @@ func (im *importer) merge(out *mapi.Message, t tnefPart, path string, mimeHTML b
 			ours := text1(out, mapi.PidTagMessageClass)
 			if class != "" && ours == "IPM.Note" && !strings.EqualFold(class, ours) {
 				replace[k] = p
-				im.mime("Content-Type", path, item.LossInternal, "tnef-message-class-used", "the stream says what the item is")
+				im.mime("Content-Type", path, item.LossInternal, CodeTNEFMessageClassUsed, "the stream says what the item is")
 			}
 			continue
 		case k == mapi.Key(mapi.PidTagNativeBody) || k == mapi.Key(mapi.PidTagInternetCodepage):
@@ -190,7 +190,7 @@ func (im *importer) merge(out *mapi.Message, t tnefPart, path string, mimeHTML b
 			add = append(add, p)
 		} else if !have || !sameValue(&m.Object, p, &out.Object, before) {
 			im.r.Add(item.Loss{Family: item.FamilyMAPI, Name: lossName(k, &p), Path: path, Kind: item.LossOverridden,
-				Code: "tnef-property-ignored", Reason: "the header fields take precedence"})
+				Code: CodeTNEFPropertyIgnored, Reason: "the header fields take precedence"})
 		}
 	}
 	unicode := func(p mapi.Property) mapi.Property {
@@ -246,7 +246,7 @@ func (im *importer) merge(out *mapi.Message, t tnefPart, path string, mimeHTML b
 	for _, r := range theirs {
 		if !known[address(r)] {
 			im.r.Add(item.Loss{Family: item.FamilyMAPI, Name: "PidTagEmailAddress", Path: at(path, "recipient"), Kind: item.LossDropped,
-				Code: "tnef-recipient-ignored", Reason: "the header names the recipients"})
+				Code: CodeTNEFRecipientIgnored, Reason: "the header names the recipients"})
 		}
 	}
 	return nil
