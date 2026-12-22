@@ -77,6 +77,10 @@ func WithAutoCommit(rows int) EditOption {
 // that returns an error has changed nothing, unless it was the automatic commit
 // after it that failed.
 //
+// So that memory stays bounded, an Editor also commits by itself at the end of
+// an operation when 20,000 changes of table rows are waiting: see
+// [WithAutoCommit] for a change that has to be all or nothing.
+//
 // Search folders' results and the search queues are not maintained. An Editor
 // is not safe for concurrent use.
 type Editor struct {
