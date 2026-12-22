@@ -108,7 +108,9 @@ func TestMessages(t *testing.T) {
 
 func TestMutualAuthentication(t *testing.T) {
 	k := newKDC(t)
-	client := k.client(t, "secret")
+	// A clock that stands still, as a coarse one does between two ticks.
+	now := time.Now()
+	client := k.client(t, "secret", WithClock(func() time.Time { return now }))
 	start := func(spnego bool) (*Context, []byte) {
 		at := target
 		at.SPNEGO = spnego

@@ -165,7 +165,7 @@ func mechTypes() []byte { return sequence(oidKerberos) }
 func gssFrame(oid, inner []byte) []byte { return application(0, append(slices.Clone(oid), inner...)) }
 
 func (g *Context) first() ([]byte, error) {
-	a := newAuthenticator(g.cred.Client, g.client.o.now().Add(g.client.clockOffset()))
+	a := newAuthenticator(g.cred.Client, g.client.authTime())
 	// RFC 4121 section 4.1.1: length of the channel bindings, the bindings
 	// (none) and the flags, little-endian.
 	sum := make([]byte, 24)
@@ -480,10 +480,24 @@ func (g *Context) verify(message, token []byte) error {
 	return nil
 }
 
-func (c *Client) clockOffset() (d time.Duration) {
+func (c *Client) authTime() time.Time {
 	c.lock <- struct{}{}
 	defer func() { <-c.lock }()
-	return c.offset
+	return c.freshTime()
+}
+
+// freshTime is the time for an authenticator, at least a microsecond after the
+// last one. A server's reply proves itself by repeating it, so two that are
+// equal, which a coarse clock gives, would let the reply to one answer the
+// other (RFC 4120 section 5.5.1). The caller holds c.lock.
+func (c *Client) freshTime() time.Time {
+	now := c.now().Truncate(time.Microsecond)
+	// A clock that was set back starts again.
+	if d := c.stamp.Sub(now); d >= 0 && d < time.Second {
+		now = c.stamp.Add(time.Microsecond)
+	}
+	c.stamp = now
+	return now
 }
 
 func (c *Client) discard(server Principal) {

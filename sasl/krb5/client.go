@@ -25,7 +25,8 @@ type Client struct {
 	lock    chan struct{} // guards what follows
 	offset  time.Duration // of the key distribution centre's clock
 	tickets []Credential
-	home    string // realm of the ticket-granting ticket
+	home    string    // realm of the ticket-granting ticket
+	stamp   time.Time // of the last authenticator
 }
 
 func newClient(opts []Option) *Client {
@@ -508,7 +509,7 @@ func (c *Client) tgsExchange(ctx context.Context, tgt *Credential, service Princ
 		body := kdcBody{options: optForwardable | optCanonicalize, realm: service.Realm, server: service,
 			till: c.now().Add(ticketLifetime), nonce: nonce(), etypes: types}
 		encoded := body.encode()
-		a := newAuthenticator(tgt.Client, c.now())
+		a := newAuthenticator(tgt.Client, c.freshTime())
 		a.sumType, a.checksum, err = checksumFor(tgt.Key, usageTGSChecksum, encoded)
 		if err != nil {
 			return nil, err
