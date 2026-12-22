@@ -378,3 +378,31 @@ func TestOutlookUnreadableSender(t *testing.T) {
 		}
 	}
 }
+
+// RSA signs with RSASSA-PSS unless v1.5 is asked for by name.
+func TestRSASignatureForm(t *testing.T) {
+	p := pki()
+	const rsaV15, rsaPSS, ecdsaSHA256 = "1.2.840.113549.1.1.1", "1.2.840.113549.1.1.10", "1.2.840.10045.4.3.2"
+	asked := p.alice.signer()
+	asked.PSS = true
+	for name, c := range map[string]struct {
+		signer cms.Signer
+		opts   []smime.SignOption
+		want   string
+	}{
+		"default":            {p.alice.signer(), nil, rsaPSS},
+		"v1.5":               {p.alice.signer(), []smime.SignOption{smime.WithPKCS1v15Signatures()}, rsaV15},
+		"PSS on the signer":  {asked, []smime.SignOption{smime.WithPKCS1v15Signatures()}, rsaPSS},
+		"elliptic curve key": {p.mallory.signer(), nil, ecdsaSHA256},
+	} {
+		m, err := smime.Sign(parse(t, plain), []cms.Signer{c.signer}, c.opts...)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		r := open(t, text(t, m))
+		if len(r.Signers) != 1 || !r.Signers[0].SignatureValid || r.Signers[0].Algorithm.String() != c.want ||
+			r.Signers[0].DigestAlgorithm.String() != "2.16.840.1.101.3.4.2.1" {
+			t.Errorf("%s: %v", name, r.Signers[0].Algorithm)
+		}
+	}
+}

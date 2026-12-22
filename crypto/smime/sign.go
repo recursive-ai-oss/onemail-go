@@ -25,6 +25,7 @@ type signConfig struct {
 	certs           []*x509.Certificate
 	noCapabilities  bool
 	noKeyPreference bool
+	pkcs1v15        bool
 	signingTime     time.Time
 	boundary        string
 	policy          *policy.Policy
@@ -37,6 +38,17 @@ type SignOption func(*signConfig)
 // which mail gateways cannot damage but only S/MIME readers can show. The
 // default is multipart/signed.
 func Opaque() SignOption { return func(c *signConfig) { c.opaque = true } }
+
+// WithPKCS1v15Signatures makes RSA signers sign with RSA PKCS #1 v1.5 and
+// SHA-256 (or the signer's digest) in place of RSASSA-PSS. Use it when a
+// recipient cannot verify RSASSA-PSS (RFC 8551 section 2.2 requires readers to
+// verify v1.5 and only recommends PSS), or when a signing key held
+// in a token or service cannot make PSS signatures. What it gives up is the
+// security proof of PSS and its salt: v1.5 signatures are not broken, but have
+// no such proof, and verifiers that check their padding carelessly have been
+// forged against. A signer with [cms.Signer.PSS] set, or with an
+// RSASSA-PSS key, still signs with PSS.
+func WithPKCS1v15Signatures() SignOption { return func(c *signConfig) { c.pkcs1v15 = true } }
 
 // WithExtraCertificates carries further certificates, such as the
 // intermediates a reader needs to build a chain.
@@ -74,7 +86,9 @@ func WithSigningPolicy(p *policy.Policy) SignOption { return func(c *signConfig)
 // Bcc and Resent-Bcc fields are left out of the new message, and of the message
 // inside a message/rfc822 entity. Take the envelope recipients from m.
 //
-// Each signer needs a certificate and its key. Unless a signer already has
+// Each signer needs a certificate and its key. An RSA signer signs with
+// RSASSA-PSS, whatever [cms.Signer.PSS] says, unless
+// [WithPKCS1v15Signatures] is given. Unless a signer already has
 // them, or signs without signed attributes, the SMIMECapabilities and, when
 // its certificate can receive encrypted mail, the encryption key preference
 // attributes are added (RFC 8551 section 2.5).
@@ -94,6 +108,11 @@ func Sign(m *eml.Message, signers []cms.Signer, opts ...SignOption) (*eml.Messag
 	for i := range signers {
 		if signers[i].Certificate == nil {
 			return nil, errors.New("smime: a signer has no certificate")
+		}
+		// A false PSS field cannot say whether v1.5 was wanted, so it is asked
+		// for by name instead.
+		if _, isRSA := signers[i].Certificate.PublicKey.(*rsa.PublicKey); isRSA && !cfg.pkcs1v15 {
+			signers[i].PSS = true
 		}
 		if err := addAttributes(&signers[i], cfg); err != nil {
 			return nil, err
