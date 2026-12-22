@@ -22,6 +22,7 @@ var extensionTypes = map[string]string{
 	"htm":  "text/html",
 	"html": "text/html",
 	"json": "application/json",
+	"xml":  "application/xml",
 	"ics":  "text/calendar",
 	"vcf":  "text/vcard",
 	"eml":  "message/rfc822",

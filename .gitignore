@@ -20,6 +20,9 @@
 !/maildir/
 !/emlx/
 !/charset/
+!/contentline/
+!/calendar/
+!/contact/
 !/dkim/
 !/rtf/
 !/pst/

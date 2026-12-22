@@ -1,0 +1,372 @@
+package calendar
+
+import (
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	cl "recursiveai.org/go/onemail/contentline"
+	"recursiveai.org/go/onemail/item"
+)
+
+// ZoneSource says where a [Zone] came from.
+type ZoneSource string
+
+// The sources.
+const (
+	ZoneVTimeZone ZoneSource = "vtimezone"
+	ZoneUTC       ZoneSource = "utc"
+	ZoneIANA      ZoneSource = "iana"
+	ZoneWindows   ZoneSource = "windows-name"
+)
+
+// LocalState says how a wall-clock time maps to an instant in a zone.
+type LocalState uint8
+
+// The states.
+const (
+	// LocalUnique is a time that happens once.
+	LocalUnique LocalState = iota
+	// LocalSkipped is a time clocks jump over.
+	LocalSkipped
+	// LocalAmbiguous is a time that happens twice.
+	LocalAmbiguous
+)
+
+// String returns "unique", "skipped" or "ambiguous".
+func (s LocalState) String() string {
+	switch s {
+	case LocalSkipped:
+		return "skipped"
+	case LocalAmbiguous:
+		return "ambiguous"
+	}
+	return "unique"
+}
+
+// Zone is a resolved time zone. A Zone from a VTIMEZONE is not safe for
+// concurrent use.
+type Zone struct {
+	// ID is the IANA name for a zone from the database, the TZID for one from
+	// a file.
+	ID     string
+	Source ZoneSource
+	loc    *time.Location
+	file   *fileZone
+}
+
+func (z *Zone) offsetAt(instant int64) int64 {
+	if z.file != nil {
+		return z.file.offsetAt(instant)
+	}
+	_, o := time.Unix(instant, 0).In(z.loc).Zone()
+	return int64(o)
+}
+
+const day = 24 * 60 * 60
+
+// resolve maps a wall-clock time, in seconds as if UTC, to an instant. gap is
+// the length of the jump over a skipped time.
+func (z *Zone) resolve(wall int64) (instant int64, state LocalState, gap int64) {
+	before, after := z.offsetAt(wall-day), z.offsetAt(wall+day)
+	var found []int64
+	for _, o := range [3]int64{before, after, z.offsetAt(wall)} {
+		if t := wall - o; z.offsetAt(t) == o && !slices.Contains(found, t) {
+			found = append(found, t)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return wall - before, LocalSkipped, max(after-before, 0)
+	case 1:
+		return found[0], LocalUnique, 0
+	}
+	return slices.Min(found), LocalAmbiguous, 0
+}
+
+// UTC returns the instant of a wall-clock time, given as the date and time
+// fields of wall. A skipped time is read with the offset from before the
+// jump; of a repeated time the first is taken (RFC 5545 section 3.3.5).
+func (z *Zone) UTC(wall time.Time) (time.Time, LocalState) {
+	y, m, d := wall.Date()
+	h, mi, s := wall.Clock()
+	t, state, _ := z.resolve(time.Date(y, m, d, h, mi, s, 0, time.UTC).Unix())
+	return time.Unix(t, 0).UTC(), state
+}
+
+// Offset returns the offset from UTC at an instant.
+func (z *Zone) Offset(instant time.Time) time.Duration {
+	return time.Duration(z.offsetAt(instant.Unix())) * time.Second
+}
+
+// Local returns the wall-clock time of an instant, held in time.UTC.
+func (z *Zone) Local(instant time.Time) time.Time {
+	return instant.UTC().Add(z.Offset(instant))
+}
+
+// Zones resolves TZID values against a calendar's VTIMEZONEs, the zone
+// database and Windows names, as the package documentation says. It is not
+// safe for concurrent use.
+type Zones struct {
+	cfg     config
+	defined map[string]*cl.Component
+	order   []string
+	cache   map[string]*Zone
+	report  report
+}
+
+// NewZones returns a resolver with no file zones.
+func NewZones(opts ...Option) *Zones { return newZones(nil, newConfig(opts)) }
+
+// Zones returns a resolver for the calendar's TZIDs. Without options the
+// resolver is made once and shared, so it sees no later VTIMEZONE edits and
+// is not safe for concurrent use.
+func (c *Calendar) Zones(opts ...Option) *Zones {
+	if len(opts) > 0 {
+		return newZones(c, newConfig(opts))
+	}
+	if c.zones == nil {
+		c.zones = newZones(c, newConfig(nil))
+	}
+	return c.zones
+}
+
+func newZones(c *Calendar, cfg config) *Zones {
+	z := &Zones{cfg: cfg, defined: map[string]*cl.Component{}, cache: map[string]*Zone{}}
+	if c != nil {
+		for _, v := range c.all("VTIMEZONE") {
+			id := v.TimeZoneID()
+			if _, ok := z.defined[id]; !ok && id != "" {
+				z.defined[id] = v.Component
+				z.order = append(z.order, id)
+			}
+		}
+	}
+	return z
+}
+
+// Defined returns the TZIDs the file defines.
+func (z *Zones) Defined() []string { return slices.Clone(z.order) }
+
+// Defects returns what resolving has guessed or could not find.
+func (z *Zones) Defects() []item.Defect { return slices.Clone(z.report.list) }
+
+// Resolve finds the zone a TZID names, and false when there is none.
+func (z *Zones) Resolve(tzid string) (*Zone, bool) {
+	zone, seen := z.cache[tzid]
+	if !seen {
+		zone = z.find(tzid)
+		if zone == nil {
+			z.report.add(DefectUnknownTimeZone, -1)
+		}
+		z.cache[tzid] = zone
+	}
+	return zone, zone != nil
+}
+
+var utcNames = []string{"UTC", "Etc/UTC", "GMT", "Etc/GMT", "Z", "Zulu", "Etc/Zulu", "UCT", "Etc/UCT", "Universal", "Etc/Universal", "Greenwich", "Etc/Greenwich"}
+
+func utcName(s string) bool {
+	return slices.ContainsFunc(utcNames, func(n string) bool { return strings.EqualFold(n, s) })
+}
+
+func (z *Zones) find(tzid string) *Zone {
+	if v := z.defined[tzid]; v != nil {
+		if f := newFileZone(v); f != nil {
+			return &Zone{ID: tzid, Source: ZoneVTimeZone, file: f}
+		}
+		z.report.add(DefectInvalidTimeZone, v.Offset())
+		if p := v.Property("TZID-ALIAS-OF"); p != nil {
+			if zone := z.named(p.Text()); zone != nil {
+				return zone
+			}
+		}
+	}
+	return z.named(tzid)
+}
+
+func (z *Zones) named(name string) *Zone {
+	if utcName(name) {
+		return &Zone{ID: "UTC", Source: ZoneUTC, loc: time.UTC}
+	}
+	if z.cfg.noDatabase {
+		return nil
+	}
+	if !z.cfg.noWindowsIDs {
+		if iana, ok := IANAZone(name); ok {
+			if loc := load(iana); loc != nil {
+				z.report.add(DefectAmbiguousWindowsZone, -1)
+				return &Zone{ID: iana, Source: ZoneWindows, loc: loc}
+			}
+		}
+	}
+	if loc := load(name); loc != nil {
+		return &Zone{ID: name, Source: ZoneIANA, loc: loc}
+	}
+	// Some producers prefix the name, as in
+	// "/softwarestudio.org/Olson_20011030_5/America/New_York".
+	if strings.HasPrefix(name, "/") {
+		parts := strings.Split(name[1:], "/")
+		for n := min(3, len(parts)); n > 0; n-- {
+			tail := strings.Join(parts[len(parts)-n:], "/")
+			if loc := load(tail); loc != nil {
+				z.report.add(DefectAmbiguousZoneName, -1)
+				return &Zone{ID: tail, Source: ZoneIANA, loc: loc}
+			}
+		}
+	}
+	return nil
+}
+
+// load reads a zone of the database. Names that would reach the machine's own
+// settings, and anything that is not shaped like a zone name, are refused.
+func load(name string) *time.Location {
+	if name == "" || len(name) > 64 || name[0] == '/' || name[0] == '.' || strings.Contains(name, "..") ||
+		strings.EqualFold(name, "local") || strings.EqualFold(name, "localtime") || strings.EqualFold(name, "posixrules") ||
+		strings.HasPrefix(name, "posix/") || strings.HasPrefix(name, "right/") {
+		return nil
+	}
+	for _, c := range []byte(name) {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("_+-/", c) >= 0) {
+			return nil
+		}
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		return nil
+	}
+	return loc
+}
+
+// IANAZone returns the IANA zone CLDR gives a Windows zone name for its
+// default territory, compared without letter case.
+func IANAZone(windows string) (string, bool) {
+	for _, z := range windowsZones {
+		if strings.EqualFold(z.windows, windows) {
+			return z.iana, true
+		}
+	}
+	return "", false
+}
+
+// fileZone is a VTIMEZONE: observances, each a set of onsets.
+type fileZone struct{ observances []*observance }
+
+type observance struct {
+	from, to int64
+	fixed    []int64 // onsets from DTSTART and RDATE, sorted
+	rules    []*onsetRule
+}
+
+type onsetRule struct {
+	gen    ruleGen
+	onsets []int64
+	until  int64
+	count  int
+	done   bool
+}
+
+// Bounds on the work a VTIMEZONE can ask for: yearly changes from 1601 to
+// 9999 are fewer than maxOnsets.
+const (
+	maxObservances = 500
+	maxZoneRules   = 100
+	maxOnsets      = 20_000
+	maxZoneEmpty   = 2000
+)
+
+func newFileZone(v *cl.Component) *fileZone {
+	f := &fileZone{}
+	rules := 0
+	for _, x := range v.Components("") {
+		if !x.Is("STANDARD") && !x.Is("DAYLIGHT") || len(f.observances) >= maxObservances {
+			continue
+		}
+		c := &Component{Component: x}
+		start := c.Start()
+		from, ok1 := c.OffsetFrom()
+		to, ok2 := c.OffsetTo()
+		if start.IsZero() || !ok1 || !ok2 {
+			continue
+		}
+		o := &observance{from: int64(from.Total()), to: int64(to.Total())}
+		first := start.Wall.Unix()
+		o.fixed = []int64{first - o.from}
+		for _, d := range c.Dates() {
+			o.fixed = append(o.fixed, d.Wall.Unix()-o.from)
+		}
+		slices.Sort(o.fixed)
+		for _, p := range x.Properties("RRULE") {
+			r, ok := cl.ParseRule(p.Value(), "")
+			if !ok || rules >= maxZoneRules {
+				continue
+			}
+			rules++
+			or := &onsetRule{gen: newRuleGen(r, first, false, maxZoneEmpty), until: maxSecond, count: r.Count}
+			if u := r.Until; !u.IsZero() {
+				or.until = u.Wall.Unix()
+				if u.Kind != cl.TimeUTC {
+					or.until -= o.from
+				}
+				if u.Kind == cl.TimeDate {
+					or.until += day - 1
+				}
+			}
+			o.rules = append(o.rules, or)
+		}
+		f.observances = append(f.observances, o)
+	}
+	if len(f.observances) == 0 {
+		return nil
+	}
+	return f
+}
+
+// last returns the latest onset at or before t.
+func last(list []int64, t int64) (int64, bool) {
+	i := sort.Search(len(list), func(i int) bool { return list[i] > t })
+	if i == 0 {
+		return 0, false
+	}
+	return list[i-1], true
+}
+
+func (f *fileZone) offsetAt(t int64) int64 {
+	best, offset, found := int64(0), int64(0), false
+	first, firstFrom := int64(0), int64(0)
+	take := func(o *observance, list []int64) {
+		if at, ok := last(list, t); ok && (!found || at > best) {
+			best, offset, found = at, o.to, true
+		}
+	}
+	for i, o := range f.observances {
+		if i == 0 || o.fixed[0] < first {
+			first, firstFrom = o.fixed[0], o.from
+		}
+		take(o, o.fixed)
+		for _, r := range o.rules {
+			r.extend(t, o.from)
+			take(o, r.onsets)
+		}
+	}
+	if !found {
+		return firstFrom
+	}
+	return offset
+}
+
+// extend generates onsets until one is later than t.
+func (r *onsetRule) extend(t, from int64) {
+	for !r.done && (len(r.onsets) == 0 || r.onsets[len(r.onsets)-1] <= t) {
+		wall, ok := r.gen.next()
+		if ok && wall == r.gen.start {
+			continue // DTSTART is an onset of its own and counts toward COUNT
+		}
+		if !ok || wall-from > r.until || len(r.onsets) >= maxOnsets || r.count > 0 && len(r.onsets)+1 >= r.count {
+			r.done = true
+			break
+		}
+		r.onsets = append(r.onsets, wall-from)
+	}
+}

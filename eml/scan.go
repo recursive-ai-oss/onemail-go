@@ -592,7 +592,8 @@ func (s *scanner) header() {
 			line = s.buf[s.pos+rel : s.pos+rel+n]
 		}
 		continuation := line[0] == ' ' || line[0] == '\t'
-		if rel == 0 && depth == 0 && s.offset() == 0 && bytes.HasPrefix(line, []byte("From ")) {
+		if rel == 0 && depth == 0 && s.offset() == 0 && n <= room &&
+			bytes.HasPrefix(line, []byte("From ")) {
 			envelope, rel = n, n
 			continue
 		}
@@ -600,7 +601,9 @@ func (s *scanner) header() {
 			stop, stopAt = DefectHeaderContinuationWithoutHeader, rel
 			break
 		}
-		if !continuation && bytes.IndexByte(line, ':') < 0 {
+		// A line over a limit may not have been read to its end, so what it
+		// lacks is judged only when it is within them.
+		if !continuation && n <= room && bytes.IndexByte(line, ':') < 0 {
 			stop, stopAt = DefectMissingHeaderBodySeparator, rel
 			break
 		}
@@ -679,6 +682,9 @@ func (s *scanner) block(block []byte, envelope, separator int, stop item.Code, s
 		}
 	}
 	s.hdr = Header{fields: fields}
+	if i := bytes.IndexByte(block, '\n'); i == 0 || i > 0 && block[i-1] != '\r' || i < 0 && s.ending == 'l' {
+		s.hdr.eol = "\n"
+	}
 
 	top := len(s.stack) - 1
 	f := &s.stack[top]

@@ -5,6 +5,7 @@ package eml
 
 import (
 	"bytes"
+	"errors"
 	"io"
 
 	"recursiveai.org/go/onemail/item"
@@ -14,6 +15,16 @@ import (
 type source struct {
 	data []byte
 	ra   io.ReaderAt
+	// eol is the first line ending of the input, "" when it has none.
+	eol string
+}
+
+// delimLine is a delimiter line: a range of the source, or one to be made.
+type delimLine struct {
+	span
+	generated bool
+	// lead and tail report that the range starts and ends with a line ending.
+	lead, tail bool
 }
 
 // span is a range of the source.
@@ -27,7 +38,7 @@ func (s *span) extend(start, end int64) {
 	s.n = end - s.off
 }
 
-func (e *Entity) content(s span) *spanContent { return &spanContent{e.src, s} }
+func (e *Entity) ranged(s span) *spanContent { return &spanContent{e.src, s} }
 
 // spanContent is a range of the source as item.Content.
 type spanContent struct {
@@ -89,100 +100,375 @@ func contentSize(c item.Content, size *int64) (int64, error) {
 // treeContent is the bytes of an entity as it would be written.
 type treeContent struct{ e *Entity }
 
-func (c treeContent) Open() (io.ReadCloser, error) {
-	var readers []io.Reader
-	err := c.e.walk(func(data []byte, rest *spanContent) error {
-		if rest != nil {
-			readers = append(readers, rest.reader())
-		} else {
-			readers = append(readers, bytes.NewReader(data))
+func (c treeContent) pieces() (pieces []item.Content, err error) {
+	if err := c.e.prepare(); err != nil {
+		return nil, err
+	}
+	err = c.e.walk(c.e.lineEnding(), false, func(data []byte, rest item.Content) error {
+		if rest == nil {
+			rest = item.Bytes(data)
 		}
+		pieces = append(pieces, rest)
 		return nil
 	})
+	return pieces, err
+}
+
+func (c treeContent) Open() (io.ReadCloser, error) {
+	pieces, err := c.pieces()
 	if err != nil {
 		return nil, err
 	}
-	return io.NopCloser(io.MultiReader(readers...)), nil
+	return &chain{pieces: pieces}, nil
 }
 
 func (c treeContent) Size() (int64, error) {
-	var n int64
-	err := c.e.walk(func(data []byte, rest *spanContent) error {
-		n += int64(len(data))
-		if rest != nil {
-			n += rest.n
+	pieces, err := c.pieces()
+	if err != nil {
+		return 0, err
+	}
+	var total int64
+	for _, p := range pieces {
+		n, err := p.Size()
+		if err != nil {
+			return 0, err
 		}
+		total += n
+	}
+	return total, nil
+}
+
+// chain reads pieces one after another, opening each only when reached.
+type chain struct {
+	pieces []item.Content
+	open   io.ReadCloser
+}
+
+func (c *chain) Read(p []byte) (int, error) {
+	for {
+		if c.open == nil {
+			if len(c.pieces) == 0 {
+				return 0, io.EOF
+			}
+			r, err := c.pieces[0].Open()
+			if err != nil {
+				return 0, err
+			}
+			c.open, c.pieces = r, c.pieces[1:]
+		}
+		n, err := c.open.Read(p)
+		if err == io.EOF {
+			err = c.open.Close()
+			c.open = nil
+			if n == 0 && err == nil {
+				continue
+			}
+		}
+		return n, err
+	}
+}
+
+func (c *chain) Close() error {
+	if c.open == nil {
 		return nil
-	})
-	return n, err
+	}
+	err := c.open.Close()
+	c.open, c.pieces = nil, nil
+	return err
+}
+
+// encodedContent is content with a transfer encoding applied.
+type encodedContent struct {
+	src      item.Content
+	encoding TransferEncoding
+	eol      string
+	size     int64
+}
+
+func (c *encodedContent) Open() (io.ReadCloser, error) {
+	r, err := c.src.Open()
+	if err != nil {
+		return nil, err
+	}
+	e := &encodingReader{src: r, in: make([]byte, 16<<10)}
+	e.enc = encoderFor(&e.out, c.encoding, c.eol)
+	return e, nil
+}
+
+func (c *encodedContent) Size() (int64, error) { return contentSize(c, &c.size) }
+
+// encodingReader pulls the source through an encoder.
+type encodingReader struct {
+	src  io.ReadCloser
+	enc  io.WriteCloser
+	out  bytes.Buffer
+	in   []byte
+	done bool
+}
+
+func (r *encodingReader) Read(p []byte) (int, error) {
+	for r.out.Len() == 0 {
+		if r.done {
+			return 0, io.EOF
+		}
+		n, err := r.src.Read(r.in)
+		if _, werr := r.enc.Write(r.in[:n]); werr != nil {
+			return 0, werr
+		}
+		if err == io.EOF {
+			r.done = true
+			if err := r.enc.Close(); err != nil {
+				return 0, err
+			}
+		} else if err != nil {
+			return 0, err
+		}
+	}
+	return r.out.Read(p)
+}
+
+func (r *encodingReader) Close() error { return r.src.Close() }
+
+// lazyBody is new content in its transfer encoding, chosen when first wanted.
+type lazyBody struct {
+	e *Entity
+}
+
+func (b *lazyBody) content() (item.Content, error) {
+	if b.e.encoding == "" {
+		if err := b.e.resolve(); err != nil {
+			return nil, err
+		}
+	}
+	return b.e.transport(b.e.lineEnding()), nil
+}
+
+func (b *lazyBody) Open() (io.ReadCloser, error) {
+	c, err := b.content()
+	if err != nil {
+		return nil, err
+	}
+	return c.Open()
+}
+
+func (b *lazyBody) Size() (int64, error) {
+	c, err := b.content()
+	if err != nil {
+		return 0, err
+	}
+	return c.Size()
+}
+
+// transport is a leaf's new content as it is written.
+func (e *Entity) transport(eol string) item.Content {
+	switch e.encoding {
+	case EncodingBase64, EncodingQuotedPrintable, EncodingUUEncode:
+		return &encodedContent{src: e.content, encoding: e.encoding, eol: eol, size: -1}
+	}
+	return e.content
 }
 
 // walk yields the pieces of e in the order they are written: bytes in memory, or
-// a range that stays in the source. It does not recurse.
-func (e *Entity) walk(yield func([]byte, *spanContent) error) error {
+// content still to be read. eol ends the lines that are generated; final says
+// that nothing follows e. It does not recurse.
+func (e *Entity) walk(eol string, final bool, yield func([]byte, item.Content) error) error {
 	type step struct {
-		e    *Entity
-		src  *source
-		span span
+		e *Entity
+		// part is run in place of an entity.
+		part func()
 	}
 	var err error
-	emit := func(src *source, s span) {
+	// atStart is true until a byte has been written and after a line ending.
+	atStart := true
+	write := func(data []byte) {
+		if err == nil && len(data) > 0 {
+			atStart = data[len(data)-1] == '\n'
+			err = yield(data, nil)
+		}
+	}
+	text := func(s string) { write([]byte(s)) }
+	ranged := func(src *source, s span) {
 		switch {
 		case err != nil || s.n == 0:
 		case src.data != nil:
-			err = yield(src.data[s.off:s.off+s.n], nil)
+			write(src.data[s.off : s.off+s.n])
 		default:
+			var last [1]byte
+			if _, rerr := src.ra.ReadAt(last[:], s.off+s.n-1); rerr != nil && rerr != io.EOF {
+				err = rerr
+				return
+			}
+			atStart = last[0] == '\n'
 			err = yield(nil, &spanContent{src, s})
 		}
+	}
+	content := func(c item.Content) {
+		if err == nil {
+			atStart = false
+			err = yield(nil, c)
+		}
+	}
+	empty := func(set item.Content, read span) bool {
+		if set == nil {
+			return read.n == 0
+		}
+		n, serr := set.Size()
+		if err == nil {
+			err = serr
+		}
+		return n == 0
 	}
 	stack := []step{{e: e}}
 	for len(stack) > 0 && err == nil {
 		next := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		x := next.e
-		if x == nil {
-			emit(next.src, next.span)
+		if next.part != nil {
+			next.part()
 			continue
 		}
-		emit(x.src, x.envelope)
-		for _, f := range x.Header.fields {
-			if err == nil {
-				err = yield(f.line, nil)
-			}
+		x := next.e
+		if x.envelope.n > 0 {
+			ranged(x.src, x.envelope)
 		}
-		emit(x.src, x.separator)
+		// ended says that the last header line has its line ending.
+		ended := true
+		for _, f := range x.Header.fields {
+			if !ended {
+				text(eol)
+			}
+			line := f.line
+			if f.start < 0 && eol == "\n" {
+				line = bytes.ReplaceAll(line, []byte("\r\n"), []byte("\n"))
+			}
+			write(line)
+			ended = bytes.HasSuffix(line, []byte("\n"))
+		}
+		switch {
+		case x.separator.n > 0:
+			if !ended {
+				text(eol)
+			}
+			ranged(x.src, x.separator)
+		case x.src == nil:
+			if !ended {
+				text(eol)
+			}
+			text(eol)
+		case (x.Header.changed || x.content != nil || x.raw != nil) && x.hasBody():
+			// An edited block that had no empty line after it needs one.
+			if !ended {
+				text(eol)
+			}
+			text(eol)
+		}
 		switch x.kind {
 		case KindLeaf:
-			emit(x.src, x.body)
+			switch {
+			case x.raw != nil:
+				content(x.raw)
+			case x.content != nil:
+				content(x.transport(eol))
+			case x.body.n > 0:
+				ranged(x.src, x.body)
+			}
 		case KindMessage:
 			if x.embedded != nil {
 				stack = append(stack, step{e: x.embedded})
 			}
 		case KindMultipart:
-			emit(x.src, x.preamble)
-			stack = append(stack, step{src: x.src, span: x.epilogue}, step{src: x.src, span: x.closing})
+			if x.newPreamble != nil {
+				content(x.newPreamble)
+			} else if x.preamble.n > 0 {
+				ranged(x.src, x.preamble)
+			}
+			hasPreamble := !empty(x.newPreamble, x.preamble)
+			last := final && x == e
+			// The stack is filled from the end.
+			stack = append(stack, step{part: func() {
+				if x.newEpilogue != nil {
+					if !empty(x.newEpilogue, span{}) {
+						if !atStart {
+							text(eol)
+						}
+						content(x.newEpilogue)
+					}
+				} else if x.epilogue.n > 0 {
+					ranged(x.src, x.epilogue)
+				}
+			}}, step{part: func() {
+				switch c := x.closing; {
+				case c.generated:
+					if len(x.parts) > 0 || hasPreamble {
+						text(eol)
+					}
+					text("--" + x.boundary + "--")
+					if last || x.newEpilogue != nil && !empty(x.newEpilogue, span{}) {
+						text(eol)
+					}
+				case c.n > 0:
+					// The line ending before the line may have gone with
+					// what stood in front of it.
+					if !c.lead && !atStart {
+						text(eol)
+					}
+					ranged(x.src, c.span)
+					atStart = c.tail
+				}
+			}})
 			for i := len(x.parts) - 1; i >= 0; i-- {
-				stack = append(stack, step{e: x.parts[i]}, step{src: x.src, span: x.delims[i]})
+				d := x.delims[i]
+				stack = append(stack, step{e: x.parts[i]}, step{part: func() {
+					if d.generated {
+						if i > 0 || hasPreamble {
+							text(eol)
+						}
+						text("--" + x.boundary + eol)
+						return
+					}
+					if !d.lead && !atStart {
+						text(eol)
+					}
+					ranged(x.src, d.span)
+					atStart = d.tail
+				}})
 			}
 		}
 	}
 	return err
 }
 
+// hasBody reports whether anything follows the header block of e.
+func (e *Entity) hasBody() bool {
+	switch e.kind {
+	case KindLeaf:
+		return e.body.n > 0 || e.raw != nil || e.content != nil
+	case KindMessage:
+		return e.embedded != nil
+	}
+	return true
+}
+
 func writeEntity(w io.Writer, e *Entity) (int64, error) {
+	if err := e.prepare(); err != nil {
+		return 0, err
+	}
 	var total int64
-	err := e.walk(func(data []byte, rest *spanContent) error {
-		if rest != nil {
-			n, err := io.Copy(w, rest.reader())
-			total += n
-			if err == nil && n < rest.n {
-				err = io.ErrUnexpectedEOF
-			}
+	err := e.walk(e.lineEnding(), true, func(data []byte, rest item.Content) error {
+		if rest == nil {
+			n, err := w.Write(data)
+			total += int64(n)
 			return err
 		}
-		n, err := w.Write(data)
-		total += int64(n)
-		return err
+		r, err := rest.Open()
+		if err != nil {
+			return err
+		}
+		n, err := io.Copy(w, r)
+		total += n
+		if s, ok := rest.(*spanContent); ok && err == nil && n < s.n {
+			err = io.ErrUnexpectedEOF
+		}
+		return errors.Join(err, r.Close())
 	})
 	return total, err
 }
@@ -195,6 +481,12 @@ func build(s *scanner, src *source) (*Entity, error) {
 	for {
 		ev, err := s.next()
 		if err == io.EOF {
+			switch s.ending {
+			case 'c':
+				src.eol = "\r\n"
+			case 'l':
+				src.eol = "\n"
+			}
 			return root, nil
 		}
 		if err != nil {
@@ -231,13 +523,15 @@ func build(s *scanner, src *source) (*Entity, error) {
 		case EventEpilogue:
 			e.epilogue.extend(ev.Start, ev.End)
 		case EventDelimiter:
-			line := span{ev.Start, ev.End - ev.Start}
+			b := ev.Bytes()
+			line := delimLine{span: span{ev.Start, ev.End - ev.Start},
+				lead: b[0] != '-', tail: b[len(b)-1] == '\n'}
 			// Two delimiter lines in a row hold no part between them
 			// (RFC 2046 section 5.1.1): keep them as one delimiter.
 			if n := len(e.parts); n > 0 && len(e.delims) == n {
 				if p, prev := e.parts[n-1], e.delims[n-1]; p.start == p.end && prev.off+prev.n == p.start {
 					e.parts, e.delims = e.parts[:n-1], e.delims[:n-1]
-					line = span{prev.off, ev.End - prev.off}
+					line.span, line.lead = span{prev.off, ev.End - prev.off}, prev.lead
 				}
 			}
 			if ev.Closing {
@@ -254,7 +548,7 @@ func build(s *scanner, src *source) (*Entity, error) {
 				e.defects = append(e.defects, ev.Defect)
 			case defects == max:
 				d := ev.Defect
-				d.Code = DefectDefectLimitExceeded
+				d.Code = item.DefectLimitExceeded
 				e.defects = append(e.defects, d)
 			}
 			defects++

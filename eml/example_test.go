@@ -2,12 +2,13 @@ package eml_test
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net"
-	"os"
 	"strings"
+	"time"
 
 	"recursiveai.org/go/onemail/eml"
 	"recursiveai.org/go/onemail/item"
@@ -76,31 +77,82 @@ func ExampleHeader_Set() {
 	if err := msg.Root.Header.Set("Subject", "Lunch moved"); err != nil {
 		log.Fatal(err)
 	}
-	if _, err := msg.WriteTo(os.Stdout); err != nil {
+	var out strings.Builder
+	if _, err := msg.WriteTo(&out); err != nil {
 		log.Fatal(err)
 	}
+	fmt.Printf("%q\n", out.String())
+	// Output:
+	// "From: Ann <ann@example.com>\r\nTo: bob@example.org\r\nSubject: Lunch moved\r\n\r\nSee you at noon.\r\n"
 }
 
-// Build a message with text, HTML and an attachment.
+// Build a message with text and an attachment. The date, identifier and
+// boundary are given here so that the output is the same every time.
 func ExampleDraft() {
 	draft := eml.Draft{
-		From:    []eml.Address{{Name: "Ann", Addr: "ann@example.com"}},
-		To:      []eml.Address{{Addr: "bob@example.org"}},
-		Subject: "Menu",
-		Text:    "The menu is attached.",
-		HTML:    "<p>The menu is attached.</p>",
+		From:      []eml.Address{{Name: "Ann", Addr: "ann@example.com"}},
+		To:        []eml.Address{{Addr: "bob@example.org"}},
+		Subject:   "Menu",
+		Text:      "The menu is attached.",
+		Date:      time.Date(2024, 3, 4, 9, 0, 0, 0, time.UTC),
+		MessageID: "menu@example.com",
+		Boundary:  func() string { return "part" },
 		Attachments: []eml.Attachment{
-			{Name: "menu.pdf", ContentType: "application/pdf", Content: item.File("menu.pdf")},
+			{Name: "menu.txt", ContentType: "text/plain", Content: item.Bytes([]byte("Soup\r\n"))},
 		},
 	}
 	msg, err := draft.Message()
 	if err != nil {
 		log.Fatal(err)
 	}
-	var out bytes.Buffer
+	var out strings.Builder
 	if _, err := msg.WriteTo(&out); err != nil {
 		log.Fatal(err)
 	}
+	fmt.Print(strings.ReplaceAll(out.String(), "\r\n", "\n"))
+	// Output:
+	// Date: Mon, 4 Mar 2024 09:00:00 +0000
+	// From: Ann <ann@example.com>
+	// To: bob@example.org
+	// Message-ID: <menu@example.com>
+	// Subject: Menu
+	// MIME-Version: 1.0
+	// Content-Type: multipart/mixed; boundary=part
+	//
+	// --part
+	// Content-Type: text/plain; charset=us-ascii
+	//
+	// The menu is attached.
+	// --part
+	// Content-Type: text/plain
+	// Content-Disposition: attachment; filename=menu.txt
+	//
+	// Soup
+	//
+	// --part--
+}
+
+// Write a message of any size as it is produced.
+func ExampleWriter_BeginEntity() {
+	var out strings.Builder
+	w := eml.NewWriter(&out, eml.WithBoundaries(func() string { return "b" }))
+	var mixed, text eml.Header
+	if err := errors.Join(mixed.Set("Content-Type", "multipart/mixed"),
+		text.Set("Content-Transfer-Encoding", "quoted-printable")); err != nil {
+		log.Fatal(err)
+	}
+	if err := errors.Join(w.BeginEntity(&mixed), w.BeginEntity(&text)); err != nil {
+		log.Fatal(err)
+	}
+	if _, err := io.WriteString(w, "Café"); err != nil {
+		log.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("%q\n", out.String())
+	// Output:
+	// "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nCaf=C3=A9\r\n--b--\r\n"
 }
 
 // Stream a message of any size, decoding each part as it goes by.
