@@ -2,6 +2,7 @@ package tnef
 
 import (
 	"bytes"
+	"encoding/binary"
 	"io"
 
 	"recursiveai.org/go/onemail/item"
@@ -32,10 +33,17 @@ func (s source) read(off, n int64) ([]byte, error) {
 
 func (s source) content(off, n int64) item.Content {
 	if s.mem != nil {
-		return item.Bytes(s.mem[off : off+n : off+n])
+		return memory(s.mem[off : off+n : off+n])
 	}
 	return section{s.r, off, n}
 }
+
+// memory is content that is part of the input slice, so that it is used where it
+// lies instead of being copied.
+type memory []byte
+
+func (m memory) Open() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(m)), nil }
+func (m memory) Size() (int64, error)         { return int64(len(m)), nil }
 
 type section struct {
 	r      io.ReaderAt
@@ -51,6 +59,13 @@ func (s section) Size() (int64, error) { return s.n, nil }
 // sum returns the checksum of content: its bytes added up modulo 65536
 // (MS-OXTNEF section 2.1.3.2), and its length.
 func sum(c item.Content) (uint16, int64, error) {
+	if m, ok := c.(memory); ok {
+		return sumBytes(m), int64(len(m)), nil
+	}
+	size, err := c.Size()
+	if err != nil {
+		return 0, 0, err
+	}
 	r, err := c.Open()
 	if err != nil {
 		return 0, 0, err
@@ -58,7 +73,7 @@ func sum(c item.Content) (uint16, int64, error) {
 	defer r.Close()
 	var total uint16
 	var n int64
-	buf := make([]byte, 32<<10)
+	buf := make([]byte, max(min(size, 32<<10), 64))
 	for {
 		got, err := r.Read(buf)
 		total += sumBytes(buf[:got])
@@ -73,6 +88,17 @@ func sum(c item.Content) (uint16, int64, error) {
 }
 
 func sumBytes(b []byte) (total uint16) {
+	// Eight bytes at a time, as four 16-bit sums of two bytes each. A step adds
+	// at most 510 to each, so 128 steps fit before they are added up.
+	for len(b) >= 8 {
+		var lanes uint64
+		for range min(len(b)/8, 128) {
+			x := binary.LittleEndian.Uint64(b)
+			lanes += x&0x00ff00ff00ff00ff + x>>8&0x00ff00ff00ff00ff
+			b = b[8:]
+		}
+		total += uint16(lanes) + uint16(lanes>>16) + uint16(lanes>>32) + uint16(lanes>>48)
+	}
 	for _, c := range b {
 		total += uint16(c)
 	}
@@ -80,6 +106,9 @@ func sumBytes(b []byte) (total uint16) {
 }
 
 func readAll(c item.Content) ([]byte, error) {
+	if m, ok := c.(memory); ok {
+		return m, nil
+	}
 	r, err := c.Open()
 	if err != nil {
 		return nil, err

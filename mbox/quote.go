@@ -1,6 +1,9 @@
 package mbox
 
-import "io"
+import (
+	"bytes"
+	"io"
+)
 
 // quoting adds or removes the ">" of quoted "From " lines, a piece at a time
 // and in constant memory.
@@ -28,45 +31,54 @@ func unquoting(v Variant, lengthValid bool) *quoting {
 // transform appends src, transformed, to dst. When stripping, one ">" is held
 // back until the line shows whether it goes; flush releases it at the end.
 func (q *quoting) transform(dst, src []byte) []byte {
-	for _, c := range src {
-		if !q.mid {
-			switch {
-			case c == '>' && q.matched == 0:
-				q.quotes++
-				if q.strip {
-					if q.held {
-						dst = append(dst, '>')
-					}
-					q.held = true
-					if !q.nested && q.quotes > 1 {
-						dst = q.release(dst)
-						q.mid = true
-					}
-					continue
-				}
-				if !q.nested {
-					q.mid = true
-				}
-				dst = append(dst, c)
-				continue
-			case c == from[q.matched]:
-				q.matched++
-				if q.matched < len(from) {
-					continue
-				}
-				switch {
-				case !q.strip:
-					dst = append(dst, '>')
-				case q.quotes > 0:
-					q.held = false
-				}
-				dst = append(dst, from...)
-				q.matched, q.mid = 0, true
+	for i := 0; i < len(src); i++ {
+		if q.mid {
+			// Nothing more happens to this line, so it is copied whole.
+			if n := bytes.IndexByte(src[i:], '\n'); n >= 0 {
+				dst = append(dst, src[i:i+n+1]...)
+				i += n
+				q.mid, q.quotes = false, 0
 				continue
 			}
-			dst = q.flush(dst)
-			q.mid = true
+			return append(dst, src[i:]...)
 		}
+		c := src[i]
+		switch {
+		case c == '>' && q.matched == 0:
+			q.quotes++
+			if q.strip {
+				if q.held {
+					dst = append(dst, '>')
+				}
+				q.held = true
+				if !q.nested && q.quotes > 1 {
+					dst = q.release(dst)
+					q.mid = true
+				}
+				continue
+			}
+			if !q.nested {
+				q.mid = true
+			}
+			dst = append(dst, c)
+			continue
+		case c == from[q.matched]:
+			q.matched++
+			if q.matched < len(from) {
+				continue
+			}
+			switch {
+			case !q.strip:
+				dst = append(dst, '>')
+			case q.quotes > 0:
+				q.held = false
+			}
+			dst = append(dst, from...)
+			q.matched, q.mid = 0, true
+			continue
+		}
+		dst = q.flush(dst)
+		q.mid = true
 		dst = append(dst, c)
 		if c == '\n' {
 			q.mid, q.quotes = false, 0
@@ -100,13 +112,31 @@ type quotedReader struct {
 	err  error
 }
 
+// gap is room enough for what one read can owe from the one before: a held ">"
+// and part of "From ".
+const gap = 8
+
 func (t *quotedReader) Read(p []byte) (int, error) {
 	for len(t.rest) == 0 {
 		if t.err != nil {
 			return 0, t.err
 		}
+		if len(p) >= 8*gap {
+			// Transform in the caller's buffer: the output never catches up
+			// with input still to be looked at.
+			n, err := t.r.Read(p[gap:])
+			out := t.q.transform(p[:0], p[gap:gap+n])
+			if t.err = err; err == io.EOF {
+				out = t.q.flush(out)
+			}
+			if len(out) > 0 {
+				return len(out), nil
+			}
+			continue
+		}
 		if t.in == nil {
-			t.in = make([]byte, 16<<10)
+			t.in = make([]byte, 512)
+			t.out = make([]byte, 0, 512+gap)
 		}
 		n, err := t.r.Read(t.in)
 		t.out = t.q.transform(t.out[:0], t.in[:n])

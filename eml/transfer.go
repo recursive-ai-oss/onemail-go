@@ -33,6 +33,8 @@ type Decoder struct {
 	in, out, buf []byte
 	off          int
 	err          error
+	// hint is the size of the input when it is known, else 0.
+	hint int64
 }
 
 // NewDecoder returns a Decoder of r. Encodings other than base64,
@@ -48,7 +50,22 @@ func (d *Decoder) Read(p []byte) (int, error) {
 			return 0, d.err
 		}
 		if d.buf == nil {
-			d.buf = make([]byte, 32<<10)
+			size := 32 << 10
+			if d.hint > 0 && d.hint < int64(size) {
+				size = max(int(d.hint), 512)
+			}
+			d.buf = make([]byte, size)
+		}
+		// base64 shrinks and uses all it is given, so with nothing held back it
+		// is decoded straight into the caller's buffer.
+		if d.state.encoding == EncodingBase64 && len(d.in) == 0 && len(p) >= 64 {
+			n, err := d.r.Read(d.buf[:min(len(p), len(d.buf))])
+			out, _ := d.state.decode(p[:0:len(p)], d.buf[:n], err == io.EOF)
+			d.err = err
+			if len(out) > 0 {
+				return len(out), nil
+			}
+			continue
 		}
 		// While a long line is held back, gather as much again before scanning
 		// it, so that a source giving a byte at a time costs linear work.

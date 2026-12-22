@@ -3,6 +3,7 @@ package eml
 import (
 	"encoding/base64"
 	"io"
+	"slices"
 )
 
 // encodedLine is the longest line the encoders write (RFC 2045 sections 6.7
@@ -83,8 +84,14 @@ func (e *encoder) Write(p []byte) (int, error) {
 	case EncodingBase64:
 		e.base64(p)
 	case EncodingQuotedPrintable:
-		for _, c := range p {
-			e.quoted(c)
+		for i := 0; i < len(p); i++ {
+			if !e.cr && !e.blank {
+				if n := e.plain(p[i:]); n > 0 {
+					i += n - 1
+					continue
+				}
+			}
+			e.quoted(p[i])
 			if len(e.out) >= 32<<10 {
 				e.flush()
 			}
@@ -153,6 +160,10 @@ func (e *encoder) lineEnding() string {
 func (e *encoder) base64(p []byte) {
 	const group = 45
 	for len(p) > 0 {
+		if e.n == 0 && len(p) >= lineBytes && e.eol != "" && (e.line == 0 || e.line == encodedLine) {
+			p = e.base64Lines(p)
+			continue
+		}
 		if e.n == 0 && len(p) >= group {
 			e.base64Line(p[:group])
 			p = p[group:]
@@ -169,6 +180,29 @@ func (e *encoder) base64(p []byte) {
 			e.flush()
 		}
 	}
+}
+
+// lineBytes is what one full line of base64 holds.
+const lineBytes = encodedLine / 4 * 3
+
+// base64Lines encodes whole lines straight into the output, from the start of a
+// line, and returns the rest of p.
+func (e *encoder) base64Lines(p []byte) []byte {
+	step := len(e.eol) + encodedLine
+	e.out = slices.Grow(e.out, min(len(p)/lineBytes, 32<<10/step+1)*step)
+	for len(p) >= lineBytes && len(e.out) < 32<<10 {
+		if e.line == encodedLine {
+			e.out = append(e.out, e.eol...)
+		}
+		at := len(e.out)
+		e.out = slices.Grow(e.out, encodedLine)[:at+encodedLine]
+		base64.StdEncoding.Encode(e.out[at:], p[:lineBytes])
+		e.line, p = encodedLine, p[lineBytes:]
+	}
+	if len(e.out) >= 32<<10 {
+		e.flush()
+	}
+	return p
 }
 
 // base64Line appends the encoding of b, a multiple of 3 bytes except at the
@@ -190,6 +224,24 @@ func (e *encoder) base64Line(b []byte) {
 		e.line += c
 		s = s[c:]
 	}
+}
+
+// printable reports whether quoted-printable writes c as it is, wherever it
+// stands in a line.
+func printable(c byte) bool { return c > ' ' && c < 0x7F && c != '=' }
+
+// plain appends, in one step, as much of the start of p as is written as it is
+// and fits on the line, and returns how much that was. A blank belongs to it
+// when a printable byte follows, so that it cannot end a line.
+func (e *encoder) plain(p []byte) int {
+	fit := min(len(p), encodedLine-1-e.line)
+	n := 0
+	for n < fit && (printable(p[n]) || p[n] == ' ' && n+1 < len(p) && printable(p[n+1])) {
+		n++
+	}
+	e.out = append(e.out, p[:n]...)
+	e.line += n
+	return n
 }
 
 // room starts a new line with a soft break unless n more characters fit, the

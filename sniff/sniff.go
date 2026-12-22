@@ -53,7 +53,7 @@ const (
 // Bytes says what a file holding data is.
 func Bytes(data []byte) item.Format {
 	// A bytes.Reader has no errors to give.
-	f, _ := ReaderAt(bytes.NewReader(data), int64(len(data)))
+	f, _ := detect(data[:min(len(data), headSize)], bytes.NewReader(data), int64(len(data)))
 	return f
 }
 
@@ -67,6 +67,12 @@ func ReaderAt(r io.ReaderAt, size int64) (item.Format, error) {
 		}
 		return Unknown, err
 	}
+	return detect(head, r, size)
+}
+
+// detect says what a file is from its first bytes, reading further through r
+// for the formats that need it.
+func detect(head []byte, r io.ReaderAt, size int64) (item.Format, error) {
 	switch {
 	case bytes.HasPrefix(head, []byte("\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1")):
 		return compound(r, size)

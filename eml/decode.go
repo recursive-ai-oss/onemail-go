@@ -1,6 +1,10 @@
 package eml
 
-import "bytes"
+import (
+	"bytes"
+	"encoding/base64"
+	"slices"
+)
 
 // maxRun bounds the lines and runs of blanks held while waiting for their end.
 const maxRun = 64 << 10
@@ -53,7 +57,17 @@ func (s *transferState) flushGroup(out []byte, at int) []byte {
 }
 
 func (s *transferState) base64(out, in []byte, atEOF bool) []byte {
-	for i, c := range in {
+	// Bytes before slow are part of a line that is not clean.
+	slow := 0
+	for i := 0; i < len(in); i++ {
+		if i >= slow && s.count == 0 && !s.padded {
+			var n int
+			if out, n, slow = cleanLine(out, in, i); n > 0 {
+				i += n - 1
+				continue
+			}
+		}
+		c := in[i]
 		v := base64Value(c)
 		switch {
 		case v >= 0:
@@ -85,6 +99,28 @@ func (s *transferState) base64(out, in []byte, atEOF bool) []byte {
 		out = s.flushGroup(out, s.base+len(in))
 	}
 	return out
+}
+
+// cleanLine decodes the line at in[i:] in one step when it is whole groups of
+// the alphabet and nothing else, as nearly every line is. n is what it used, 0
+// when the line has to be read byte by byte; next is where the line ends.
+func cleanLine(out, in []byte, i int) (decoded []byte, n, next int) {
+	n = bytes.IndexByte(in[i:], '\n')
+	if n < 0 {
+		return out, 0, len(in)
+	}
+	line := bytes.TrimSuffix(in[i:i+n], []byte("\r"))
+	next = i + n + 1
+	if len(line)%4 != 0 || bytes.IndexByte(line, '=') >= 0 {
+		return out, 0, next
+	}
+	size, have := len(line)/4*3, len(out)
+	out = slices.Grow(out, size)
+	// The decoder skips a CR inside the line, and then gives less.
+	if m, err := base64.StdEncoding.Decode(out[have:have+size], line); err != nil || m != size {
+		return out, 0, next
+	}
+	return out[:have+size], n + 1, next
 }
 
 func (s *transferState) quotedPrintable(out, in []byte, atEOF bool) ([]byte, int) {

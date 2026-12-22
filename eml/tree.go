@@ -71,10 +71,14 @@ func (c *decodedContent) Open() (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
+	d := NewDecoder(r, c.encoding)
+	if span, ok := c.raw.(*spanContent); ok {
+		d.hint = span.n
+	}
 	return struct {
 		io.Reader
 		io.Closer
-	}{NewDecoder(r, c.encoding), r}, nil
+	}{d, r}, nil
 }
 
 func (c *decodedContent) Size() (int64, error) { return contentSize(c, &c.size) }
@@ -190,7 +194,7 @@ func (c *encodedContent) Open() (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
-	e := &encodingReader{src: r, in: make([]byte, 16<<10)}
+	e := &encodingReader{src: r}
 	e.enc = encoderFor(&e.out, c.encoding, c.eol)
 	return e, nil
 }
@@ -204,9 +208,42 @@ type encodingReader struct {
 	out  bytes.Buffer
 	in   []byte
 	done bool
+	used bool // Read has been called
+}
+
+// WriteTo encodes straight into w, without passing through the reader's
+// buffers.
+func (e *encodingReader) WriteTo(w io.Writer) (int64, error) {
+	if e.used {
+		return io.Copy(w, struct{ io.Reader }{e})
+	}
+	e.used, e.done = true, true
+	n := &counter{w: w}
+	if enc, ok := e.enc.(*encoder); ok {
+		enc.w = n
+	}
+	if _, err := io.Copy(e.enc, e.src); err != nil {
+		return n.n, err
+	}
+	return n.n, e.enc.Close()
+}
+
+type counter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *counter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
 }
 
 func (r *encodingReader) Read(p []byte) (int, error) {
+	r.used = true
+	if r.in == nil {
+		r.in = make([]byte, 16<<10)
+	}
 	for r.out.Len() == 0 {
 		if r.done {
 			return 0, io.EOF

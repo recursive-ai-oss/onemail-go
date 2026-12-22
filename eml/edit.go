@@ -3,6 +3,7 @@ package eml
 // Building and editing entities.
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -321,14 +322,18 @@ func (e *Entity) resolve() error {
 		return err
 	}
 	defer r.Close()
+	mediaType, _ := e.ContentType()
+	// Only text and embedded messages are written in a form that depends on
+	// what they hold.
 	var shape textShape
-	if _, err := io.Copy(&shape, r); err != nil {
-		return err
+	if strings.HasPrefix(mediaType, "text/") || strings.HasPrefix(mediaType, "message/") {
+		if _, err := io.Copy(&shape, r); err != nil {
+			return err
+		}
 	}
 	if shape.cr {
 		shape.bare = true
 	}
-	mediaType, _ := e.ContentType()
 	enc := EncodingBase64
 	switch {
 	case strings.HasPrefix(mediaType, "message/"):
@@ -423,9 +428,18 @@ const (
 )
 
 func (f *finder) Write(p []byte) (int, error) {
-	for _, c := range p {
+	for i := 0; i < len(p); i++ {
+		if f.n < 0 {
+			// Nothing matters until the next line.
+			n := bytes.IndexByte(p[i:], '\n')
+			if n < 0 {
+				break
+			}
+			i, f.n = i+n, 0
+			continue
+		}
+		c := p[i]
 		switch {
-		case f.n < 0:
 		case f.n < len(f.mark):
 			if c == f.mark[f.n] {
 				f.n, f.tail = f.n+1, tailStart
