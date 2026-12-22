@@ -78,6 +78,13 @@ func (e *Entity) Range() (start, end int64) { return -1, -1 }
 // its line ending, or nil.
 func (e *Entity) EnvelopeLine() []byte { return nil }
 
+// Defects returns what reading found in this entity's structure and header
+// block, not in the entities inside it, with offsets into the input. Repairs
+// made in decoding a field are reported by [Field.Defects], and those made in
+// decoding content by [Entity.Decode]. It is empty for an entity that was
+// built.
+func (e *Entity) Defects() []item.Defect { return nil }
+
 // ContentType returns the media type as "type/subtype" in lower case and its
 // parameters. An absent or unusable field gives the default: message/rfc822 for
 // a part of a multipart/digest, text/plain otherwise. The first Content-Type

@@ -26,6 +26,10 @@ type Limits struct {
 	// MaxBoundaryLength is the length of a multipart boundary. A multipart
 	// with a longer one is read as a leaf. Default 255.
 	MaxBoundaryLength int
+	// MaxDefects is the number of defects a Message keeps. Further ones are
+	// replaced by a single defect-limit-exceeded. A Reader keeps none, so it
+	// does not apply there. Default 10,000.
+	MaxDefects int
 	// MaxTotalBytes is how much input is read. Input beyond it is not read and
 	// the message reports itself truncated. Default 2 GiB minus one byte.
 	MaxTotalBytes int64
@@ -40,6 +44,7 @@ func DefaultLimits() Limits {
 		MaxHeaderFieldBytes: 256 << 10,
 		MaxHeadersPerEntity: 10_000,
 		MaxBoundaryLength:   255,
+		MaxDefects:          10_000,
 		MaxTotalBytes:       1<<31 - 1,
 	}
 }

@@ -10,11 +10,15 @@ import (
 type Draft struct {
 	From []Address
 	// Sender is set when someone other than the author sends.
-	Sender                *Address
-	ReplyTo, To, Cc, Bcc  []Address
-	Subject               string
-	Date                  time.Time // the current time when zero
-	MessageID             string    // without angle brackets; none is written when empty
+	Sender               *Address
+	ReplyTo, To, Cc, Bcc []Address
+	Subject              string
+	Date                 time.Time // the current time when zero
+	// MessageID is the identifier without angle brackets. When
+	// empty, a random one is made with the domain of the first From address,
+	// or "localhost" when that has none: mail without an identifier is often
+	// taken for spam. To send none, delete the field from the built message.
+	MessageID             string
 	InReplyTo, References []string
 
 	// Text and HTML are the body. With both, they are written as
@@ -45,7 +49,8 @@ type Attachment struct {
 	Content item.Content
 }
 
-// Message builds the message. It reads no attachment content; that happens when
+// Message builds the message. Its output is reproducible when Date, MessageID
+// and Boundary are all set. It reads no attachment content; that happens when
 // the message is written.
 //
 // A Bcc list is written to the header as a mail client's draft has it. Code

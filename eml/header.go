@@ -60,6 +60,9 @@ func (f Field) Range() (start, end int64) { return f.start, f.end }
 // Header is the header block of an entity: its fields in order, duplicates
 // kept. The zero Header is empty and ready to use.
 //
+// A copy of a Header value is an independent snapshot: no method changes
+// storage that a copy shares, so editing one leaves the other as it was.
+//
 // Changing a field replaces the bytes of that field only. New and changed
 // fields use the line ending of the message they belong to, CRLF when there is
 // none.

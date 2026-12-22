@@ -7,20 +7,20 @@ const Family item.Family = "mime"
 
 // Structure and header block.
 const (
-	DefectMissingHeaderBodySeparator        item.Code = "missing-header-body-separator"
-	DefectHeaderContinuationWithoutHeader   item.Code = "header-continuation-without-header"
-	DefectBareCarriageReturnInHeader        item.Code = "bare-carriage-return-in-header"
-	DefectNULInHeader                       item.Code = "nul-in-header"
-	DefectControlCharacterInHeader          item.Code = "control-character-in-header"
-	DefectUTF8Header                        item.Code = "utf8-header" // informational: valid RFC 6532
-	DefectAmbiguousEightBitHeader           item.Code = "ambiguous-eight-bit-header"
-	DefectInvalidHeaderName                 item.Code = "invalid-header-name"
-	DefectWhitespaceBeforeHeaderColon       item.Code = "whitespace-before-header-colon"
-	DefectMixedLineEndings                  item.Code = "mixed-line-endings"
-	DefectAmbiguousDuplicateContentType     item.Code = "ambiguous-duplicate-content-type"
-	DefectAmbiguousDuplicateTransferEncoded item.Code = "ambiguous-duplicate-transfer-encoding"
-	DefectInvalidContentType                item.Code = "invalid-content-type"
-	DefectUnknownTransferEncoding           item.Code = "unknown-transfer-encoding"
+	DefectMissingHeaderBodySeparator         item.Code = "missing-header-body-separator"
+	DefectHeaderContinuationWithoutHeader    item.Code = "header-continuation-without-header"
+	DefectBareCarriageReturnInHeader         item.Code = "bare-carriage-return-in-header"
+	DefectNULInHeader                        item.Code = "nul-in-header"
+	DefectControlCharacterInHeader           item.Code = "control-character-in-header"
+	DefectUTF8Header                         item.Code = "utf8-header" // informational: valid RFC 6532
+	DefectAmbiguousEightBitHeader            item.Code = "ambiguous-eight-bit-header"
+	DefectInvalidHeaderName                  item.Code = "invalid-header-name"
+	DefectWhitespaceBeforeHeaderColon        item.Code = "whitespace-before-header-colon"
+	DefectMixedLineEndings                   item.Code = "mixed-line-endings"
+	DefectAmbiguousDuplicateContentType      item.Code = "ambiguous-duplicate-content-type"
+	DefectAmbiguousDuplicateTransferEncoding item.Code = "ambiguous-duplicate-transfer-encoding"
+	DefectInvalidContentType                 item.Code = "invalid-content-type"
+	DefectUnknownTransferEncoding            item.Code = "unknown-transfer-encoding"
 )
 
 // Multipart.
@@ -92,6 +92,8 @@ const (
 	DefectHeaderLimitExceeded      item.Code = "header-limit-exceeded" // block size or field count
 	DefectHeaderFieldLimitExceeded item.Code = "header-field-limit-exceeded"
 	DefectTotalSizeLimitExceeded   item.Code = "total-size-limit-exceeded"
+	// DefectDefectLimitExceeded says that further defects were not recorded.
+	DefectDefectLimitExceeded item.Code = "defect-limit-exceeded"
 )
 
 // Transfer decoding, reported by [Decoder] and [Entity.Decode].
