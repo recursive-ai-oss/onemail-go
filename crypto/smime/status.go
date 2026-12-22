@@ -62,7 +62,8 @@ func StatusHTML(r *Result) string {
 		case s.SenderMatch != SenderMatches || r.untrustedSender:
 			say("Signed by " + who + ", which is not the address this message is from.")
 		default:
-			say("Signed by " + who + ". The signature is valid and the certificate is trusted.")
+			say("Signed by " + who + ". The signature is valid and the certificate chains to a trusted root.")
+			say("Whether the certificate has been revoked was not checked.")
 		}
 		if len(s.Weak) > 0 {
 			say("The signature uses weak algorithms or an unsuitable certificate.")
@@ -71,8 +72,10 @@ func StatusHTML(r *Result) string {
 	if encrypted && !signed {
 		say("Encrypted but not signed: nothing shows who wrote it.")
 	}
-	if signed && len(r.Outside.ProtectedHeaders) == 0 {
-		say("The headers of the message are not covered by the signature.")
+	// Headers inside the signed content are covered; the ones a mail program
+	// shows for the message are not.
+	if signed {
+		say("The signature does not cover the headers shown for the message, such as its subject and date.")
 	}
 	if r.has(DefectUnprotectedWrapper) {
 		say("The message has other parts, which are not signed or encrypted and are not shown.")

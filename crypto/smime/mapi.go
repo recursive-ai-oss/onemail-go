@@ -109,5 +109,16 @@ func OpenMAPI(m *mapi.Message, opts ...OpenOption) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	return Open(msg, opts...)
+	r, err := Open(msg, opts...)
+	if err != nil {
+		return nil, err
+	}
+	// Only the first attachment with data is the signed or encrypted message
+	// (MS-OXOSMIME section 2.1.3); any other is outside its protection.
+	if a, err := m.AttachmentTable(); err != nil {
+		return nil, err
+	} else if len(a) > 1 && r.IsSMIME() && !r.has(DefectUnprotectedWrapper) {
+		r.Defects = append(r.Defects, defect(DefectUnprotectedWrapper))
+	}
+	return r, nil
 }

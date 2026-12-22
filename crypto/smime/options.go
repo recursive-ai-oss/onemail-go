@@ -79,7 +79,8 @@ type openConfig struct {
 type OpenOption func(*openConfig)
 
 // WithRoots gives the trust anchors. Without one no signer is trusted: the
-// system's certificate store is never used.
+// system's certificate store is never used. Revocation is not checked, so a
+// revoked certificate that still chains to a root is trusted.
 func WithRoots(certs ...*x509.Certificate) OpenOption {
 	return func(c *openConfig) { c.roots = append(c.roots, certs...) }
 }
@@ -113,6 +114,27 @@ func AllowUntrustedSigner() OpenOption { return func(c *openConfig) { c.untruste
 
 // WithDecryptionKeys gives the keys to decrypt with. Set the certificate of a
 // private key so that its recipient entry is found.
+//
+// Do not let a sender learn whether a message failed to decrypt, by a reply, a
+// bounce, a delivery or read receipt, a fetch of remote content or how long any
+// of these took. CBC content, which most mail uses, is not authenticated: a
+// sender who learns this can probe, one altered message at a time, what
+// encrypted content holds or, with RSA PKCS #1 v1.5 key transport, the content
+// key itself. [RequireAuthentication] and [RefusePKCS1v15] refuse those.
+//
+// An RSA key held in a token or key service (a crypto.Decrypter that is not an
+// *rsa.PrivateKey) also needs [cms.RecipientKey.StandInSecret] to read PKCS #1
+// v1.5: at least 16 random bytes, kept secret, and the same in every process
+// and after every restart that uses the key. It makes the content key used when
+// the padding is wrong. Were it not fixed, a sender who has one message
+// decrypted by two servers, or before and after a restart, and sees whether
+// each failed, would learn whether the padding was right (Bleichenbacher's
+// attack). Without the secret such a key is not used on a message with v1.5,
+// and the layer fails with [ErrNoStandInSecret]. An *rsa.PrivateKey needs
+// none. A Decrypter must report bad padding as an error: one that returns
+// random bytes of its own, as a wrapper passing calls to an *rsa.PrivateKey
+// does, or whose timing shows the padding, stays open to the attack whatever
+// the secret, and needs [RefusePKCS1v15].
 func WithDecryptionKeys(keys ...cms.RecipientKey) OpenOption {
 	return func(c *openConfig) { c.keys = append(c.keys, keys...) }
 }

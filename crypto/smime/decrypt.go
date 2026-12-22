@@ -2,6 +2,8 @@ package smime
 
 import (
 	"bytes"
+	"crypto"
+	"crypto/rsa"
 	"encoding/asn1"
 	"errors"
 	"slices"
@@ -151,7 +153,15 @@ func (o *opener) decrypt(l *Layer, data []byte) []byte {
 		l.fail(StatusNoDecryptionKey, errors.New("smime: no decryption key was given"))
 		return nil
 	}
-	plain, res, err := cms.DecryptBytes(data, o.cfg.keys, &cms.DecryptOptions{
+	keys, leftOut := o.cfg.keys, false
+	if !o.cfg.refusePKCS1 && slices.ContainsFunc(recipients, isPKCS1v15) {
+		keys, leftOut = withStandIn(keys)
+	}
+	if leftOut && len(keys) == 0 {
+		l.fail(StatusPolicyRejected, ErrNoStandInSecret)
+		return nil
+	}
+	plain, res, err := cms.DecryptBytes(data, keys, &cms.DecryptOptions{
 		LegacyCiphers:         o.cfg.legacy,
 		RefusePKCS1v15:        o.cfg.refusePKCS1,
 		RequireAuthentication: o.cfg.requireAuth,
@@ -164,6 +174,10 @@ func (o *opener) decrypt(l *Layer, data []byte) []byte {
 		// One answer whatever was wrong (RFC 3218 section 2.3).
 		l.fail(StatusDecryptionFailed, onecrypto.ErrDecryption)
 		return nil
+	case errors.Is(err, onecrypto.ErrWrongKey) && leftOut:
+		// The message may be for the key that was not tried.
+		l.fail(StatusPolicyRejected, ErrNoStandInSecret)
+		return nil
 	case errors.Is(err, onecrypto.ErrWrongKey):
 		l.fail(StatusNoMatchingKey, err)
 		return nil
@@ -175,8 +189,11 @@ func (o *opener) decrypt(l *Layer, data []byte) []byte {
 		return nil
 	}
 	l.Status, l.Cipher, l.Authenticated = StatusDecrypted, res.Cipher, res.Authenticated
-	if res.Key >= 0 && res.Key < len(o.cfg.keys) {
-		l.Recipient = o.cfg.keys[res.Key].Certificate
+	if res.Key >= 0 && res.Key < len(keys) {
+		l.Recipient = keys[res.Key].Certificate
+		if c := keys[res.Key].PKIXCertificate; l.Recipient == nil && c != nil {
+			l.Recipient, _ = c.X509()
+		}
 	}
 	if res.Cipher == policy.TripleDESCBC || res.Cipher == policy.RC2CBC {
 		l.Defects = append(l.Defects, defect(DefectLegacyCipher))
@@ -185,6 +202,35 @@ func (o *opener) decrypt(l *Layer, data []byte) []byte {
 		plain = []byte{}
 	}
 	return plain
+}
+
+// ErrNoStandInSecret is the error of a layer that was not decrypted because it
+// uses RSA PKCS #1 v1.5 key transport and the RSA key is held elsewhere (a
+// crypto.Decrypter that is not an *rsa.PrivateKey) with no
+// [cms.RecipientKey.StandInSecret] of at least 16 bytes. See
+// [WithDecryptionKeys].
+var ErrNoStandInSecret = errors.New("smime: an RSA key held elsewhere needs a StandInSecret for PKCS #1 v1.5")
+
+func isPKCS1v15(r *cms.RecipientInfo) bool {
+	return r.Type == cms.RecipientKeyTransport &&
+		r.KeyEncryptionAlgorithm.Algorithm.Equal(asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 1})
+}
+
+// withStandIn leaves out the RSA keys held elsewhere that have no secret to
+// make their stand-in content keys from. It does not ask which recipient a key
+// matches: any doubt leaves it out.
+func withStandIn(keys []cms.RecipientKey) (usable []cms.RecipientKey, leftOut bool) {
+	for _, k := range keys {
+		if d, ok := k.Key.(crypto.Decrypter); ok && len(k.StandInSecret) < 16 {
+			_, software := k.Key.(*rsa.PrivateKey)
+			if _, isRSA := d.Public().(*rsa.PublicKey); isRSA && !software {
+				leftOut = true
+				continue
+			}
+		}
+		usable = append(usable, k)
+	}
+	return usable, leftOut
 }
 
 // legacyCipher reports Triple DES and RC2 (RFC 3370 section 5).

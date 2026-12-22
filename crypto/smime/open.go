@@ -98,18 +98,21 @@ func (o *opener) run(m *eml.Message) error {
 			if !sound {
 				covered = nil
 			}
-			for _, s := range layer.Signers {
-				o.sender(s, covered)
-			}
 			r.Signers = append(r.Signers, layer.Signers...)
 			if covered != nil {
 				r.Outside.ProtectedHeaders = append(r.Outside.ProtectedHeaders, headerNames(signedHeaders(covered))...)
 			}
 		}
+		if next != nil {
+			o.claim(next)
+		}
 		if next == nil {
 			break
 		}
 		content, msg = next, next
+	}
+	for _, s := range r.Signers {
+		o.sender(s)
 	}
 	if bad {
 		r.Unverified = content
@@ -124,6 +127,8 @@ type opener struct {
 	policy *policy.Policy
 	res    *Result
 	outer  *eml.Entity
+	// claimed holds the authors that protected content names itself.
+	claimed []string
 }
 
 const (

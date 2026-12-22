@@ -101,9 +101,9 @@ const (
 // SenderMatch says whether a signer's certificate names the sender.
 type SenderMatch string
 
-// The answers. The address compared is that of the From header the signed
-// content carries itself, when it has one, and of the message's otherwise;
-// Sender is used when there is no From. Addresses are compared ignoring ASCII
+// The answers. The addresses compared are those of every From header that the
+// protected content of any layer carries itself, when there is one, and of the
+// message's otherwise; Sender is used when there is no From. Addresses are compared ignoring ASCII
 // case, and every mailbox must be named by the certificate (RFC 8550 section 3).
 const (
 	SenderMatches        SenderMatch = "match"
@@ -122,9 +122,10 @@ type SignerResult struct {
 	// Chain is [cms.ChainNotChecked] when no root was given.
 	Chain cms.ChainStatus
 	// Trusted reports a sound signature by a certificate that chains to one of
-	// the caller's roots. It does not say the signer is the sender.
+	// the caller's roots. It does not say the signer is the sender. Revocation
+	// is not checked: the certificate may have been revoked.
 	Trusted bool
-	// SenderMatch compares with the From inside the signed content when there
+	// SenderMatch compares with the From inside the protected content when there
 	// is one, which need not be the one the message shows; [Result.Verify]
 	// checks both.
 	SenderMatch SenderMatch
@@ -280,7 +281,12 @@ var (
 // certificate both in the From the signature covers, where there is one, and in
 // the message's own From, which is what a mail client shows.
 //
-// It does not check revocation, and says nothing about headers other than the
+// Revocation is NOT checked, of the signer's certificate or of any authority
+// above it: a signature made with a stolen and revoked key passes. A signer can
+// also be removed from a message with several without any sign; a caller that
+// needs a particular one must look for it in Signers.
+//
+// Verify says nothing about headers other than the
 // address in From: the display name, subject, date and recipients of a message
 // are normally not signed, and a signed message can be sent on to others.
 func (r *Result) Verify() error {

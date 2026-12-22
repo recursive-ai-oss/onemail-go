@@ -20,6 +20,10 @@
 //   - is the signer the sender: does the certificate name the address in From
 //     ([SignerResult.SenderMatch]).
 //
+// Revocation is not checked anywhere in this package: trusted means that the
+// chain to a root holds at the time asked about, not that no certificate in it
+// has been revoked.
+//
 // Anyone can sign with a self-made certificate that names any address, so a
 // sound signature alone says nothing about who sent a message. [Result.Verify]
 // asks all of these at once, and also that nothing was added around what is
@@ -32,6 +36,7 @@
 //
 // Encryption with AES-CBC, which most mail uses, does not show that content was
 // not altered: such layers carry [DefectUnauthenticatedEncryption]. Do not let
-// displayed content load anything from the network, and do not join decrypted
-// text to the text around it.
+// displayed content load anything from the network, do not join decrypted text
+// to the text around it, and do not let a sender learn whether a message failed
+// to decrypt (see [WithDecryptionKeys]).
 package smime

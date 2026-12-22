@@ -395,15 +395,30 @@ func covers(certificate, from []string) bool {
 	return len(from) > 0
 }
 
-// sender compares a signer with the sender of the signed content, or else of
-// the message.
-func (o *opener) sender(s *SignerResult, content *eml.Message) {
+// claim notes the authors that the content of a layer names, in its own header
+// and in that of a message it wraps: a mail program may show either.
+func (o *opener) claim(content *eml.Message) {
+	entities := []*eml.Entity{content.Root}
+	if in := signedHeaders(content); in != content.Root {
+		entities = append(entities, in)
+	}
+	for _, e := range entities {
+		if from, ok := authors(e); ok {
+			if len(from) == 0 {
+				from = []string{""} // a From that names nobody matches no one
+			}
+			o.claimed = append(o.claimed, from...)
+		}
+	}
+}
+
+// sender compares a signer with the authors the protected content names, or
+// else with those of the message.
+func (o *opener) sender(s *SignerResult) {
 	outer, hasOuter := authors(o.outer)
 	from := outer
-	if content != nil {
-		if inner, ok := authors(signedHeaders(content)); ok {
-			from = inner
-		}
+	if len(o.claimed) > 0 {
+		from = o.claimed
 	}
 	switch {
 	case s.Certificate == nil:
