@@ -191,3 +191,18 @@ func TestConversationIndex(t *testing.T) {
 		}
 	}
 }
+
+func TestAuthorsHTMLIsNeverLost(t *testing.T) {
+	plain := parse(t, "From: a@x.example\nMessage-ID: <p@x.example>\nContent-Type: text/plain; format=flowed\n\nquoted\n")
+	for _, opts := range [][]Option{nil, {WithoutQuote()}, {AsAttachment()}} {
+		for _, v := range []func(item.Item, ...Option) (*Result, error){Reply, Forward} {
+			res, err := v(plain, append([]Option{WithHTML("<p>My <b>own</b> words</p>")}, opts...)...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out := wire(t, res.Message); !strings.Contains(out, "My own words") && !strings.Contains(out, "My <b>own</b> words") {
+				t.Errorf("lost: %q", out)
+			}
+		}
+	}
+}

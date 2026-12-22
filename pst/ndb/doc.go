@@ -9,6 +9,9 @@
 // read one structure from a span of bytes, wherever it was found, so that damaged files and unreferenced
 // space can be examined.
 //
+// Scan finds pages and blocks without the B-trees, and NewIndexedFile reads a
+// store by an index the caller rebuilt from them.
+//
 // Damage never stops reading: what is wrong is recorded as an
 // [recursiveai.org/go/onemail/item.Defect] and what can still be read is
 // returned. Errors are failures to read the underlying bytes, and [ErrFormat].

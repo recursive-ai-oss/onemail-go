@@ -35,11 +35,15 @@
 //
 // The author's text comes first, then the quoted original. Plain text is quoted
 // with ">", keeping format=flowed (RFC 3676 section 4.5); HTML goes into a
-// blockquote. Both forms are quoted when the original has both. Neither is
-// converted into the other, and the quoted HTML is not sanitized: it is as
-// hostile as the original. When the quoted original has no HTML, HTML given by
-// the caller is not used; when it has no plain text, text given by the caller
-// is put into the HTML.
+// blockquote. Both forms are quoted when the original has both. Neither form of
+// the original is converted into the other, and the quoted HTML is not
+// sanitized: it is as hostile as the original.
+//
+// What the author gives is never left out. Text given alone is also put into
+// the HTML. HTML given alone is also written as plain text, converted by
+// [display.Text], wherever there is a plain part; so a reply to a message with
+// plain text only carries the author's words without their formatting. When
+// both are given, the text stands for the HTML where no HTML part is written.
 //
 // # Outlook originals
 //

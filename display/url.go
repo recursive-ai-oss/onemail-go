@@ -2,6 +2,8 @@ package display
 
 import (
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // maxURL is the longest remote URL or link kept.
@@ -68,6 +70,36 @@ func classify(raw string) (string, urlForm) {
 		}
 	}
 	return "", urlBad
+}
+
+// unseen reports a character that would not show as what it is in an address:
+// a control or format character (direction overrides among them), an invisible
+// or unassigned one, or a space other than U+0020.
+func unseen(r rune) bool {
+	return r != ' ' && (!unicode.IsGraphic(r) || unicode.IsSpace(r) || r == utf8.RuneError || r == 0x2800 ||
+		unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector))
+}
+
+// showURL writes a URL or a mail address for a reader, with the characters that
+// could disguise it percent-encoded (RFC 3986 section 2.1).
+func showURL(u string) string {
+	if strings.IndexFunc(u, unseen) < 0 {
+		return u
+	}
+	const digits = "0123456789ABCDEF"
+	var b strings.Builder
+	for i := 0; i < len(u); {
+		r, n := utf8.DecodeRuneInString(u[i:])
+		if !unseen(r) {
+			b.WriteString(u[i : i+n])
+			i += n
+			continue
+		}
+		for ; n > 0; n, i = n-1, i+1 {
+			b.Write([]byte{'%', digits[u[i]>>4], digits[u[i]&15]})
+		}
+	}
+	return b.String()
 }
 
 // schemeOf returns the lower-case scheme, or "" when there is none.
@@ -138,10 +170,10 @@ func (s *sanitizer) returned(raw string) (string, bool) {
 	if s.o.webOnly {
 		return "", false
 	}
-	// A scheme of the host application.
+	// A scheme of the host application, which the caller has to name.
 	u = strings.TrimFunc(raw, func(r rune) bool { return r <= ' ' })
 	scheme := schemeOf(u)
-	if scheme == "" || scheme == "data" || scheme == "http" || scheme == "https" || deniedSchemes[scheme] ||
+	if scheme == "" || scheme == "data" || scheme == "http" || scheme == "https" || !s.o.schemes[scheme] || deniedSchemes[scheme] ||
 		strings.IndexFunc(u, unwritable) >= 0 {
 		return "", false
 	}
@@ -239,10 +271,9 @@ func (s *sanitizer) link(raw string) (string, bool) {
 	case urlRemote:
 		return s.remote(u, KindLink, "a href")
 	case urlFragment:
-		if len(u) > 1 {
-			return "#" + namePrefix + u[1:], true
-		}
-		return u, true
+		// A bare "#" too: followed in the host's page, it would change that
+		// page's location.
+		return "#" + namePrefix + u[1:], true
 	}
 	s.change(URLRejected, "a href")
 	return "", false

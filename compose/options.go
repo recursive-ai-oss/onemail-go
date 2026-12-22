@@ -162,8 +162,8 @@ func WithMessageIDDomain(domain string) Option { return func(c *config) { c.mess
 // WithText sets the author's plain text, written above the quote.
 func WithText(text string) Option { return func(c *config) { c.text = text } }
 
-// WithHTML sets the author's HTML, written above the quote. It is written as
-// given.
+// WithHTML sets the author's HTML, written above the quote as given. Without
+// [WithText] it is also the source of the plain part.
 func WithHTML(html string) Option { return func(c *config) { c.html = html } }
 
 // WithAttribution replaces the line above a reply's quote, "On <date>, <name>
@@ -212,9 +212,9 @@ type Exporter func(item.Item) (*eml.Message, item.LossReport, error)
 
 // WithExporter supplies the MIME form of an original, or of a message attached
 // to it, that is not a MIME message, where one is attached to the new message.
-// Its losses are listed in [Result.Report]. Without it such a message is rebuilt
-// from the shared view and reported with [DefectParentSynthesized]. An error
-// stops composing.
+// Its losses are listed in [Result.Report]. Without it, or when it returns no
+// message and no error, such a message is rebuilt from the shared view and
+// reported with [DefectParentSynthesized]. An error stops composing.
 func WithExporter(export Exporter) Option {
 	return func(c *config) { c.export = export }
 }

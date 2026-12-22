@@ -3,6 +3,7 @@ package ndb
 import (
 	"errors"
 	"fmt"
+	"io"
 )
 
 // ErrNIDSpace is returned when a type of node has no index left.
@@ -34,6 +35,7 @@ func (e *Editor) RevertTo(m Mark) error {
 	if err := e.usable(); err != nil {
 		return err
 	}
+	defer e.stopOnPanic()
 	for len(e.journal) > max(int(m), 0) {
 		u := e.journal[len(e.journal)-1]
 		e.journal = e.journal[:len(e.journal)-1]
@@ -75,7 +77,7 @@ func (e *Editor) delete(t *editTree, key uint64) error {
 // write puts bytes in the file. A failure stops the editor, as what is on disk
 // is then not known.
 func (e *Editor) write(p []byte, at int64) error {
-	if _, err := e.s.WriteAt(p, at); err != nil {
+	if err := writeAll(e.s, p, at); err != nil {
 		return e.fail(err)
 	}
 	e.length = max(e.length, at+int64(len(p)))
@@ -96,6 +98,16 @@ func (e *Editor) sync() error {
 		return e.fail(err)
 	}
 	return nil
+}
+
+// writeAll is WriteAt that also takes a short write without an error, which
+// io.WriterAt does not allow, for a failure.
+func writeAll(w io.WriterAt, p []byte, at int64) error {
+	n, err := w.WriteAt(p, at)
+	if err == nil && n != len(p) {
+		err = io.ErrShortWrite
+	}
+	return err
 }
 
 var zeros [64 << 10]byte

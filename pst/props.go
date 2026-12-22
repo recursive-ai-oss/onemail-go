@@ -178,6 +178,10 @@ func (r *reading) property(id uint16, t mapi.PropType, v ltp.Value) (p mapi.Prop
 			return p, false, err
 		}
 		if !ok || int64(len(raw)) > r.s.limits.Structure.MaxValueBytes {
+			if h := r.s.holes; h != nil {
+				h.heap = true
+				h.missing(r.sub, id, t, false)
+			}
 			r.report(DefectValueUnreadable)
 			return p, false, nil
 		}
@@ -188,35 +192,51 @@ func (r *reading) property(id uint16, t mapi.PropType, v ltp.Value) (p mapi.Prop
 			raw = le.AppendUint32(nil, uint32(v.HNID()))
 			break
 		}
-		rc, err := v.Open()
-		if errors.Is(err, ltp.ErrUnreadable) {
-			r.report(DefectValueUnreadable)
-			return p, false, nil
+		if r.s.holes != nil {
+			return r.subnodeValue(id, t, v)
 		}
-		if err != nil {
-			return p, false, err
-		}
-		rc.Close()
-		if !t.Multi() {
-			p = mapi.NewLazyProperty(mapi.ID(id), t, v)
-			r.name(&p)
-			return p, true, nil
-		}
-		// The values of a multi-valued property are cut out of the whole,
-		// which is read for it.
-		size, err := v.Size()
-		if err != nil || !r.keep(size) {
-			return p, false, err
-		}
-		raw, err = v.Bytes()
-		if errors.Is(err, item.ErrLimit) || err == nil && raw == nil {
-			r.report(DefectValueUnreadable)
-			return p, false, nil
-		}
-		if err != nil {
-			return p, false, err
-		}
+		return r.storedProperty(id, t, v)
 	}
+	return r.made(id, t, raw)
+}
+
+func errorIsUnreadable(err error) bool { return errors.Is(err, ltp.ErrUnreadable) }
+
+// storedProperty makes the property of a value kept in a subnode.
+func (r *reading) storedProperty(id uint16, t mapi.PropType, v ltp.Value) (p mapi.Property, ok bool, err error) {
+	rc, err := v.Open()
+	if errorIsUnreadable(err) {
+		r.report(DefectValueUnreadable)
+		return p, false, nil
+	}
+	if err != nil {
+		return p, false, err
+	}
+	rc.Close()
+	if !t.Multi() {
+		p = mapi.NewLazyProperty(mapi.ID(id), t, v)
+		r.name(&p)
+		return p, true, nil
+	}
+	// The values of a multi-valued property are cut out of the whole,
+	// which is read for it.
+	size, err := v.Size()
+	if err != nil || !r.keep(size) {
+		return p, false, err
+	}
+	raw, err := v.Bytes()
+	if errors.Is(err, item.ErrLimit) || err == nil && raw == nil {
+		r.report(DefectValueUnreadable)
+		return p, false, nil
+	}
+	if err != nil {
+		return p, false, err
+	}
+	return r.made(id, t, raw)
+}
+
+// made makes a property of the bytes of its value.
+func (r *reading) made(id uint16, t mapi.PropType, raw []byte) (p mapi.Property, ok bool, err error) {
 	if t.Multi() {
 		n, ok := count(t, raw)
 		if !ok {

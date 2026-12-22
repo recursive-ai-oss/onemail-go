@@ -2,6 +2,7 @@ package convert
 
 import (
 	"recursiveai.org/go/onemail/calendar"
+	"recursiveai.org/go/onemail/contact"
 	"recursiveai.org/go/onemail/eml"
 	"recursiveai.org/go/onemail/mapi"
 	"recursiveai.org/go/onemail/tnef"
@@ -65,7 +66,23 @@ type config struct {
 
 	tnefMessage, noTransport, bcc bool
 	boundaries                    func() string
+
+	vcardVersion           contact.Version
+	noPhoto, groupsAsLists bool
 }
+
+// WithVCardVersion sets the version of the card [ToVCard] writes:
+// [contact.Version30], the default and that of MS-OXVCARD, or
+// [contact.Version40].
+func WithVCardVersion(v contact.Version) Option { return func(c *config) { c.vcardVersion = v } }
+
+// WithoutPhoto makes [ToVCard] leave the contact photo out, which the report
+// then lists.
+func WithoutPhoto() Option { return func(c *config) { c.noPhoto = true } }
+
+// WithGroupsAsLists makes [FromVCard] turn a card of KIND:group into a
+// distribution list of its mail members instead of a contact.
+func WithGroupsAsLists() Option { return func(c *config) { c.groupsAsLists = true } }
 
 // WithLimits sets the limits of a conversion.
 func WithLimits(l Limits) Option { return func(c *config) { c.limits = l } }
@@ -138,6 +155,9 @@ func newConfig(opts []Option) *config {
 		case *f.v < 0:
 			*f.v = int(^uint(0) >> 1)
 		}
+	}
+	if c.vcardVersion != contact.Version40 {
+		c.vcardVersion = contact.Version30
 	}
 	if c.productID == "" {
 		c.productID = calendar.ProductID

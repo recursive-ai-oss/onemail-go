@@ -40,6 +40,9 @@ const (
 	// DefectAmbiguousObjectReference: an embedded message is referred to by a
 	// bare subnode identifier and not the structure of MS-PST section 2.3.3.5.
 	DefectAmbiguousObjectReference item.Code = "ambiguous-object-reference"
+	// DefectMembershipMismatch: a message or folder and the tables of the
+	// folders disagree about where it is. Only an [Editor] looks for this.
+	DefectMembershipMismatch item.Code = "membership-mismatch"
 )
 
 func defect(code item.Code) item.Defect {

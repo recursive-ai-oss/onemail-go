@@ -31,7 +31,8 @@ const (
 
 // Card is what a mail reader shows above an invitation. Its text fields come
 // from the sender and are not escaped; [Card.HTML] escapes them. Control
-// characters, direction overrides and invisible characters are replaced.
+// characters, direction overrides and invisible characters are replaced; in
+// addresses and links they are percent-encoded.
 type Card struct {
 	// Method is the iTIP method as written, in upper case, or "".
 	Method calendar.Method
@@ -285,6 +286,15 @@ func (c *Card) field(s string, o *cardOptions) string {
 	return s
 }
 
+// address is field for a mail address, where replacing a character would be
+// taken for part of the address.
+func (c *Card) address(s string, o *cardOptions) string {
+	if len(s) > o.maxField*4+4 {
+		s = s[:o.maxField*4+4]
+	}
+	return c.field(showURL(s), o)
+}
+
 func (c *Card) description(s string, o *cardOptions) string {
 	cut := false
 	var out []string
@@ -345,7 +355,7 @@ func makeCard(m *calendar.Component, changed int, o *cardOptions) Card {
 		c.Attendees = append(c.Attendees, c.attendee(a, o))
 	}
 	if a, ok := m.Organizer(); ok {
-		name, addr := c.field(a.CommonName, o), c.field(a.Email, o)
+		name, addr := c.field(a.CommonName, o), c.address(a.Email, o)
 		switch {
 		case name == "":
 			c.Organizer = addr
@@ -379,7 +389,7 @@ func calendarOf(m *calendar.Component) *calendar.Component {
 }
 
 func (c *Card) attendee(a calendar.Attendee, o *cardOptions) CardAttendee {
-	out := CardAttendee{Name: c.field(a.CommonName, o), Address: c.field(a.Email, o), Role: "required", Response: "no reply yet"}
+	out := CardAttendee{Name: c.field(a.CommonName, o), Address: c.address(a.Email, o), Role: "required", Response: "no reply yet"}
 	switch asciiLower(a.Role) {
 	case "opt-participant":
 		out.Role = "optional"
@@ -425,7 +435,7 @@ func (c *Card) action(m *calendar.Component, attendees []calendar.Attendee, canc
 			}
 			who := c.field(a.CommonName, o)
 			if who == "" {
-				who = c.field(a.Email, o)
+				who = c.address(a.Email, o)
 			}
 			return who + " " + verb
 		}
@@ -651,7 +661,7 @@ func (c *Card) links(m *calendar.Component, o *cardOptions) {
 				c.defect(DefectURLRejected)
 				continue
 			}
-			u = urlEscaper.Replace(u)
+			u = showURL(urlEscaper.Replace(u))
 			if seen[u] {
 				continue
 			}

@@ -34,5 +34,7 @@
 !/smtp/
 !/convert/
 !/compose/
+!/sniff/
 !/msg/
 !/olm/
+!/pop3/

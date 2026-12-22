@@ -274,7 +274,7 @@ func (w *Writer) flush() error {
 	if w.err != nil || len(w.buf) == 0 {
 		return w.err
 	}
-	if _, err := w.out.WriteAt(w.buf, w.bufAt); err != nil {
+	if err := writeAll(w.out, w.buf, w.bufAt); err != nil {
 		return w.fail(err)
 	}
 	w.buf = w.buf[:0]
@@ -483,7 +483,7 @@ func (w *Writer) complete() (Summary, error) {
 		encryption: w.cfg.encryption,
 	})
 	// The header goes in one write, after everything it refers to is durable.
-	if _, err := w.out.WriteAt(header, 0); err != nil {
+	if err := writeAll(w.out, header, 0); err != nil {
 		return Summary{}, err
 	}
 	if err := w.out.Sync(); err != nil {
