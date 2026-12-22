@@ -122,6 +122,8 @@ func unquote(b []byte, t token) []byte {
 	return out
 }
 
+func isWord(k tokenKind) bool { return k == tokAtom || k == tokQuoted }
+
 type addressParser struct {
 	b []byte
 	f found
@@ -172,6 +174,11 @@ func (p *addressParser) addrSpec(tokens []token, at int) string {
 			ats++
 		}
 		text := p.b[t.start:t.end]
+		// Two words with neither "." nor "@" between them, as in a"."@x.
+		if len(out) > 0 && !t.space && isWord(t.kind) && isWord(previous.kind) &&
+			text[0] != '.' && out[len(out)-1] != '.' {
+			p.f.add(DefectInvalidAddressSyntax, t.start)
+		}
 		if len(out) > 0 && t.space && t.kind != '@' && previous.kind != '@' &&
 			text[0] != '.' && out[len(out)-1] != '.' {
 			out = append(out, ' ')
@@ -258,7 +265,8 @@ func (p *addressParser) mailboxes(tokens []token, out []item.Address) []item.Add
 		start := 0
 		if at := indexKind(words, '@'); at > 0 {
 			start = at - 1
-			for start > 0 && (p.b[words[start].start] == '.' || p.b[words[start-1].end-1] == '.') {
+			for start > 0 && (!words[start].space && isWord(words[start-1].kind) ||
+				p.b[words[start].start] == '.' || p.b[words[start-1].end-1] == '.') {
 				start--
 			}
 		}

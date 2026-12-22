@@ -254,7 +254,7 @@ func build(s *scanner, src *source) (*Entity, error) {
 				e.defects = append(e.defects, ev.Defect)
 			case defects == max:
 				d := ev.Defect
-				d.Code = DefectDefectLimitExceeded
+				d.Code = item.DefectLimitExceeded
 				e.defects = append(e.defects, d)
 			}
 			defects++

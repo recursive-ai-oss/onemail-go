@@ -247,7 +247,7 @@ func (m *Message) defects() []item.Defect {
 	}
 	if n := m.maxDefects; n > 0 && len(list) > n {
 		list = list[:n+1]
-		list[n].Code, list[n].Family = DefectDefectLimitExceeded, Family
+		list[n].Code, list[n].Family = item.DefectLimitExceeded, Family
 	}
 	return list
 }

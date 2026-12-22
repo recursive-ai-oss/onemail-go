@@ -9,7 +9,8 @@
 //
 // Input is treated as hostile. Reading never fails on malformed content: it
 // takes a documented reading and reports an [item.Defect]. [Limits] bound
-// nesting, part count and header size.
+// nesting, part count and header size. Blanks after a boundary are padding, up
+// to 998 of them; a line with more is body text.
 //
 // A *Message is an [item.Item].
 package eml
