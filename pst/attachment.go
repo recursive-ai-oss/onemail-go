@@ -198,7 +198,12 @@ func (t *tree) object(r *reading, a *mapi.Attachment, place ndb.NID, above []ndb
 		if err != nil {
 			return err
 		}
-		stored := mapi.NewLazyProperty(idAttachDataObject, mapi.TypeObject, d)
+		var content item.Content = d
+		if h := t.s.holes; h != nil && !h.complete(e.Data) {
+			h.missing(place, uint16(idAttachDataObject), mapi.TypeObject, true)
+			content = incompleteContent{d}
+		}
+		stored := mapi.NewLazyProperty(idAttachDataObject, mapi.TypeObject, content)
 		stored.Flags = 0
 		a.Props.Set(stored)
 		return nil
