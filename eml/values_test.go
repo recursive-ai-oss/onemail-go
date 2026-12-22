@@ -47,7 +47,7 @@ func TestParseAddresses(t *testing.T) {
 
 func TestParseParameters(t *testing.T) {
 	value, params, defects := ParseParameters([]byte("Text/Plain (c); a*1=two; a*0*=utf-8''one%20; b=x y.pdf (c); c=\"q\\\"; d\""))
-	if got := fmt.Sprint(value, params, len(defects)); got != `text/plain[{a one two} {b x y.pdf} {c q"; d}] 0` {
+	if got := fmt.Sprint(value, params, len(defects)); got != `text/plain[{a one two utf-8  true} {b x y.pdf   false} {c q"; d   false}] 0` {
 		t.Error(got)
 	}
 }

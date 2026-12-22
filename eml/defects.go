@@ -92,8 +92,6 @@ const (
 	DefectHeaderLimitExceeded      item.Code = "header-limit-exceeded" // block size or field count
 	DefectHeaderFieldLimitExceeded item.Code = "header-field-limit-exceeded"
 	DefectTotalSizeLimitExceeded   item.Code = "total-size-limit-exceeded"
-	// DefectDefectLimitExceeded says that further defects were not recorded.
-	DefectDefectLimitExceeded item.Code = "defect-limit-exceeded"
 )
 
 // Transfer decoding, reported by [Decoder] and [Entity.Decode].

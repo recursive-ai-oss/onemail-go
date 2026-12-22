@@ -14,10 +14,3 @@ type Address struct {
 	Group   bool
 	Members []item.Address
 }
-
-// FormatParameters writes a value and its parameters, quoting values and using
-// RFC 2231 extended and continued forms where needed. It returns
-// [ErrInvalidHeader] if value or a parameter name is not a valid token.
-func FormatParameters(value string, params Params) (string, error) {
-	return "", errNotImplemented
-}
