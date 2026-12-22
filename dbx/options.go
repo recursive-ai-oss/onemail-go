@@ -1,0 +1,72 @@
+package dbx
+
+import "math"
+
+// Limits bound what reading a file may use. A zero field keeps the default; a
+// negative one removes the limit. Each value is the largest accepted.
+//
+// Reaching a limit is not an error: what is over it is left out or cut, and a
+// defect records that.
+type Limits struct {
+	// MaxRecordBytes is the body of one record: what the store holds about a
+	// message or folder. A larger record is skipped. Default 1 MiB.
+	MaxRecordBytes int
+	// MaxTreeDepth is the number of index nodes from the root to a leaf, both
+	// included. Deeper nodes are skipped. Default 32.
+	MaxTreeDepth int
+	// MaxMessageBytes is the length of one message. A longer one is cut.
+	// Default 2 GiB.
+	MaxMessageBytes int64
+	// MaxFolders is the number of folders a [Store] lists from Folders.dbx.
+	// Default 100,000.
+	MaxFolders int
+	// MaxDefects is the number of defects a [File] or [Store] keeps. Further
+	// ones are replaced by a single [recursiveai.org/go/onemail/item.DefectLimitExceeded]. Default 10,000.
+	MaxDefects int
+}
+
+// DefaultLimits returns the limits used when none are given.
+func DefaultLimits() Limits {
+	return Limits{
+		MaxRecordBytes:  1 << 20,
+		MaxTreeDepth:    32,
+		MaxMessageBytes: 2 << 30,
+		MaxFolders:      100_000,
+		MaxDefects:      10_000,
+	}
+}
+
+// Option configures how files are read.
+type Option func(*config)
+
+type config struct{ limits Limits }
+
+// WithLimits sets resource limits.
+func WithLimits(l Limits) Option {
+	return func(c *config) { c.limits = l }
+}
+
+func newConfig(opts []Option) config {
+	var c config
+	for _, o := range opts {
+		o(&c)
+	}
+	d, l := DefaultLimits(), &c.limits
+	l.MaxRecordBytes = bound(l.MaxRecordBytes, d.MaxRecordBytes, math.MaxInt)
+	l.MaxTreeDepth = bound(l.MaxTreeDepth, d.MaxTreeDepth, math.MaxInt)
+	l.MaxMessageBytes = bound(l.MaxMessageBytes, d.MaxMessageBytes, math.MaxInt64)
+	l.MaxFolders = bound(l.MaxFolders, d.MaxFolders, math.MaxInt)
+	l.MaxDefects = bound(l.MaxDefects, d.MaxDefects, math.MaxInt)
+	return c
+}
+
+// bound resolves one limit: zero is the default, negative is none.
+func bound[T int | int64](v, def, none T) T {
+	switch {
+	case v == 0:
+		return def
+	case v < 0:
+		return none
+	}
+	return v
+}

@@ -48,7 +48,7 @@ type Provenance struct {
 	// Offset and Length are the item's byte range in its container file; -1
 	// when the item is not a byte range, as in a PST.
 	Offset, Length int64
-	// Index is the item's position in the order the store lists them, from 0;
-	// -1 for a single item.
+	// Index is the item's position in the order its container lists it, from 0:
+	// its folder, where the store has folders. It is -1 for a single item.
 	Index int64
 }

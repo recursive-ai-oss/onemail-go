@@ -16,6 +16,10 @@ type Code string
 // "ambiguous-".
 func (c Code) Ambiguous() bool { return strings.HasPrefix(string(c), "ambiguous-") }
 
+// DefectLimitExceeded says that more defects were found than are kept. Every
+// family uses it, as the last defect of a list that was cut.
+const DefectLimitExceeded Code = "defect-limit-exceeded"
+
 // Defect is something a reader repaired, guessed or refused. Defects are data:
 // they never stop reading.
 type Defect struct {
@@ -24,13 +28,20 @@ type Defect struct {
 	// Offset is the byte position in the item's own bytes, or in the input of
 	// the function that reported it. It is -1 when there is no position.
 	Offset int64
+	// File is the name of the file Offset belongs to, within a store made of
+	// several; otherwise "".
+	File string
 }
 
-// String returns the defect as "family: code at offset n".
+// String returns the defect as "family: code at offset n in file", leaving out
+// what it does not have.
 func (d Defect) String() string {
 	s := string(d.Family) + ": " + string(d.Code)
 	if d.Offset >= 0 {
 		s += " at offset " + itoa(d.Offset)
+	}
+	if d.File != "" {
+		s += " in " + d.File
 	}
 	return s
 }
