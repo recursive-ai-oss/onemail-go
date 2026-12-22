@@ -201,3 +201,19 @@ func TestFormDefects(t *testing.T) {
 		}
 	}
 }
+
+func TestNarrowFoldWidth(t *testing.T) {
+	d := New()
+	p, _ := NewProperty("X", "abcdef\u00e9")
+	if err := d.Root.AddProperty(p); err != nil {
+		t.Fatal(err)
+	}
+	for width, want := range map[int]string{
+		5: "X:abc\r\n def\r\n \u00e9\r\n",
+		1: "X:\r\n a\r\n b\r\n c\r\n d\r\n e\r\n f\r\n \u00e9\r\n",
+	} {
+		if got := string(d.Encode(WithFoldWidth(width))); got != want {
+			t.Errorf("width %d: %q", width, got)
+		}
+	}
+}
