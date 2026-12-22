@@ -15,6 +15,9 @@ type Limits struct {
 	MaxSignedHeaders int
 }
 
+// DefaultLimits returns the limits used when none are given.
+func DefaultLimits() Limits { return newConfig(nil).limits }
+
 type config struct {
 	resolver          Resolver
 	now               func() time.Time
@@ -50,7 +53,7 @@ func newConfig(opts []Option) *config {
 	return c
 }
 
-// WithResolver sets where key records are looked up. The default is a Client
+// WithResolver sets where key records are looked up. The default is a DNSClient
 // using the system's name servers. A *net.Resolver also serves.
 func WithResolver(r Resolver) Option { return func(c *config) { c.resolver = r } }
 

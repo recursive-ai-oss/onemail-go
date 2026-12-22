@@ -86,9 +86,9 @@ func (k Key) profile() (*profile, error) {
 	return p, err
 }
 
-// StringToKey derives a key from a password, as RFC 3962 and RFC 8009 define.
+// stringToKey derives a key from a password, as RFC 3962 and RFC 8009 define.
 // An iterations of zero takes the type's default.
-func StringToKey(t EncryptionType, password, salt string, iterations int) (Key, error) {
+func stringToKey(t EncryptionType, password, salt string, iterations int) (Key, error) {
 	p, err := t.profile()
 	if err != nil {
 		return Key{}, err
@@ -175,9 +175,9 @@ func (p *profile) mac(key []byte, parts ...[]byte) []byte {
 	return m.Sum(nil)[:p.macLen]
 }
 
-// Encrypt protects plaintext under the key for one key usage number (RFC 4120
+// encryptRandom protects plaintext under the key for one key usage number (RFC 4120
 // section 7.5.1), with a random confounder.
-func (k Key) Encrypt(usage uint32, plaintext []byte) ([]byte, error) {
+func (k Key) encryptRandom(usage uint32, plaintext []byte) ([]byte, error) {
 	return k.encrypt(usage, randomBytes(aes.BlockSize), plaintext)
 }
 
@@ -208,9 +208,9 @@ func (k Key) encrypt(usage uint32, confounder, plaintext []byte) ([]byte, error)
 	return append(out, p.mac(ki, data)...), nil
 }
 
-// Decrypt checks and removes the protection of Encrypt. Altered data, another
+// decrypt checks and removes the protection of encryptRandom. Altered data, another
 // key or another usage give ErrIntegrity.
-func (k Key) Decrypt(usage uint32, ciphertext []byte) ([]byte, error) {
+func (k Key) decrypt(usage uint32, ciphertext []byte) ([]byte, error) {
 	p, err := k.profile()
 	if err != nil {
 		return nil, err
@@ -241,9 +241,9 @@ func (k Key) Decrypt(usage uint32, ciphertext []byte) ([]byte, error) {
 	return data[aes.BlockSize:], nil
 }
 
-// Checksum returns the keyed checksum of the key's type over data for one key
+// checksum returns the keyed checksum of the key's type over data for one key
 // usage number.
-func (k Key) Checksum(usage uint32, data []byte) ([]byte, error) {
+func (k Key) checksum(usage uint32, data []byte) ([]byte, error) {
 	p, err := k.profile()
 	if err != nil {
 		return nil, err

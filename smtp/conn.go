@@ -38,9 +38,9 @@ func withPort(address string, s Security) string {
 	return net.JoinHostPort(strings.Trim(address, "[]"), port)
 }
 
-// Dial connects to a server, given as "host" or "host:port". With
+// DialConn connects to a server, given as "host" or "host:port". With
 // [WithSecurity] [TLS] the handshake runs at once.
-func Dial(ctx context.Context, address string, opts ...Option) (*Conn, error) {
+func DialConn(ctx context.Context, address string, opts ...Option) (*Conn, error) {
 	return dial(ctx, address, newConfig(opts))
 }
 
@@ -254,11 +254,11 @@ func (c *Conn) StartTLS(ctx context.Context) error {
 // (RFC 4954 section 4, RFC 5321 section 4.5.3.1.4).
 const maxAuthLine = 510
 
-// Auth runs one SASL exchange (RFC 4954). Unless [WithAllowInsecureAuth] was
+// Authenticate runs one SASL exchange (RFC 4954). Unless [AllowInsecureAuth] was
 // given, a mechanism that needs encryption is refused without TLS before
 // anything is written. A refusal is a *[ReplyError] of kind ErrAuth; a failure
 // on the client's side matches sasl.ErrExchange or sasl.ErrCredentials.
-func (c *Conn) Auth(ctx context.Context, m sasl.Mechanism) (Reply, error) {
+func (c *Conn) Authenticate(ctx context.Context, m sasl.Mechanism) (Reply, error) {
 	info := m.Info()
 	if !c.w.Secure() && !info.Cleartext && !c.cfg.allowInsecure {
 		return Reply{}, ErrInsecureAuth

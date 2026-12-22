@@ -201,13 +201,13 @@ func key(id ndb.BID) ndb.BID { return id &^ 1 }
 
 // Recover opens the named store for recovery. Close it when done. It returns
 // [ErrFormat] when nothing of a store is in the file.
-func Recover(name string, opts ...RecoveryOption) (*Recovery, error) {
-	return RecoverContext(context.Background(), name, opts...)
+func OpenRecovery(name string, opts ...RecoveryOption) (*Recovery, error) {
+	return OpenRecoveryContext(context.Background(), name, opts...)
 }
 
-// RecoverContext is [Recover] with a context that stops the work, then and in
+// RecoverContext is [OpenRecovery] with a context that stops the work, then and in
 // later calls.
-func RecoverContext(ctx context.Context, name string, opts ...RecoveryOption) (*Recovery, error) {
+func OpenRecoveryContext(ctx context.Context, name string, opts ...RecoveryOption) (*Recovery, error) {
 	file, err := filelock.OpenReader(name)
 	if err != nil {
 		return nil, err
@@ -252,7 +252,7 @@ func NewRecoveryContext(ctx context.Context, src io.ReaderAt, size int64, opts .
 	return r, nil
 }
 
-// Close closes the file if [Recover] opened it.
+// Close closes the file if [OpenRecovery] opened it.
 func (r *Recovery) Close() error {
 	if r.closer == nil {
 		return nil

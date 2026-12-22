@@ -53,7 +53,7 @@ func FuzzEditDamaged(f *testing.F) {
 			reseal(data)
 		}
 		d := &disk{recorded: recorded{data: data}}
-		e, err := pst.EditFile(d, int64(len(data)), pst.WithEditorOptions(
+		e, err := pst.NewEditor(d, int64(len(data)), pst.WithEditorOptions(
 			ndb.AllowRisks(ndb.RiskHeaderChecksum, ndb.RiskAllocationMaps, ndb.RiskDensityList, ndb.RiskDamage)))
 		if err != nil {
 			if len(d.log) != 0 {

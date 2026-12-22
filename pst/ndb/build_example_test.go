@@ -9,13 +9,13 @@ import (
 	"recursiveai.org/go/onemail/pst/ndb"
 )
 
-func ExampleCreateFile() {
+func ExampleCreate() {
 	dir, err := os.MkdirTemp("", "example")
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer os.RemoveAll(dir)
-	w, err := ndb.CreateFile(filepath.Join(dir, "nodes.pst"), ndb.WithEncryption(ndb.EncryptionCyclic))
+	w, err := ndb.Create(filepath.Join(dir, "nodes.pst"), ndb.WithEncryption(ndb.EncryptionCyclic))
 	if err != nil {
 		log.Fatal(err)
 	}

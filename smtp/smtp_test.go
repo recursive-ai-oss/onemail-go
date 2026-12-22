@@ -116,7 +116,7 @@ func (s *server) serve(nc net.Conn) {
 
 func connect(t *testing.T, s *server, opts ...smtp.Option) *smtp.Client {
 	t.Helper()
-	c, err := smtp.Connect(ctx, s.start(t), append([]smtp.Option{smtp.WithSecurity(smtp.NoTLS)}, opts...)...)
+	c, err := smtp.Dial(ctx, s.start(t), append([]smtp.Option{smtp.WithSecurity(smtp.NoTLS)}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func TestRequiredTLS(t *testing.T) {
 		"no tls":      {[]string{"STARTTLS"}, map[string]string{"STARTTLS": "220 go"}},
 	} {
 		s := &server{ext: append(c.ext, "AUTH PLAIN"), replies: c.replies}
-		_, err := smtp.Connect(ctx, s.start(t), smtp.WithReadTimeout(time.Second), smtp.WithConnectTimeout(time.Second),
+		_, err := smtp.Dial(ctx, s.start(t), smtp.WithReadTimeout(time.Second), smtp.WithConnectTimeout(time.Second),
 			smtp.WithCredentials(sasl.Credentials{Username: "u", Password: "secret"}))
 		if err == nil {
 			t.Fatalf("%s: connected", name)
@@ -224,6 +224,9 @@ func TestRequiredTLS(t *testing.T) {
 		<-s.done
 		if strings.Contains(s.log.String(), "AUTH") {
 			t.Errorf("%s: %s", name, s.log.String())
+		}
+		if name == "not offered" && err.Error() != "smtp: server offers no encryption (use WithSecurity(smtp.StartTLSIfOffered) to allow that)" {
+			t.Error(err)
 		}
 		if name == "injected" && !errors.Is(err, smtp.ErrViolation) || name == "not offered" && !errors.Is(err, smtp.ErrTLSRequired) ||
 			name == "refused" && !errors.Is(err, smtp.ErrTLSRequired) {
@@ -235,12 +238,12 @@ func TestRequiredTLS(t *testing.T) {
 func TestNoCleartextCredentials(t *testing.T) {
 	s := &server{ext: []string{"AUTH PLAIN LOGIN"}}
 	addr := s.start(t)
-	_, err := smtp.Connect(ctx, addr, smtp.WithSecurity(smtp.NoTLS), smtp.WithCredentials(sasl.Credentials{Username: "u", Password: "p"}))
+	_, err := smtp.Dial(ctx, addr, smtp.WithSecurity(smtp.NoTLS), smtp.WithCredentials(sasl.Credentials{Username: "u", Password: "p"}))
 	if !errors.Is(err, smtp.ErrAuth) || !errors.Is(err, sasl.ErrNoMechanism) {
 		t.Fatal(err)
 	}
 	s = &server{ext: []string{"AUTH PLAIN"}}
-	_, err = smtp.Connect(ctx, s.start(t), smtp.WithSecurity(smtp.NoTLS), smtp.WithMechanisms(sasl.Plain("", "u", "p")))
+	_, err = smtp.Dial(ctx, s.start(t), smtp.WithSecurity(smtp.NoTLS), smtp.WithMechanisms(sasl.Plain("", "u", "p")))
 	if !errors.Is(err, smtp.ErrInsecureAuth) {
 		t.Fatal(err)
 	}
@@ -377,7 +380,7 @@ func TestReplyLimits(t *testing.T) {
 	for _, greeting := range []string{strings.Repeat("220-a\r\n", 20), "220 " + strings.Repeat("a", 500) + "\r\n"} {
 		a, b := net.Pipe()
 		go func() { io.WriteString(b, greeting); b.Close() }()
-		c := smtp.NewConn(a, "", smtp.WithLimits(smtp.Limits{ReplyLines: 5, Line: 100}))
+		c := smtp.NewConn(a, "", smtp.WithLimits(smtp.Limits{MaxReplyLines: 5, MaxLine: 100}))
 		if _, err := c.ReadReply(ctx); !errors.Is(err, item.ErrLimit) {
 			t.Error(err)
 		}
@@ -396,7 +399,7 @@ func FuzzReply(f *testing.F) {
 			b.Write(data)
 			b.Close()
 		}()
-		c := smtp.NewConn(a, "", smtp.WithLimits(smtp.Limits{Line: 200, Response: 2000, ReplyLines: 20}))
+		c := smtp.NewConn(a, "", smtp.WithLimits(smtp.Limits{MaxLine: 200, MaxResponse: 2000, MaxReplyLines: 20}))
 		defer c.Close()
 		for c.Err() == nil {
 			if _, err := c.Ehlo(ctx, "x"); err != nil && !errors.Is(err, smtp.ErrCommand) {
@@ -429,7 +432,7 @@ func TestManyMechanisms(t *testing.T) {
 	if _, err := c.Ehlo(ctx, "x"); err != nil {
 		t.Fatal(err)
 	}
-	if n, took := len(c.Capabilities().Auth()), time.Since(start); n != 120000 || took > 5*time.Second {
+	if n, took := len(c.Capabilities().Mechanisms()), time.Since(start); n != 120000 || took > 5*time.Second {
 		t.Error(n, took)
 	}
 }

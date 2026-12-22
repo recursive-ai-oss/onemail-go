@@ -516,18 +516,3 @@ func upper(c byte) byte {
 	}
 	return c
 }
-
-// UpperASCII returns s with ASCII letters in upper case, the form in which
-// names of properties, parameters and components are compared.
-func UpperASCII(s string) string {
-	for i := 0; i < len(s); i++ {
-		if 'a' <= s[i] && s[i] <= 'z' {
-			b := []byte(s)
-			for j := i; j < len(b); j++ {
-				b[j] = upper(b[j])
-			}
-			return string(b)
-		}
-	}
-	return s
-}

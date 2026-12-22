@@ -16,10 +16,10 @@ type Client struct {
 	authenticated bool
 }
 
-// Connect connects to a server, given as "host" or "host:port" (the port
+// Dial connects to a server, given as "host" or "host:port" (the port
 // follows [Security]), reads the greeting, says EHLO, encrypts as [WithSecurity]
 // says and authenticates when [WithCredentials] or [WithMechanisms] is given.
-func Connect(ctx context.Context, address string, opts ...Option) (*Client, error) {
+func Dial(ctx context.Context, address string, opts ...Option) (*Client, error) {
 	cfg := newConfig(opts)
 	if err := checkDomain(cfg.localName); err != nil {
 		return nil, err
@@ -31,7 +31,7 @@ func Connect(ctx context.Context, address string, opts ...Option) (*Client, erro
 	return start(ctx, conn)
 }
 
-// NewClient is [Connect] over a connection the caller has opened, which is
+// NewClient is [Dial] over a connection the caller has opened, which is
 // closed when it fails. host is the server's name. With [TLS] security a
 // connection that is not a *tls.Conn is encrypted first.
 func NewClient(ctx context.Context, nc net.Conn, host string, opts ...Option) (*Client, error) {
@@ -125,16 +125,16 @@ func (c *Client) authenticate(ctx context.Context) error {
 			}
 		}
 		var err error
-		if mechanisms, err = sasl.Select(conn.caps.Auth(), *cfg.credentials, target); err != nil {
+		if mechanisms, err = sasl.Select(conn.caps.Mechanisms(), *cfg.credentials, target); err != nil {
 			return fmt.Errorf("%w: %w", ErrAuth, err)
 		}
 	}
 	var last error
 	for _, m := range mechanisms {
-		r, err := conn.Auth(ctx, m)
+		r, err := conn.Authenticate(ctx, m)
 		if errors.Is(err, ErrAuth) {
 			if other, ok := sasl.Rebind(m); ok {
-				r, err = conn.Auth(ctx, other)
+				r, err = conn.Authenticate(ctx, other)
 			}
 		}
 		if err == nil {
@@ -174,7 +174,10 @@ func (c *Client) expect250(ctx context.Context, verb string) (Reply, error) {
 }
 
 // Noop sends NOOP, which shows that the session is still alive.
-func (c *Client) Noop(ctx context.Context) (Reply, error) { return c.expect250(ctx, "NOOP") }
+func (c *Client) Noop(ctx context.Context) error {
+	_, err := c.expect250(ctx, "NOOP")
+	return err
+}
 
 // Reset sends RSET.
 func (c *Client) Reset(ctx context.Context) error {
@@ -199,10 +202,10 @@ func (c *Client) Close() error { return c.conn.Close() }
 // Err returns the error that made the session unusable, or nil.
 func (c *Client) Err() error { return c.conn.Err() }
 
-// SendMail connects, sends one message and quits. See [Connect] and
+// SendMail connects, sends one message and quits. See [Dial] and
 // [Client.Send]; give send options with [WithSendOptions].
 func SendMail(ctx context.Context, address string, msg *Message, opts ...Option) (*Result, error) {
-	c, err := Connect(ctx, address, opts...)
+	c, err := Dial(ctx, address, opts...)
 	if err != nil {
 		return nil, err
 	}

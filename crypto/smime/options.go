@@ -29,6 +29,12 @@ type Limits struct {
 	MaxRecipients int
 }
 
+// DefaultLimits returns the limits used when none are given.
+func DefaultLimits() Limits {
+	return Limits{MaxDepth: defaultDepth, MaxContentBytes: defaultContent, MaxDecompressionRatio: 1000,
+		MaxSigners: 64, MaxCertificates: 1024, MaxRecipients: 1024}
+}
+
 const (
 	defaultDepth   = 8
 	hardDepth      = 64

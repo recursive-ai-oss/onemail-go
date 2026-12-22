@@ -5,7 +5,7 @@
 // A [Client] is a session that has been greeted, secured and, when asked,
 // authenticated:
 //
-//	c, err := pop3.Connect(ctx, "mail.example.com",
+//	c, err := pop3.Dial(ctx, "mail.example.com",
 //		pop3.WithSecurity(pop3.TLS),
 //		pop3.WithCredentials(sasl.Credentials{Username: "me", Password: password}))
 //	...
@@ -17,11 +17,12 @@
 //
 // # Security
 //
-// By default STLS is used when the server announces it. Someone on the path can
-// remove the announcement, after which mail is read in the clear: ask for
-// [StartTLS] or [TLS] where that matters. Either way certificates are verified
-// and no password, token or APOP digest is sent over an unencrypted connection
-// without [WithAllowInsecureAuth]. Whatever a server sends ahead of the TLS
+// STLS is required unless [WithSecurity] says otherwise: a server that offers no
+// encryption gives an error, also to a session without a password.
+// [StartTLSIfOffered] must be asked for, since whoever controls the network can
+// then switch encryption off. Certificates are verified, and no password, token
+// or APOP digest is sent over an unencrypted connection without
+// [AllowInsecureAuth]. Whatever a server sends ahead of the TLS
 // handshake ends the connection. CR, LF and NUL are refused in every argument.
 //
 // # Errors

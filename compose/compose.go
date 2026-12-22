@@ -60,14 +60,6 @@ func Forward(original item.Item, opts ...Option) (*Result, error) {
 	return compose(original, forward, opts)
 }
 
-// New builds a new message from plain fields, as d.Message does, except that
-// line breaks and other control characters in the subject become spaces, as
-// they do in the subject of a reply.
-func New(d eml.Draft) (*eml.Message, error) {
-	d.Subject = oneLine(d.Subject)
-	return d.Message()
-}
-
 type verb uint8
 
 const (
@@ -268,7 +260,7 @@ func (c *composer) content(orig item.Item, v verb) (*eml.Entity, error) {
 	author := lineFeeds(c.text)
 	// An author who gave HTML alone is heard in the plain part too.
 	if author == "" && c.html != "" && wantText {
-		author = display.Text(c.html, display.TextLimits(-1, -1)).Text
+		author = display.Text(c.html, display.WithTextLimits(display.Limits{MaxInput: -1, MaxOutput: -1})).Text
 	}
 	for _, line := range lines(author) {
 		if b.flowed {
@@ -659,7 +651,7 @@ func (c *composer) take(content item.Content) ([]byte, bool) {
 // leafPart takes the part a draft makes for an attachment, so that names and
 // identifiers are written one way.
 func leafPart(a item.Attachment, inline bool, utf8 bool) (*eml.Entity, error) {
-	d := eml.Attachment{Name: a.FileName, ContentType: a.ContentType, ContentID: a.ContentID,
+	d := eml.Attachment{FileName: a.FileName, ContentType: a.ContentType, ContentID: a.ContentID,
 		Inline: inline, Content: a.Content}
 	// What the original says may not be writable: its type falls back to
 	// plain bytes and its identifier is left out.

@@ -139,7 +139,7 @@ func (o *olmConv) zone(root *cl.Component) string {
 // copyComponent appends a copy of from, with its observances.
 func copyComponent(to, from *cl.Component, depth int) {
 	c := child(to, from.Name())
-	for _, it := range from.Items() {
+	for _, it := range from.Nodes() {
 		switch x := it.(type) {
 		case *cl.Property:
 			if x.Kind() != cl.LineProperty {

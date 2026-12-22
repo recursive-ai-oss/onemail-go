@@ -7,6 +7,7 @@ import (
 	"time"
 
 	cl "recursiveai.org/go/onemail/contentline"
+	"recursiveai.org/go/onemail/internal/ascii"
 	"recursiveai.org/go/onemail/internal/memo"
 )
 
@@ -60,7 +61,7 @@ func (c *Card) derived() *derived {
 	}
 	for _, p := range c.Properties("") {
 		if g := p.Group(); g != "" {
-			g = cl.UpperASCII(g)
+			g = ascii.UpperASCII(g)
 			d.groups[g] = append(d.groups[g], p)
 		}
 	}
@@ -176,7 +177,7 @@ func types(p *cl.Property) []string {
 	for _, q := range p.Params() {
 		switch {
 		case q.Values == nil:
-			switch cl.UpperASCII(q.Name) {
+			switch ascii.UpperASCII(q.Name) {
 			case "BASE64", "QUOTED-PRINTABLE", "8BIT", "7BIT":
 			default:
 				out = append(out, strings.ToLower(q.Name))
@@ -438,8 +439,8 @@ func (c *Card) Groups() []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, p := range c.Properties("") {
-		if g := p.Group(); g != "" && !seen[cl.UpperASCII(g)] {
-			seen[cl.UpperASCII(g)] = true
+		if g := p.Group(); g != "" && !seen[ascii.UpperASCII(g)] {
+			seen[ascii.UpperASCII(g)] = true
 			out = append(out, g)
 		}
 	}
@@ -448,5 +449,5 @@ func (c *Card) Groups() []string {
 
 // Group returns the properties of a group, compared without letter case.
 func (c *Card) Group(name string) []*cl.Property {
-	return slices.Clone(c.derived().groups[cl.UpperASCII(name)])
+	return slices.Clone(c.derived().groups[ascii.UpperASCII(name)])
 }

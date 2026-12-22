@@ -10,48 +10,39 @@ import (
 // and 6.8).
 const encodedLine = 76
 
-// EncoderOption configures [NewEncoder].
-type EncoderOption func(*encoder)
-
-// WithLineEnding sets the line ending an encoder writes, CRLF by default. With
-// "" base64 is written as one unbroken line; the other encodings keep CRLF.
-func WithLineEnding(eol string) EncoderOption {
-	return func(e *encoder) { e.eol = eol }
+// WithBinary tells an encoder that CR and LF are data, to be escaped in
+// quoted-printable, rather than line breaks. A Writer ignores it.
+func WithBinary() WriterOption {
+	return func(w *Writer) { w.binary = true }
 }
 
-// WithBinary tells quoted-printable that CR and LF are data, to be escaped,
-// rather than line breaks.
-func WithBinary() EncoderOption {
-	return func(e *encoder) { e.binary = true }
-}
-
-// keepReturns makes quoted-printable escape every CR, so that in a message
-// with LF line endings a CRLF in the content reads back as it was.
-func keepReturns() EncoderOption {
-	return func(e *encoder) { e.keepCR = true }
-}
-
-// encoderFor returns the encoder for a body in a message whose lines end in eol.
+// encoderFor returns the encoder for a body in a message whose lines end in
+// eol. With LF line endings every CR is escaped, so that a CRLF in the content
+// reads back as it was.
 func encoderFor(w io.Writer, t TransferEncoding, eol string) io.WriteCloser {
-	if eol == "\n" {
-		return NewEncoder(w, t, WithLineEnding(eol), keepReturns())
-	}
-	return NewEncoder(w, t, WithLineEnding(eol))
+	return &encoder{w: w, encoding: t, eol: eol, keepCR: eol == "\n"}
 }
 
 // NewEncoder returns a writer that applies a transfer encoding to what is
 // written to it. Close must be called to write the end; it does not close w.
 //
+// The options that apply are [WithNewLine] and [WithBinary]. Lines end in CRLF
+// by default; with WithNewLine("") base64 is written as one unbroken line, and
+// the other encodings keep CRLF.
+//
 // Lines of base64 are separated by the line ending; the last is not followed by
 // one. Line breaks in text written through quoted-printable, CRLF or LF, are
 // written as the line ending. Encodings other than base64, quoted-printable and
 // uuencode pass the bytes through.
-func NewEncoder(w io.Writer, e TransferEncoding, opts ...EncoderOption) io.WriteCloser {
-	enc := &encoder{w: w, encoding: e, eol: "\r\n"}
+func NewEncoder(w io.Writer, e TransferEncoding, opts ...WriterOption) io.WriteCloser {
+	cfg := Writer{eol: "\r\n"}
 	for _, o := range opts {
-		o(enc)
+		o(&cfg)
 	}
-	return enc
+	if cfg.unbroken {
+		cfg.eol = ""
+	}
+	return &encoder{w: w, encoding: e, eol: cfg.eol, binary: cfg.binary}
 }
 
 type encoder struct {

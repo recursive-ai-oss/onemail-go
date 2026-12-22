@@ -31,7 +31,7 @@ func credentials() pop3.Option {
 func liveClient(t *testing.T, env string, security pop3.Security, opts ...pop3.Option) *pop3.Client {
 	t.Helper()
 	address, all := liveOptions(t, env, security, append([]pop3.Option{credentials()}, opts...)...)
-	c, err := pop3.Connect(livetest.Context(t), address, all...)
+	c, err := pop3.Dial(livetest.Context(t), address, all...)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
@@ -46,7 +46,7 @@ func TestLiveRefusesPlaintext(t *testing.T) {
 			sent.Write(data)
 		}
 	}))
-	if c, err := pop3.Connect(livetest.Context(t), address, opts...); err == nil {
+	if c, err := pop3.Dial(livetest.Context(t), address, opts...); err == nil {
 		c.Close()
 	}
 	livetest.NoPassword(t, sent.String())
@@ -59,7 +59,7 @@ func TestLiveMechanisms(t *testing.T) {
 				t.Run(name, func(t *testing.T) {
 					address, opts := liveOptions(t, mode.env, mode.security)
 					ctx := livetest.Context(t)
-					c, err := pop3.Connect(ctx, address, opts...)
+					c, err := pop3.Dial(ctx, address, opts...)
 					if err != nil {
 						t.Fatalf("connect: %v", err)
 					}
@@ -68,7 +68,7 @@ func TestLiveMechanisms(t *testing.T) {
 					if !ok {
 						t.Fatal("not encrypted")
 					}
-					m := livetest.Mechanism(t, name, c.Capabilities().SASL(), state, address)
+					m := livetest.Mechanism(t, name, c.Capabilities().Mechanisms(), state, address)
 					if err := c.Authenticate(ctx, m); err != nil {
 						livetest.Refused(t, err)
 					}
@@ -85,7 +85,7 @@ func TestLiveMechanisms(t *testing.T) {
 			t.Run("USER-PASS", func(t *testing.T) {
 				address, opts := liveOptions(t, mode.env, mode.security)
 				ctx := livetest.Context(t)
-				c, err := pop3.Connect(ctx, address, opts...)
+				c, err := pop3.Dial(ctx, address, opts...)
 				if err != nil {
 					t.Fatalf("connect: %v", err)
 				}

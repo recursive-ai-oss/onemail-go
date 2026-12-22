@@ -8,6 +8,7 @@ import (
 
 	"recursiveai.org/go/onemail/convert"
 	"recursiveai.org/go/onemail/eml"
+	"recursiveai.org/go/onemail/item"
 )
 
 // inbox writes a one-message mbox into a new directory.
@@ -36,7 +37,7 @@ func (printer) Close() error  { return nil }
 func ExampleStoreTo() {
 	dir, name := inbox()
 	defer os.RemoveAll(dir)
-	if _, err := convert.StoreTo(context.Background(), name, printer{}, convert.TargetEML); err != nil {
+	if _, err := convert.StoreTo(context.Background(), name, printer{}, item.FormatEML); err != nil {
 		panic(err)
 	}
 	// Output: message Hello .eml
@@ -45,12 +46,12 @@ func ExampleStoreTo() {
 func ExampleNewSink() {
 	dir, name := inbox()
 	defer os.RemoveAll(dir)
-	sink, err := convert.NewSink(filepath.Join(dir, "out"), convert.TargetMaildir)
+	sink, err := convert.NewSink(filepath.Join(dir, "out"), item.FormatMaildir)
 	if err != nil {
 		panic(err)
 	}
 	defer sink.Close()
-	report, err := convert.StoreTo(context.Background(), name, sink, convert.TargetMaildir)
+	report, err := convert.StoreTo(context.Background(), name, sink, item.FormatMaildir)
 	if err != nil {
 		panic(err)
 	}
@@ -58,12 +59,12 @@ func ExampleNewSink() {
 	// Output: 1 written
 }
 
-func ExampleConvertItem() {
+func ExampleTo() {
 	m, err := eml.Parse([]byte("Subject: Hello\r\n\r\nHi.\r\n"))
 	if err != nil {
 		panic(err)
 	}
-	data, _, err := convert.ConvertItem(m, convert.TargetMSG)
+	data, _, err := convert.To(m, item.FormatMSG)
 	if err != nil {
 		panic(err)
 	}
@@ -88,7 +89,7 @@ func ExampleCompactPST() {
 	dir, name := inbox()
 	defer os.RemoveAll(dir)
 	full := filepath.Join(dir, "mail.pst")
-	if _, err := convert.Store(context.Background(), name, full, convert.TargetPST); err != nil {
+	if _, err := convert.Store(context.Background(), name, full, item.FormatPST); err != nil {
 		panic(err)
 	}
 	report, err := convert.CompactPST(context.Background(), full, filepath.Join(dir, "compact.pst"))
@@ -100,7 +101,7 @@ func ExampleCompactPST() {
 }
 
 func ExampleFidelity() {
-	cell, _ := convert.Fidelity(convert.SourceMIME, convert.TargetEML)
+	cell, _ := convert.Fidelity(convert.SourceMIME, item.FormatEML)
 	fmt.Println(cell.Content, cell.Flags)
 	// Output: exact lost
 }

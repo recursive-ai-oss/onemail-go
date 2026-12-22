@@ -3,12 +3,14 @@ package krb5
 import (
 	"errors"
 	"fmt"
+
+	"recursiveai.org/go/onemail/internal/formaterr"
 )
 
 var (
 	// ErrFormat reports a configuration, keytab, credential cache or principal
 	// name that cannot be read.
-	ErrFormat = errors.New("krb5: malformed input")
+	ErrFormat = formaterr.New("krb5: malformed input")
 	// ErrPassword reports a password or key that the key distribution centre
 	// does not accept, or a reply that it cannot open.
 	ErrPassword = errors.New("krb5: wrong password or key")

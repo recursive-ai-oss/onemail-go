@@ -3,7 +3,7 @@
 // [SendMail] does it in one call, and a [Client] sends several messages over one
 // session:
 //
-//	c, err := smtp.Connect(ctx, "mail.example.com",
+//	c, err := smtp.Dial(ctx, "mail.example.com",
 //		smtp.WithCredentials(sasl.Credentials{Username: "me", Password: password}))
 //	...
 //	result, err := c.Send(ctx, smtp.FromMessage(msg))
@@ -16,7 +16,7 @@
 //
 // STARTTLS is required unless [WithSecurity] says otherwise, certificates are
 // verified, and a password or token is not sent over an unencrypted connection
-// without [WithAllowInsecureAuth]. CR, LF and NUL are refused in addresses and
+// without [AllowInsecureAuth]. CR, LF and NUL are refused in addresses and
 // arguments. Bcc and Resent-Bcc fields are removed from every message a Client
 // sends.
 //

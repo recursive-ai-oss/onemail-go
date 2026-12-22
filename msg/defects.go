@@ -1,7 +1,7 @@
 package msg
 
 import (
-	"errors"
+	"recursiveai.org/go/onemail/internal/formaterr"
 
 	"recursiveai.org/go/onemail/item"
 )
@@ -100,7 +100,7 @@ const (
 
 // ErrFormat is matched by errors.Is for input that is not a readable message
 // file. The error is a [*FormatError] that says why.
-var ErrFormat = errors.New("msg: not an Outlook message file")
+var ErrFormat = formaterr.New("msg: not an Outlook message file")
 
 // FormatError reports why nothing could be read.
 type FormatError struct {

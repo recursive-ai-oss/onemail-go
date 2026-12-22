@@ -98,7 +98,7 @@ func ExampleDraft() {
 		MessageID: "menu@example.com",
 		Boundary:  func() string { return "part" },
 		Attachments: []eml.Attachment{
-			{Name: "menu.txt", ContentType: "text/plain", Content: item.Bytes([]byte("Soup\r\n"))},
+			{FileName: "menu.txt", ContentType: "text/plain", Content: item.Bytes([]byte("Soup\r\n"))},
 		},
 	}
 	msg, err := draft.Message()

@@ -248,7 +248,7 @@ func verifyChain(ctx context.Context, c *config, m *message, complete bool) (cha
 	signature := func(n int) *Result {
 		at := fields[n].signature
 		r := &Result{HeaderName: "ARC-Message-Signature", Index: slices.Index(m.byName["arc-message-signature"], at),
-			Instance: n, Timing: TimeValid, BodyLength: -1, Header: Range{m.fields[at].start, m.fields[at].end}}
+			Instance: n, Timing: TimeValid, BodyLength: -1, Header: span(m.fields[at].start, m.fields[at].end)}
 		v.signature(ctx, r, at, true)
 		sets[n].MessageSignature = r
 		return r
@@ -274,7 +274,7 @@ func verifyChain(ctx context.Context, c *config, m *message, complete bool) (cha
 		picked = append(picked, f.results, f.signature)
 		at := f.seal
 		r := &Result{HeaderName: "ARC-Seal", Index: slices.Index(m.byName["arc-seal"], at), Instance: n,
-			Timing: TimeValid, BodyLength: -1, Header: Range{m.fields[at].start, m.fields[at].end}}
+			Timing: TimeValid, BodyLength: -1, Header: span(m.fields[at].start, m.fields[at].end)}
 		v.seal(ctx, r, at, f.sealTags, picked)
 		sets[n].Seal = r
 		if !r.Pass() {
@@ -343,7 +343,7 @@ func (v *verifier) seal(ctx context.Context, r *Result, at int, tags Tags, picke
 		return
 	}
 	for _, i := range picked {
-		r.CoveredHeaders = append(r.CoveredHeaders, Range{v.m.fields[i].start, v.m.fields[i].end})
+		r.CoveredHeaders = append(r.CoveredHeaders, span(v.m.fields[i].start, v.m.fields[i].end))
 	}
 	keys := v.keys(ctx, r, crypto.SHA256, "")
 	if keys == nil {

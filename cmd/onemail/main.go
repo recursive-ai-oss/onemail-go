@@ -36,8 +36,8 @@ const usage = `usage:
   onemail --version
 
 convert writes an item, or a whole store. The format follows the output name
-(.eml .mbox .msg .pst .ics .vcf .jcal .jcard .xcal .xcard .tnef) or --to, which
-maildir and emlx need. A store goes into a PST, into one mbox file (an output
+(.eml .mbox .msg .pst .ics .vcf .jcal .jcard .xcal .xcard .tnef) or --to (or
+--format), which maildir and emlx need. vcard means the same as vcf. A store goes into a PST, into one mbox file (an output
 name with an extension) or into a directory, its folders kept.
   --folder path        only that folder and those below it
   --since, --before    only items that arrived in the range: 2024-01-31 or

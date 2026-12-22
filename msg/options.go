@@ -31,18 +31,22 @@ type Limits struct {
 	// [recursiveai.org/go/onemail/item.DefectLimitExceeded]. Default 10,000,
 	// which is also the most the message's own Defects method returns.
 	MaxDefects int
+	// MaxRecoveryBytes bounds what [WithRecovery] searches for a lost
+	// directory. Default 1 GiB.
+	MaxRecoveryBytes int64
 }
 
 // DefaultLimits returns the limits used when none are given.
 func DefaultLimits() Limits {
 	return Limits{
-		MaxProperties:  1 << 20,
-		MaxRecipients:  1 << 16,
-		MaxAttachments: 1 << 16,
-		MaxDepth:       32,
-		MaxValues:      1 << 20,
-		MaxValueBytes:  1 << 30,
-		MaxDefects:     10_000,
+		MaxProperties:    1 << 20,
+		MaxRecipients:    1 << 16,
+		MaxAttachments:   1 << 16,
+		MaxDepth:         32,
+		MaxValues:        1 << 20,
+		MaxValueBytes:    1 << 30,
+		MaxDefects:       10_000,
+		MaxRecoveryBytes: 1 << 30,
 	}
 }
 
@@ -52,25 +56,23 @@ type Option func(*config)
 type config struct {
 	limits   Limits
 	recovery bool
-	// maxRecovery is passed to the compound file reader.
-	maxRecovery int64
 }
 
 // WithLimits sets resource limits.
 func WithLimits(l Limits) Option { return func(c *config) { c.limits = l } }
 
 // WithRecovery reads what it can of a damaged file, which is otherwise
-// refused. A sound file reads exactly as without it. maxBytes bounds what is
-// searched for a lost directory: zero is 1 GiB, a negative value no limit.
-// Damage inside a stream's bytes is not detected. A search that passes maxBytes
+// refused. A sound file reads exactly as without it.
+// [Limits.MaxRecoveryBytes] bounds what is searched for a lost directory.
+// Damage inside a stream's bytes is not detected. A search that passes the bound
 // gives a message of what was found by then, which may be nothing, with the
 // defect [DefectRecoverySearchCut].
 //
 // The message of a damaged file has an [item.Recovery] in its provenance, with
 // status partial: what is missing cannot always be told, so none is taken to
 // be whole. It states no ranges.
-func WithRecovery(maxBytes int64) Option {
-	return func(c *config) { c.recovery, c.maxRecovery = true, maxBytes }
+func WithRecovery() Option {
+	return func(c *config) { c.recovery = true }
 }
 
 func newConfig(opts []Option) config {
@@ -86,6 +88,7 @@ func newConfig(opts []Option) config {
 	l.MaxValues = bound(l.MaxValues, d.MaxValues, math.MaxInt32)
 	l.MaxValueBytes = bound(l.MaxValueBytes, d.MaxValueBytes, math.MaxInt64)
 	l.MaxDefects = bound(l.MaxDefects, d.MaxDefects, math.MaxInt32)
+	l.MaxRecoveryBytes = bound(l.MaxRecoveryBytes, d.MaxRecoveryBytes, -1)
 	return c
 }
 

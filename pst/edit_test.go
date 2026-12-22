@@ -178,7 +178,7 @@ func snapshot(t testing.TB, data []byte) string {
 func sound(t testing.TB, data []byte, allow ...ndb.Risk) {
 	t.Helper()
 	d := &disk{recorded: recorded{data: bytes.Clone(data)}}
-	e, err := pst.EditFile(d, int64(len(data)), pst.WithEditorOptions(ndb.AllowRisks(allow...)))
+	e, err := pst.NewEditor(d, int64(len(data)), pst.WithEditorOptions(ndb.AllowRisks(allow...)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,13 +247,13 @@ func everything(t testing.TB, e *pst.Editor, commit func()) {
 func TestEditEverything(t *testing.T) {
 	name := filepath.Join(t.TempDir(), "a.pst")
 	must(t, os.WriteFile(name, editable(t), 0o600))
-	e, err := pst.Edit(name)
+	e, err := pst.OpenEditor(name)
 	must(t, err)
 	defer e.Close()
 	inbox := folderByName(t, e, "Inbox")
 	ids := messages(t, e, inbox)
 
-	if _, err := pst.Edit(name); !errors.Is(err, ndb.ErrLocked) && runtimeLocks {
+	if _, err := pst.OpenEditor(name); !errors.Is(err, ndb.ErrLocked) && runtimeLocks {
 		t.Fatalf("second editor: %v", err)
 	}
 	added, err := e.AddMessage(inbox, sample(20, 30000))
@@ -290,7 +290,7 @@ func TestEditEverything(t *testing.T) {
 
 func TestEditEveryOperation(t *testing.T) {
 	d := &disk{recorded: recorded{data: editable(t)}}
-	e, err := pst.EditFile(d, int64(len(d.data)))
+	e, err := pst.NewEditor(d, int64(len(d.data)))
 	must(t, err)
 	everything(t, e, func() {
 		must(t, e.Commit())
@@ -338,7 +338,7 @@ func dataUnder(t testing.TB, f *ndb.File, data, sub ndb.BID) int64 {
 func TestEditStoppedAtAnyWrite(t *testing.T) {
 	base := editable(t)
 	d := &disk{recorded: recorded{data: bytes.Clone(base)}}
-	e, err := pst.EditFile(d, int64(len(base)))
+	e, err := pst.NewEditor(d, int64(len(base)))
 	must(t, err)
 	states := []string{snapshot(t, base)}
 	var ends []int // of the log at each commit
@@ -404,7 +404,7 @@ func TestEditFailsAtAnyWrite(t *testing.T) {
 	base := editable(t)
 	states := []string{snapshot(t, base)}
 	run := func(d *disk) (err error) {
-		e, err := pst.EditFile(d, int64(len(d.data)), pst.WithItemOptions(pst.WithTimestamp(time.Unix(1e9, 0))))
+		e, err := pst.NewEditor(d, int64(len(d.data)), pst.WithItemOptions(pst.WithTimestamp(time.Unix(1e9, 0))))
 		if err != nil {
 			return err
 		}
@@ -437,7 +437,7 @@ func TestEditFailsAtAnyWrite(t *testing.T) {
 func TestEditRollbackAndRefusals(t *testing.T) {
 	base := editable(t)
 	d := &disk{recorded: recorded{data: bytes.Clone(base)}}
-	e, err := pst.EditFile(d, int64(len(base)))
+	e, err := pst.NewEditor(d, int64(len(base)))
 	must(t, err)
 	inbox, archive := folderByName(t, e, "Inbox"), folderByName(t, e, "Archive")
 	for i := range 40 {
@@ -508,7 +508,7 @@ func TestEditRefuses(t *testing.T) {
 			data[8] = 0x53
 		}
 		d := &disk{recorded: recorded{data: bytes.Clone(data)}}
-		_, err := pst.EditFile(d, int64(len(data)))
+		_, err := pst.NewEditor(d, int64(len(data)))
 		var refused *ndb.RefusedError
 		if !errors.As(err, &refused) || !slices.ContainsFunc(refused.Refusals, func(r ndb.Refusal) bool {
 			return r.Reason == c.reason && r.CanAllow == (c.risk != 0)
@@ -521,7 +521,7 @@ func TestEditRefuses(t *testing.T) {
 		if c.risk == 0 {
 			continue
 		}
-		e, err := pst.EditFile(d, int64(len(data)), pst.WithEditorOptions(ndb.AllowRisks(c.risk)))
+		e, err := pst.NewEditor(d, int64(len(data)), pst.WithEditorOptions(ndb.AllowRisks(c.risk)))
 		must(t, err)
 		_, err = e.AddMessage(folderByName(t, e, "Inbox"), sample(5, 5))
 		must(t, err)
@@ -551,7 +551,7 @@ func FuzzEdit(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, script []byte) {
 		d := &disk{recorded: recorded{data: bytes.Clone(base)}}
-		e, err := pst.EditFile(d, int64(len(base)), pst.WithAutoCommit(-1))
+		e, err := pst.NewEditor(d, int64(len(base)), pst.WithAutoCommit(-1))
 		must(t, err)
 		defer e.Close()
 		read := func() map[ndb.NID]folder {
@@ -676,7 +676,7 @@ func FuzzEdit(f *testing.F) {
 	})
 }
 
-func ExampleEdit() {
+func ExampleOpenEditor() {
 	dir, _ := os.MkdirTemp("", "edit")
 	defer os.RemoveAll(dir)
 	name := filepath.Join(dir, "mail.pst")
@@ -688,7 +688,7 @@ func ExampleEdit() {
 	b.Complete()
 	b.Close()
 
-	e, err := pst.Edit(name)
+	e, err := pst.OpenEditor(name)
 	if err != nil {
 		fmt.Println(err)
 		return

@@ -80,7 +80,7 @@ func ExampleCalendarOf() {
 	m.Props.Set(mapi.String(mapi.PidTagSubject, "Review"))
 	m.Props.Set(mapi.Time(mapi.PidLidAppointmentStartWhole, time.Date(2024, 4, 2, 8, 0, 0, 0, time.UTC)))
 
-	cards, err := display.Cards(m, display.CardCalendar(convert.CalendarOf))
+	cards, err := display.Cards(m, display.WithCardCalendar(convert.CalendarOf))
 	if err != nil {
 		fmt.Println(err)
 		return

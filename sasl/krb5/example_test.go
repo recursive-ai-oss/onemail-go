@@ -52,7 +52,7 @@ func ExampleNewFromDefaultCache() {
 		fmt.Println(err)
 		return
 	}
-	client, err := smtp.Connect(context.Background(), "mail.example.com",
+	client, err := smtp.Dial(context.Background(), "mail.example.com",
 		smtp.WithCredentials(sasl.Credentials{GSS: kerberos}))
 	if err != nil {
 		fmt.Println(err)
@@ -66,13 +66,6 @@ func ExampleParsePrincipal() {
 	p, err := krb5.ParsePrincipal("smtp/mail.example.com@EXAMPLE.COM")
 	fmt.Printf("%q %s %v\n", p.Components, p.Realm, err)
 	// Output: ["smtp" "mail.example.com"] EXAMPLE.COM <nil>
-}
-
-func ExampleStringToKey() {
-	// The first test vector of RFC 3962.
-	key, err := krb5.StringToKey(krb5.AES128SHA1, "password", "ATHENA.MIT.EDUraeburn", 1)
-	fmt.Printf("%x %v\n", key.Value, err)
-	// Output: 42263c6e89f4fc28b8df68ee09799f15 <nil>
 }
 
 func ExampleLoadCCache() {
@@ -91,12 +84,4 @@ func ExampleLoadCCache() {
 		fmt.Println(err)
 	}
 	// Output: no cache
-}
-
-func ExampleKey_Encrypt() {
-	key, _ := krb5.StringToKey(krb5.AES256SHA384, "password", "EXAMPLE.COMalice", 0)
-	sealed, _ := key.Encrypt(1024, []byte("hello"))
-	plain, err := key.Decrypt(1024, sealed)
-	fmt.Printf("%s %v\n", plain, err)
-	// Output: hello <nil>
 }

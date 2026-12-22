@@ -25,7 +25,7 @@ func ExampleClient_Send() {
 
 	ctx := context.Background()
 	// NoTLS only because the example's server is on this machine.
-	c, err := smtp.Connect(ctx, address, smtp.WithSecurity(smtp.NoTLS))
+	c, err := smtp.Dial(ctx, address, smtp.WithSecurity(smtp.NoTLS))
 	if err != nil {
 		fmt.Println(err)
 		return

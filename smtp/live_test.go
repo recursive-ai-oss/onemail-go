@@ -31,7 +31,7 @@ func credentials() smtp.Option {
 func liveClient(t *testing.T, env string, security smtp.Security, opts ...smtp.Option) *smtp.Client {
 	t.Helper()
 	address, all := liveOptions(t, env, security, append([]smtp.Option{credentials()}, opts...)...)
-	c, err := smtp.Connect(livetest.Context(t), address, all...)
+	c, err := smtp.Dial(livetest.Context(t), address, all...)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
@@ -46,7 +46,7 @@ func TestLiveRefusesPlaintext(t *testing.T) {
 			sent.Write(data)
 		}
 	}))
-	if c, err := smtp.Connect(livetest.Context(t), address, opts...); err == nil {
+	if c, err := smtp.Dial(livetest.Context(t), address, opts...); err == nil {
 		c.Close()
 	}
 	livetest.NoPassword(t, sent.String())
@@ -59,7 +59,7 @@ func TestLiveMechanisms(t *testing.T) {
 				t.Run(name, func(t *testing.T) {
 					address, opts := liveOptions(t, mode.env, mode.security)
 					ctx := livetest.Context(t)
-					c, err := smtp.Connect(ctx, address, opts...)
+					c, err := smtp.Dial(ctx, address, opts...)
 					if err != nil {
 						t.Fatalf("connect: %v", err)
 					}
@@ -68,11 +68,11 @@ func TestLiveMechanisms(t *testing.T) {
 					if !ok {
 						t.Fatal("not encrypted")
 					}
-					m := livetest.Mechanism(t, name, c.Capabilities().Auth(), state, address)
-					if _, err := c.Conn().Auth(ctx, m); err != nil {
+					m := livetest.Mechanism(t, name, c.Capabilities().Mechanisms(), state, address)
+					if _, err := c.Conn().Authenticate(ctx, m); err != nil {
 						livetest.Refused(t, err)
 					}
-					if _, err := c.Noop(ctx); err != nil {
+					if err := c.Noop(ctx); err != nil {
 						t.Errorf("after auth: %v", err)
 					}
 				})
@@ -180,7 +180,7 @@ func TestLiveSend(t *testing.T) {
 				if _, err := c.Send(livetest.Context(t), smtp.FromBytes(data)); err == nil {
 					t.Error("a message over the limit was accepted")
 				}
-				if _, err := c.Noop(livetest.Context(t)); err != nil {
+				if err := c.Noop(livetest.Context(t)); err != nil {
 					t.Errorf("after the refusal: %v", err)
 				}
 			})

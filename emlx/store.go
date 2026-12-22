@@ -12,17 +12,19 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"recursiveai.org/go/onemail/internal/formaterr"
 )
 
 // ErrFormat is returned for a directory that is no Apple Mail bundle.
-var ErrFormat = errors.New("emlx: not an Apple Mail bundle")
+var ErrFormat = formaterr.New("emlx: not an Apple Mail bundle")
 
 // maxBundleDepth is how deep below a bundle a Messages directory is looked for:
 // newer layouts nest it under <GUID>/Data and further numbered directories.
 const maxBundleDepth = 8
 
-// Bundle is an Apple Mail mailbox directory. It holds no open file.
-type Bundle struct {
+// Store is an Apple Mail mailbox directory. It holds no open file.
+type Store struct {
 	// Info is the bundle's Info.plist, nil when there is none that can be
 	// read.
 	Info map[string]any
@@ -37,15 +39,15 @@ type bundleFile struct {
 	partial   bool
 }
 
-// OpenBundle reads the bundle in the named directory.
-func OpenBundle(dir string) (*Bundle, error) { return NewBundle(os.DirFS(dir)) }
+// OpenStore reads the bundle in the named directory.
+func OpenStore(dir string) (*Store, error) { return NewStore(os.DirFS(dir)) }
 
-// NewBundle reads the bundle at the top of fsys: the numbered .emlx files of
+// NewStore reads the bundle at the top of fsys: the numbered .emlx files of
 // every directory named Messages, down to eight levels. It returns [ErrFormat]
 // when there is no such directory. The files of fsys must implement io.ReaderAt
 // or io.Seeker.
-func NewBundle(fsys fs.FS) (*Bundle, error) {
-	b := &Bundle{fsys: fsys}
+func NewStore(fsys fs.FS) (*Store, error) {
+	b := &Store{fsys: fsys}
 	type dir struct {
 		path  string
 		depth int
@@ -104,11 +106,11 @@ func bundleName(name string) (bundleFile, bool) {
 }
 
 // Len returns the number of messages.
-func (b *Bundle) Len() int { return len(b.files) }
+func (b *Store) Len() int { return len(b.files) }
 
 // Messages lists the messages, by directory and then by number. An error is an
 // I/O failure and ends the sequence.
-func (b *Bundle) Messages() iter.Seq2[*Message, error] {
+func (b *Store) Messages() iter.Seq2[*Message, error] {
 	return func(yield func(*Message, error) bool) {
 		for i, f := range b.files {
 			m, err := b.message(f)
@@ -124,7 +126,7 @@ func (b *Bundle) Messages() iter.Seq2[*Message, error] {
 	}
 }
 
-func (b *Bundle) message(f bundleFile) (*Message, error) {
+func (b *Store) message(f bundleFile) (*Message, error) {
 	name := path.Join(f.dir, f.name)
 	fsys := b.fsys
 	m := &Message{Number: f.number, Path: name, Partial: f.partial,

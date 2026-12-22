@@ -38,7 +38,7 @@ func TestClientDropsForeignReplies(t *testing.T) {
 		server.WriteTo(wrong, peer)
 		server.WriteTo(reply(buf[:n], "right"), peer)
 	}()
-	c := NewClient(WithServers(server.LocalAddr().String()), WithAttempts(1))
+	c := NewDNSClient(WithServers(server.LocalAddr().String()), WithAttempts(1))
 	records, ttl, err := c.LookupTXTWithTTL(context.Background(), "Sel._domainkey.Example.com")
 	if err != nil || !slices.Equal(records, []string{"right"}) || ttl != time.Minute {
 		t.Fatal(records, ttl, err)
@@ -53,7 +53,7 @@ func TestClientHonoursContext(t *testing.T) {
 	defer server.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(20*time.Millisecond, cancel)
-	_, err = NewClient(WithServers(server.LocalAddr().String())).LookupTXT(ctx, "a.example")
+	_, err = NewDNSClient(WithServers(server.LocalAddr().String())).LookupTXT(ctx, "a.example")
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}

@@ -75,8 +75,8 @@ func ExampleSealer_Seal() {
 	// Output: 1 none arc=pass header.d=example.com
 }
 
-func ExampleNewClient() {
-	client := dkim.NewClient(dkim.WithServers("192.0.2.53"), dkim.WithTimeout(time.Second))
+func ExampleNewDNSClient() {
+	client := dkim.NewDNSClient(dkim.WithServers("192.0.2.53"), dkim.WithTimeout(time.Second))
 	cache := dkim.NewCache(client)
 	fmt.Println(client.Servers(), cache.Len())
 	// Output: [192.0.2.53:53] 0

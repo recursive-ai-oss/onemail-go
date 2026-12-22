@@ -13,9 +13,9 @@ type idleConfig struct{ renew time.Duration }
 // IdleOption changes how Idle waits.
 type IdleOption func(*idleConfig)
 
-// IdleRenewal sets how often IDLE is ended and started again, so that the
+// WithIdleRenewal sets how often IDLE is ended and started again, so that the
 // server does not give up on the client. Default 29 minutes (RFC 2177).
-func IdleRenewal(d time.Duration) IdleOption { return func(c *idleConfig) { c.renew = d } }
+func WithIdleRenewal(d time.Duration) IdleOption { return func(c *idleConfig) { c.renew = d } }
 
 // Idle waits for the server to report changes and yields them as they arrive,
 // the Mailbox already updated (RFC 2177). It ends when ctx is done or when the

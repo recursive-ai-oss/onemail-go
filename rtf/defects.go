@@ -1,7 +1,7 @@
 package rtf
 
 import (
-	"errors"
+	"recursiveai.org/go/onemail/internal/formaterr"
 
 	"recursiveai.org/go/onemail/item"
 )
@@ -11,7 +11,7 @@ const Family item.Family = "rtf"
 
 // ErrFormat reports input that is not the format asked for: not an RTF
 // document, or not a compressed RTF stream.
-var ErrFormat = errors.New("rtf: not in the expected format")
+var ErrFormat = formaterr.New("rtf: not in the expected format")
 
 // The defects of compressed RTF. A list cut at Limits.MaxDefects ends with
 // [item.DefectLimitExceeded].

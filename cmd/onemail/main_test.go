@@ -210,3 +210,16 @@ func TestConvertStore(t *testing.T) {
 		must(2, append([]string{"convert"}, args...)...)
 	}
 }
+
+// convert takes --format as export and recover do, and vcard is vcf.
+func TestFormatSpellings(t *testing.T) {
+	t.Chdir(t.TempDir())
+	card := "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Ann\r\nEND:VCARD\r\n"
+	if err := os.WriteFile("a.vcf", []byte(card), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errs bytes.Buffer
+	if code := run([]string{"convert", "--format", "vcard", "a.vcf", "b"}, &out, &errs); code != 0 {
+		t.Fatalf("%d %s", code, errs.String())
+	}
+}

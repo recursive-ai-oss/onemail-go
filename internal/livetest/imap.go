@@ -12,9 +12,9 @@ import (
 // ONEMAIL_TEST_IMAPS is set and with STARTTLS otherwise.
 func IMAP(t testing.TB, opts ...imap.Option) *imap.Client {
 	t.Helper()
-	name, mode := "IMAPS", imap.WithImplicitTLS()
+	name, mode := "IMAPS", imap.WithSecurity(imap.TLS)
 	if Env(name, "") == "" {
-		name, mode = "IMAP", imap.WithStartTLS(imap.StartTLSRequired)
+		name, mode = "IMAP", imap.WithSecurity(imap.StartTLS)
 	}
 	address, dial := Server(t, name)
 	ctx := Context(t)

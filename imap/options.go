@@ -3,32 +3,39 @@ package imap
 import (
 	"context"
 	"crypto/tls"
+	"io"
 	"maps"
 	"net"
 	"time"
 
 	"recursiveai.org/go/onemail/internal/wire"
+	"recursiveai.org/go/onemail/sasl"
 )
 
-// StartTLSMode says whether a connection that is not yet encrypted is upgraded
-// with STARTTLS.
-type StartTLSMode uint8
+// Security says how a connection is protected.
+type Security uint8
 
 const (
-	// StartTLSOpportunistic upgrades when the server offers STARTTLS. It is
-	// the default. Passwords are still never sent unencrypted.
-	StartTLSOpportunistic StartTLSMode = iota
-	// StartTLSRequired fails when the connection cannot be encrypted,
-	// a PREAUTH greeting included.
-	StartTLSRequired
-	// StartTLSDisabled never upgrades.
-	StartTLSDisabled
+	// StartTLS requires STARTTLS (RFC 9051) and is the default: a connection
+	// that cannot be encrypted fails, a PREAUTH greeting included. Port 143.
+	StartTLS Security = iota
+	// TLS encrypts from the first byte (RFC 8314). Port 993.
+	TLS
+	// StartTLSIfOffered uses STARTTLS when the server announces it and goes on
+	// unencrypted when not. Whoever controls the network can switch it off, by
+	// removing the announcement or greeting with PREAUTH, and read the
+	// session: use it on trusted networks only. Port 143.
+	StartTLSIfOffered
+	// NoTLS never encrypts. Port 143.
+	NoTLS
 )
 
 type config struct {
 	wire          wire.Config
 	limits        Limits
-	startTLS      StartTLSMode
+	security      Security
+	credentials   *sasl.Credentials
+	mechanisms    []sasl.Mechanism
 	allowInsecure bool
 	compress      bool
 	utf8          bool
@@ -45,6 +52,7 @@ func newConfig(opts []Option) *config {
 	for _, o := range opts {
 		o(c)
 	}
+	c.wire.ImplicitTLS = c.security == TLS
 	c.limits = c.limits.withDefaults()
 	c.wire.Limits.Line = c.limits.MaxLine
 	c.wire.Limits.Literal = c.limits.MaxLiteral
@@ -56,11 +64,41 @@ func newConfig(opts []Option) *config {
 // system's roots and TLS 1.2 is the lowest version.
 func WithTLSConfig(c *tls.Config) Option { return func(o *config) { o.wire.TLS = c } }
 
-// WithImplicitTLS starts TLS before the first byte, as on port 993.
-func WithImplicitTLS() Option { return func(o *config) { o.wire.ImplicitTLS = true } }
+// WithSecurity sets how the connection is protected. The default is
+// [StartTLS]. [DialConn] and [NewConn] do not send STARTTLS by themselves.
+func WithSecurity(s Security) Option { return func(o *config) { o.security = s } }
 
-// WithStartTLS sets when STARTTLS is used. It applies to Dial and NewClient.
-func WithStartTLS(mode StartTLSMode) Option { return func(o *config) { o.startTLS = mode } }
+// WithCredentials makes a Client authenticate after connecting, with the
+// mechanisms [sasl.Select] picks from those the server offers, and with LOGIN
+// when it offers none that fits and there is a password.
+func WithCredentials(cred sasl.Credentials) Option {
+	return func(o *config) { o.credentials = &cred }
+}
+
+// WithMechanisms makes a Client authenticate after connecting with the first
+// of these mechanisms that the server announces, instead of choosing by itself.
+// A mechanism holds the state of one exchange: do not give the same ones to
+// connections made at the same time.
+func WithMechanisms(m ...sasl.Mechanism) Option { return func(o *config) { o.mechanisms = m } }
+
+// TextTrace returns a function for [WithTrace] that writes a session to w a
+// line at a time, "C: " before what was sent and "S: " before what was
+// received. A line is cut after maxLine bytes; zero or less means 1,000.
+func TextTrace(w io.Writer, maxLine int) func(sent bool, data []byte) {
+	return wire.TextTrace(w, maxLine)
+}
+
+// What applies when no option or [Limits] field says otherwise.
+const (
+	// DefaultConnectTimeout bounds connecting; see [WithConnectTimeout].
+	DefaultConnectTimeout = wire.DefaultConnectTimeout // 30 seconds
+	// DefaultReadTimeout bounds each wait; see [WithReadTimeout].
+	DefaultReadTimeout = wire.DefaultReadTimeout // 2 minutes
+	// DefaultWriteTimeout bounds each write; see [WithWriteTimeout].
+	DefaultWriteTimeout = wire.DefaultWriteTimeout // 2 minutes
+	// DefaultMaxResponse is [Limits.MaxResponse].
+	DefaultMaxResponse = wire.DefaultMaxResponse // 64 MiB
+)
 
 // WithDialer sets how the connection is opened.
 func WithDialer(dial func(ctx context.Context, network, address string) (net.Conn, error)) Option {

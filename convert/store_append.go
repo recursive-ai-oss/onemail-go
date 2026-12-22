@@ -17,16 +17,16 @@ import (
 	"recursiveai.org/go/onemail/pst/ndb"
 )
 
-// WithAddToExisting makes a conversion to [TargetPST] add to the Unicode PST
+// WithAddToExisting makes a conversion to [item.FormatPST] add to the Unicode PST
 // at the destination instead of making a new one. Items go into the folders of
 // the same names, compared without regard to case, below the store's own
 // folder for them, whatever that is called; folders that are missing are made.
 // Nothing already in the store is replaced.
 //
-// The store is edited with [pst.Edit] in a copy beside it, which takes its
+// The store is edited with [pst.OpenEditor] in a copy beside it, which takes its
 // place when the conversion completes: after an error or cancellation the
 // file is as it was. The disk needs room for the copy. A damaged store, an
-// ANSI PST and an OST are refused, as [pst.Edit] refuses them.
+// ANSI PST and an OST are refused, as [pst.OpenEditor] refuses them.
 func WithAddToExisting() Option { return func(c *config) { c.store.addToExisting = true } }
 
 // appendSink adds to an existing PST.
@@ -57,7 +57,7 @@ func (c *config) newAppendSink(destination string) (Sink, error) {
 		return nil, fmt.Errorf("%w: %s is not a file", ErrDestination, destination)
 	}
 	// Refuse now, before anything is read, what cannot be edited.
-	ed, err := pst.Edit(dst)
+	ed, err := pst.OpenEditor(dst)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrDestination, err)
 	}
@@ -118,7 +118,7 @@ func (s *appendSink) start() error {
 	if err := os.Chmod(copied, s.mode); err != nil {
 		return err
 	}
-	s.ed, err = pst.Edit(copied)
+	s.ed, err = pst.OpenEditor(copied)
 	s.children = map[ndb.NID]map[string]ndb.NID{}
 	return err
 }

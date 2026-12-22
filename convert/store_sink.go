@@ -28,16 +28,16 @@ const itemsDir = "_items"
 // NewSink makes the sink [Store] would write through. The destination must not
 // exist, or be an empty directory where the target is a directory; nothing is
 // made there before the first entry or Commit.
-func NewSink(destination string, to Target, opts ...Option) (Sink, error) {
+func NewSink(destination string, to item.Format, opts ...Option) (Sink, error) {
 	return newConfig(opts).newSink(destination, to)
 }
 
-func (c *config) newSink(destination string, to Target) (Sink, error) {
-	if !slices.Contains(Targets(), to) {
-		return nil, fmt.Errorf("%w: %q", ErrTarget, to)
+func (c *config) newSink(destination string, to item.Format) (Sink, error) {
+	if err := checkTarget(to); err != nil {
+		return nil, err
 	}
 	if c.store.addToExisting {
-		if to != TargetPST || c.store.compactLayout {
+		if to != item.FormatPST || c.store.compactLayout {
 			return nil, fmt.Errorf("%w: only a conversion to a PST adds to what exists", ErrTarget)
 		}
 		return c.newAppendSink(destination)
@@ -49,7 +49,7 @@ func (c *config) newSink(destination string, to Target) (Sink, error) {
 	case err != nil:
 		return nil, err
 	}
-	oneFile := to == TargetPST || to == TargetMbox && filepath.Ext(destination) != "" && (info == nil || !info.IsDir())
+	oneFile := to == item.FormatPST || to == item.FormatMbox && filepath.Ext(destination) != "" && (info == nil || !info.IsDir())
 	if info != nil {
 		empty := false
 		if !oneFile {
@@ -64,9 +64,9 @@ func (c *config) newSink(destination string, to Target) (Sink, error) {
 	}
 	side := &fileSink{root: filepath.Join(destination, itemsDir), to: to, names: folderNames{limit: maxPath}}
 	switch to {
-	case TargetPST:
+	case item.FormatPST:
 		return &pstSink{c: c, dst: destination}, nil
-	case TargetMbox:
+	case item.FormatMbox:
 		s := &mboxSink{c: c, dst: destination, single: oneFile, side: side,
 			names: folderNames{sep: "/", limit: maxPath, reserved: []string{itemsDir, "_root", "_root.mbox"}}}
 		if oneFile {
@@ -74,15 +74,15 @@ func (c *config) newSink(destination string, to Target) (Sink, error) {
 			side.mustBeNew = true
 		}
 		return s, nil
-	case TargetMaildir:
+	case item.FormatMaildir:
 		return &maildirSink{dst: destination, side: side, keywords: map[string]map[string]bool{},
 			names: folderNames{sep: ".", noDots: true, limit: 200}}, nil
-	case TargetAppleMail:
+	case item.FormatEMLX:
 		return &appleSink{dst: destination, side: side,
 			names: folderNames{sep: "/", limit: maxPath, suffix: ".mbox", reserved: []string{itemsDir + ".mbox"}}}, nil
 	}
 	s := &fileSink{root: destination, to: to, names: folderNames{limit: maxPath}}
-	if to == TargetEML {
+	if to == item.FormatEML {
 		s.side = side
 		s.names.reserved = []string{itemsDir}
 	}
@@ -197,7 +197,7 @@ func dropState(e *StoreEntry, flags item.Flags, keywords bool) {
 // source's folders.
 type fileSink struct {
 	root      string
-	to        Target
+	to        item.Format
 	side      *fileSink // for calendar and contact entries
 	names     folderNames
 	count     map[string]int
@@ -217,7 +217,7 @@ func (s *fileSink) Write(ctx context.Context, e *StoreEntry) (string, error) {
 	}
 	folder := s.names.get(e.Folder)
 	renamed(e, folder)
-	if s.to == TargetEML && e.Kind == EntryMessage {
+	if s.to == item.FormatEML && e.Kind == EntryMessage {
 		dropState(e, ^item.FlagRecent, true)
 	}
 	dir := filepath.Join(s.root, filepath.FromSlash(folder.path))
@@ -839,17 +839,17 @@ func (s *pstSink) Close() error {
 // CompactPST writes the live folders and messages of a PST or OST into a new
 // PST, which has no free space and nothing deleted left in it. Folder
 // properties other than name and class, and associated messages (views and
-// rules), are not carried. It is [Store] to [TargetPST] otherwise, but for
+// rules), are not carried. It is [Store] to [item.FormatPST] otherwise, but for
 // folders outside the user's tree, which stay where they are.
 func CompactPST(ctx context.Context, source, destination string, opts ...Option) (StoreReport, error) {
 	c := newConfig(opts)
 	c.store.compactLayout = true
-	src, err := c.openSource(source, TargetPST)
+	src, err := c.openSource(source, item.FormatPST)
 	if err == nil && (src.isDir || src.format != item.FormatPST) {
 		err = fmt.Errorf("%w: %s is not a PST or OST", ErrSource, source)
 	}
 	if err != nil {
 		return StoreReport{}, err
 	}
-	return c.run(ctx, source, TargetPST, destination, func() (Sink, error) { return c.newSink(destination, TargetPST) })
+	return c.run(ctx, source, item.FormatPST, destination, func() (Sink, error) { return c.newSink(destination, item.FormatPST) })
 }

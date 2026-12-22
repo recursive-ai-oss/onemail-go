@@ -316,7 +316,7 @@ func TestRecovery(t *testing.T) {
 	var found int
 	// Cut the file at a few places: what recovery opens must read without error.
 	for _, keep := range []int{9, 7, 5} {
-		f, err := msg.Parse(whole[:len(whole)*keep/10], msg.WithRecovery(0))
+		f, err := msg.Parse(whole[:len(whole)*keep/10], msg.WithRecovery())
 		if err != nil {
 			continue
 		}
@@ -328,7 +328,7 @@ func TestRecovery(t *testing.T) {
 			t.Error("recovery not reported")
 		}
 	}
-	if f := parse(t, whole, msg.WithRecovery(0)); f.Recovered() || f.Message().Provenance().Recovery != nil {
+	if f := parse(t, whole, msg.WithRecovery()); f.Recovered() || f.Message().Provenance().Recovery != nil {
 		t.Error("a sound file reported as recovered")
 	}
 	t.Logf("%d of the cut files opened", found)
@@ -421,7 +421,7 @@ func TestRecoverySearchCut(t *testing.T) {
 	first := int(le.Uint32(data[48:]))
 	fat := int(le.Uint32(data[76+4*(first/(size/4)):]))
 	le.PutUint32(data[(fat+1)*size+4*(first%(size/4)):], 0x00ffffff)
-	f, err := msg.Parse(data, msg.WithRecovery(1))
+	f, err := msg.Parse(data, msg.WithRecovery(), msg.WithLimits(msg.Limits{MaxRecoveryBytes: 1}))
 	if err != nil {
 		t.Fatal(err)
 	}

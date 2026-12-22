@@ -108,7 +108,7 @@ func (f *Folder) Parent() *Folder { return f.parent }
 // Items lists the records filed in the folder, not those of its subfolders, in
 // the order of the zip directory. The first call on an archive indexes the
 // record files of every folder.
-func (f *Folder) Items() iter.Seq2[*Item, error] {
+func (f *Folder) Messages() iter.Seq2[*Item, error] {
 	return func(yield func(*Item, error) bool) {
 		a := f.archive
 		a.recordsOnce.Do(a.indexRecords)
@@ -452,7 +452,7 @@ func (a *Archive) folderOf(name string) (key folderKey, path []string, ok bool) 
 // Items lists every record in the order of the zip directory, and within a file
 // in the order of the document. An error is an I/O failure and ends the
 // sequence.
-func (a *Archive) Items() iter.Seq2[*Item, error] {
+func (a *Archive) Messages() iter.Seq2[*Item, error] {
 	return func(yield func(*Item, error) bool) {
 		index := map[folderKey]int64{}
 		err := a.walk(nil, func(l located) bool {

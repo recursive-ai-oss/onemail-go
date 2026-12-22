@@ -7,11 +7,12 @@ import (
 	"iter"
 	"os"
 
+	"recursiveai.org/go/onemail/internal/formaterr"
 	"recursiveai.org/go/onemail/item"
 )
 
 // ErrFormat is returned for input that is not an Outlook Express file or store.
-var ErrFormat = errors.New("dbx: not an Outlook Express file")
+var ErrFormat = formaterr.New("dbx: not an Outlook Express file")
 
 // File is one .dbx file. It is safe for concurrent use if its io.ReaderAt is,
 // as *os.File and *bytes.Reader are.

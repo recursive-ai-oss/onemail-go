@@ -202,7 +202,7 @@ END:VCALENDAR</OPFCalendarEventGetStartTimeZoneICSData></appointment>`)
 		if err != nil {
 			return
 		}
-		for it, err := range a.Items() {
+		for it, err := range a.Messages() {
 			if err != nil {
 				return
 			}

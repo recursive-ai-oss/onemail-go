@@ -39,8 +39,8 @@ func ExampleCheck() {
 
 	findings, err := msg.Check(m, msg.WithStrings(msg.StringsANSI), msg.WithCodePage(1252))
 	for _, f := range findings {
-		if f.Code == msg.FindingStringNotRepresentable {
-			fmt.Println(f)
+		if f.Code == msg.CodeStringNotRepresentable {
+			fmt.Println(f.Reason)
 		}
 	}
 	fmt.Println(err)
@@ -79,7 +79,7 @@ func ExampleWithRecovery() {
 
 	_, err := msg.Parse(cut)
 	fmt.Println(err != nil)
-	f, err := msg.Parse(cut, msg.WithRecovery(0))
+	f, err := msg.Parse(cut, msg.WithRecovery())
 	if err != nil {
 		log.Fatal(err)
 	}

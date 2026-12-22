@@ -11,7 +11,7 @@ import (
 // message or task, from whatever file it was read (see [mapi.Of]), as [ToICalendar] makes it with default options, or of an
 // Outlook for Mac appointment or task, as [OLMToICalendar] does, and nil for
 // any other item. It does not give the loss report: it is for showing an item,
-// as display.CardCalendar does, not for converting one.
+// as display.WithCardCalendar does, not for converting one.
 func CalendarOf(it item.Item) (*calendar.Calendar, error) {
 	if o, ok := it.(*olm.Item); ok {
 		if k := o.Kind(); k != item.KindAppointment && k != item.KindTask {

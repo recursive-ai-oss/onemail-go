@@ -17,7 +17,6 @@ import (
 	"recursiveai.org/go/onemail/mapi"
 	"recursiveai.org/go/onemail/msg"
 	"recursiveai.org/go/onemail/olm"
-	"recursiveai.org/go/onemail/pst"
 	"recursiveai.org/go/onemail/pst/ndb"
 	"recursiveai.org/go/onemail/sniff"
 	"recursiveai.org/go/onemail/tnef"
@@ -69,7 +68,7 @@ func (s *srcItem) class() itemClass {
 
 // encode puts an item in the form of the target. A nil entry comes with the
 // reason the item is skipped, or with an error.
-func (c *config) encode(s *srcItem, to Target) (*StoreEntry, SkipReason, error) {
+func (c *config) encode(s *srcItem, to item.Format) (*StoreEntry, SkipReason, error) {
 	e := &StoreEntry{Kind: EntryMessage, Folder: s.folder, Subject: s.subject(), Flags: s.flags, Keywords: s.keywords,
 		Received: s.arrival(), Sent: s.sent(), Item: s.view, classes: s.classes, ipm: s.ipm}
 	if s.view != nil {
@@ -80,26 +79,26 @@ func (c *config) encode(s *srcItem, to Target) (*StoreEntry, SkipReason, error) 
 	class := s.class()
 	var err error
 	switch {
-	case to.mailStore() && (class == classCalendar || class == classContact):
+	case mailStore(to) && (class == classCalendar || class == classContact):
 		if c.store.skipOther {
 			return nil, SkipOtherItems, nil
 		}
 		if class == classCalendar {
-			err = c.calendarEntry(s, e, TargetICS)
+			err = c.calendarEntry(s, e, item.FormatICS)
 		} else {
-			err = c.cardEntry(s, e, TargetVCard)
+			err = c.cardEntry(s, e, item.FormatVCard)
 		}
-	case to.mailStore():
+	case mailStore(to):
 		if class == classOther {
 			return nil, SkipNotMail, nil
 		}
 		err = c.messageEntry(s, e)
-	case to.calendar():
+	case calendarForm(to):
 		if class != classCalendar {
 			return nil, SkipNotCalendarItem, nil
 		}
 		err = c.calendarEntry(s, e, to)
-	case to.card():
+	case cardForm(to):
 		if class != classContact {
 			return nil, SkipNotContactItem, nil
 		}
@@ -110,7 +109,7 @@ func (c *config) encode(s *srcItem, to Target) (*StoreEntry, SkipReason, error) 
 			return nil, SkipNotMail, nil
 		case s.olm != nil && class == classOther:
 			return nil, SkipNotMail, nil
-		case s.olm != nil && (class != classMessage || to == TargetTNEF):
+		case s.olm != nil && (class != classMessage || to == item.FormatTNEF):
 			return nil, SkipNotMAPIConvertible, nil
 		}
 		err = c.propertyEntry(s, e, to)
@@ -162,23 +161,15 @@ func (c *config) messageEntry(s *srcItem, e *StoreEntry) (err error) {
 	return err
 }
 
-func formLosses(e *StoreEntry, family item.Family, losses []cl.Loss) {
-	for _, l := range losses {
-		e.Losses = append(e.Losses, item.Loss{Family: family, Name: l.Property, Kind: item.LossApproximated,
-			Code: l.Code, Reason: "the form cannot carry it as it was"})
-	}
-}
-
 // inForm rewrites an iCalendar or vCard stream in one of its JSON or XML forms.
-func inForm(e *StoreEntry, text []byte, to Target) error {
+func inForm(e *StoreEntry, text []byte, to item.Format) error {
 	var out []byte
-	var losses []cl.Loss
-	family := item.FamilyICalendar
+	var losses item.LossReport
 	switch to {
-	case TargetICS:
+	case item.FormatICS:
 		e.Content, e.Extension = item.Bytes(text), ".ics"
 		return nil
-	case TargetVCard:
+	case item.FormatVCard:
 		e.Content, e.Extension = item.Bytes(text), ".vcf"
 		return nil
 	}
@@ -187,23 +178,21 @@ func inForm(e *StoreEntry, text []byte, to Target) error {
 		return err
 	}
 	switch to {
-	case TargetJCal:
+	case item.FormatJCal:
 		out, losses = doc.JSON()
-	case TargetXCal:
+	case item.FormatXCal:
 		out, losses = doc.XCal()
-	case TargetJCard:
+	case item.FormatJCard:
 		out, losses = doc.JSON()
-		family = item.FamilyVCard
-	case TargetXCard:
+	case item.FormatXCard:
 		out, losses = doc.XCard()
-		family = item.FamilyVCard
 	}
 	e.Content, e.Extension = item.Bytes(out), "."+string(to)
-	formLosses(e, family, losses)
+	e.Losses = append(e.Losses, losses...)
 	return nil
 }
 
-func (c *config) calendarEntry(s *srcItem, e *StoreEntry, to Target) error {
+func (c *config) calendarEntry(s *srcItem, e *StoreEntry, to item.Format) error {
 	e.Kind = EntryCalendar
 	text := s.text
 	if text == nil {
@@ -228,7 +217,7 @@ func (c *config) calendarEntry(s *srcItem, e *StoreEntry, to Target) error {
 	return inForm(e, text, to)
 }
 
-func (c *config) cardEntry(s *srcItem, e *StoreEntry, to Target) error {
+func (c *config) cardEntry(s *srcItem, e *StoreEntry, to item.Format) error {
 	e.Kind = EntryContact
 	text := s.text
 	if text == nil {
@@ -254,7 +243,7 @@ func (c *config) cardEntry(s *srcItem, e *StoreEntry, to Target) error {
 }
 
 // propertyEntry gives an item as Outlook properties, and as MSG or TNEF.
-func (c *config) propertyEntry(s *srcItem, e *StoreEntry, to Target) error {
+func (c *config) propertyEntry(s *srcItem, e *StoreEntry, to item.Format) error {
 	m := s.mapi
 	switch {
 	case m != nil:
@@ -280,56 +269,29 @@ func (c *config) propertyEntry(s *srcItem, e *StoreEntry, to Target) error {
 		applyState(m, s, e)
 	}
 	e.Message = m
-	lose := func(name, code, reason string) {
-		e.Losses = append(e.Losses, item.Loss{Family: item.FamilyMAPI, Name: name, Kind: item.LossApproximated,
-			Code: item.Code(code), Reason: reason})
-	}
 	switch to {
-	case TargetMSG:
+	case item.FormatMSG:
 		var b bytes.Buffer
-		findings, err := msg.Write(&b, m)
+		var options []msg.WriteOption
+		if c.template {
+			options = append(options, msg.AsTemplate())
+		}
+		losses, err := msg.Write(&b, m, options...)
 		if err != nil {
 			return err
 		}
-		e.Losses = append(e.Losses, MessageFileLosses(findings)...)
+		e.Losses = append(e.Losses, losses...)
 		e.Content, e.Extension = item.Bytes(b.Bytes()), ".msg"
-	case TargetTNEF:
+	case item.FormatTNEF:
 		var b bytes.Buffer
 		losses, err := tnef.Write(&b, m, c.tnefOptions...)
 		if err != nil {
 			return err
 		}
-		for _, l := range losses {
-			name := l.Object
-			if l.Key != nil {
-				name = strings.TrimPrefix(name+" "+fmt.Sprint(l.Key), " ")
-			}
-			lose(name, string(CodeTNEFWriterLimit), l.Reason)
-		}
+		e.Losses = append(e.Losses, losses...)
 		e.Content, e.Extension = item.Bytes(b.Bytes()), ".tnef"
 	}
 	return nil
-}
-
-// MessageFileLosses puts what [msg.Write] changed or left out in writing a
-// message file into the form of a loss report. The writer's rewrites that lose
-// no content are [item.LossInternal].
-func MessageFileLosses(findings []msg.Finding) item.LossReport {
-	var out item.LossReport
-	for _, f := range findings {
-		kind := item.LossDropped
-		switch f.Code {
-		// Nothing of content: an empty string says no more than a missing one.
-		case msg.FindingPropertyAdjusted, msg.FindingStringConverted, msg.FindingEmptyStringDropped:
-			kind = item.LossInternal
-		case msg.FindingDuplicateProperty, msg.FindingStringNotRepresentable, msg.FindingUnsupportedCodePage,
-			msg.FindingFixedValueResized, msg.FindingOddStringLength:
-			kind = item.LossApproximated
-		}
-		out = append(out, item.Loss{Family: item.FamilyMAPI, Name: f.Property, Kind: kind, Code: f.Code,
-			Reason: f.String(), Path: f.Location})
-	}
-	return out
 }
 
 // cutByLimits reports a message that the reader's limits did not read whole:
@@ -545,7 +507,7 @@ func (c *config) viewAt(it item.Item, depth int) (*eml.Message, item.LossReport,
 		return nil, nil, err
 	}
 	for _, a := range list {
-		at := eml.Attachment{Name: clean(a.FileName), ContentType: clean(a.ContentType), ContentID: identifier(a.ContentID),
+		at := eml.Attachment{FileName: clean(a.FileName), ContentType: clean(a.ContentType), ContentID: identifier(a.ContentID),
 			Inline: a.Inline, Content: a.Content}
 		if at.Content == nil && a.Embedded != nil && depth < maxViewDepth {
 			inner, err := a.Embedded()
@@ -578,7 +540,7 @@ func (c *config) viewAt(it item.Item, depth int) (*eml.Message, item.LossReport,
 		if err != nil {
 			return nil, nil, err
 		}
-		io.WriteString(digest, at.Name+"\x00"+at.ContentType+"\x00"+at.ContentID+"\x00")
+		io.WriteString(digest, at.FileName+"\x00"+at.ContentType+"\x00"+at.ContentID+"\x00")
 		d.Attachments = append(d.Attachments, at)
 	}
 	sum := digest.Sum(nil)
@@ -610,10 +572,6 @@ func sourceOf(it item.Item) (*srcItem, error) {
 			return nil, err
 		}
 		s = &srcItem{mime: v, view: v, raw: raw}
-	case *mapi.Message:
-		s = mapiItem(v, nil)
-	case *pst.Message:
-		s = mapiItem(v.Message, nil)
 	case *olm.Item:
 		s = &srcItem{olm: v, view: v, keywords: v.Categories()}
 	case *contact.Card:
@@ -642,7 +600,11 @@ func sourceOf(it item.Item) (*srcItem, error) {
 		}
 		s = &srcItem{text: doc.Encode(), view: v}
 	default:
-		return nil, fmt.Errorf("%w: items of type %T", ErrSource, it)
+		m, ok := mapi.Of(it)
+		if !ok {
+			return nil, fmt.Errorf("%w: items of type %T", ErrSource, it)
+		}
+		s = mapiItem(m, nil)
 	}
 	s.keywords = slices.Clip(s.keywords)
 	return s, nil

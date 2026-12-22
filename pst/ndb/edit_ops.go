@@ -378,7 +378,7 @@ func (e *Editor) SetNode(n Node) error {
 	if err := e.put(&e.nbt, uint64(n.NID), leafEntry{node: n}); err != nil {
 		return err
 	}
-	e.NoteNID(n.NID)
+	e.noteNID(n.NID)
 	if had && old.node.Data != n.Data {
 		if err := e.Release(old.node.Data); err != nil {
 			return err
@@ -426,8 +426,8 @@ func (e *Editor) SetParent(id, parent NID) (bool, error) {
 // Counter returns the highest index given out for a type of node.
 func (e *Editor) Counter(t NIDType) uint32 { return e.counters[t&31] }
 
-// NoteNID raises the counter of the identifier's type to its index.
-func (e *Editor) NoteNID(id NID) {
+// noteNID raises the counter of the identifier's type to its index.
+func (e *Editor) noteNID(id NID) {
 	if t := id.Type(); id.Index() > e.counters[t] {
 		e.counters[t] = id.Index()
 	}

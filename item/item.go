@@ -14,8 +14,8 @@ package item
 
 // Item is one message, appointment, contact, task or other stored object.
 //
-// OneMail's packages implement Item. It may gain methods in a later release, so
-// other code should accept an Item and not implement one.
+// The method set is final: what is learnt about items later is offered through
+// optional interfaces, so a type of yours that implements Item keeps doing so.
 //
 // Text accessors return decoded text and never fail: a value that is damaged is
 // repaired as far as possible and reported by Defects. Values are read when

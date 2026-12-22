@@ -60,6 +60,10 @@ type Loss struct {
 	// Path says where in the item: "" for the item itself, else such as
 	// "recipient", "attachment[2]" or "attachment[0]/message".
 	Path string
+	// Count is how often it happened, where one entry stands for many places
+	// (the JSON and XML forms of package contentline); 0 where it is not
+	// counted.
+	Count int
 }
 
 // LossReport lists what was not carried, in a stable order and without repeats:

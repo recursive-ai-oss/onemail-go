@@ -41,7 +41,7 @@ func ExampleNewFile() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	for it, err := range a.Items() {
+	for it, err := range a.Messages() {
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -77,7 +77,7 @@ func ExampleArchive_Folders() {
 	}
 	for _, f := range a.Folders() {
 		n := 0
-		for _, err := range f.Items() {
+		for _, err := range f.Messages() {
 			if err != nil {
 				log.Fatal(err)
 			}

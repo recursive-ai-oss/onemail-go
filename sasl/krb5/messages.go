@@ -308,7 +308,7 @@ func (a authenticator) encode() []byte {
 
 // encodeAPReq seals the authenticator under the ticket's session key.
 func encodeAPReq(options uint32, ticket []byte, session Key, usage uint32, a authenticator) ([]byte, error) {
-	sealed, err := session.Encrypt(usage, a.encode())
+	sealed, err := session.encryptRandom(usage, a.encode())
 	if err != nil {
 		return nil, err
 	}

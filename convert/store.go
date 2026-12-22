@@ -16,42 +16,38 @@ import (
 	"recursiveai.org/go/onemail/mbox"
 )
 
-// Target names what a store conversion writes.
-type Target string
+// The formats a store conversion writes: the mail stores (EML, mbox, Maildir
+// and Apple Mail's EMLX) take messages and put appointments, tasks and contacts
+// aside; MSG and PST take anything that has Outlook properties; TNEF likewise,
+// one stream an item; the calendar and card formats take the items of their
+// kind, one file each.
+var targets = []item.Format{item.FormatEML, item.FormatMbox, item.FormatMaildir, item.FormatEMLX, item.FormatICS,
+	item.FormatVCard, item.FormatJCal, item.FormatJCard, item.FormatXCal, item.FormatXCard, item.FormatTNEF,
+	item.FormatMSG, item.FormatPST}
 
-// The targets. The mail stores (EML, mbox, Maildir, Apple Mail) take messages
-// and put appointments, tasks and contacts aside; MSG and PST take anything
-// that has Outlook properties; TNEF likewise, one stream an item; the calendar
-// and card targets take the items of their kind, one file each.
-const (
-	TargetEML       Target = "eml"
-	TargetMbox      Target = "mbox"
-	TargetMaildir   Target = "maildir"
-	TargetAppleMail Target = "applemail"
-	TargetMSG       Target = "msg"
-	TargetPST       Target = "pst"
-	TargetTNEF      Target = "tnef"
-	TargetICS       Target = "ics"
-	TargetVCard     Target = "vcard"
-	TargetJCal      Target = "jcal"
-	TargetJCard     Target = "jcard"
-	TargetXCal      Target = "xcal"
-	TargetXCard     Target = "xcard"
-)
-
-// Targets returns every target.
-func Targets() []Target {
-	return []Target{TargetEML, TargetMbox, TargetMaildir, TargetAppleMail, TargetICS, TargetVCard, TargetJCal,
-		TargetJCard, TargetXCal, TargetXCard, TargetTNEF, TargetMSG, TargetPST}
+// checkTarget refuses a format that is not written.
+func checkTarget(to item.Format) error {
+	if slices.Contains(targets, to) {
+		return nil
+	}
+	return unwritable(to)
 }
 
-func (t Target) mailStore() bool {
-	return t == TargetEML || t == TargetMbox || t == TargetMaildir || t == TargetAppleMail
+func unwritable(to item.Format) error {
+	return fmt.Errorf("%w: %w", ErrTarget, &item.FormatError{Format: to})
 }
 
-func (t Target) calendar() bool { return t == TargetICS || t == TargetJCal || t == TargetXCal }
+func mailStore(f item.Format) bool {
+	return f == item.FormatEML || f == item.FormatMbox || f == item.FormatMaildir || f == item.FormatEMLX
+}
 
-func (t Target) card() bool { return t == TargetVCard || t == TargetJCard || t == TargetXCard }
+func calendarForm(f item.Format) bool {
+	return f == item.FormatICS || f == item.FormatJCal || f == item.FormatXCal
+}
+
+func cardForm(f item.Format) bool {
+	return f == item.FormatVCard || f == item.FormatJCard || f == item.FormatXCard
+}
 
 // EntryKind is the sort of thing a [StoreEntry] holds.
 type EntryKind uint8
@@ -124,8 +120,8 @@ var (
 	// ErrDestination reports a destination that already holds something, or
 	// that overlaps the source. One that exists also matches fs.ErrExist.
 	ErrDestination = errors.New("convert: destination cannot be used")
-	// ErrTarget reports a target that is unknown, or that cannot do what was
-	// asked.
+	// ErrTarget reports a format that is not written, the error then being a
+	// *item.FormatError too, or one that cannot do what was asked.
 	ErrTarget = errors.New("convert: unsupported target")
 	// ErrSkipItem, wrapped by an error of [Sink.Write], skips the item and
 	// lets the conversion go on. Any other error of a sink stops it.
@@ -148,13 +144,13 @@ type StoreEntry struct {
 	// Received is when the message arrived, and Sent when it was sent; zero
 	// when unknown.
 	Received, Sent time.Time
-	// Content is the item in the target's form, nil for [TargetPST], which is
+	// Content is the item in the target's form, nil for [item.FormatPST], which is
 	// written from Message. It can be opened only during [Sink.Write].
 	Content item.Content
 	// Item is the source item, nil when the source has no item view of it.
 	Item item.Item
-	// Message holds the Outlook properties for [TargetMSG], [TargetPST] and
-	// [TargetTNEF].
+	// Message holds the Outlook properties for [item.FormatMSG], [item.FormatPST] and
+	// [item.FormatTNEF].
 	Message *mapi.Message
 	// Losses is what the conversion could not carry. A sink adds its own.
 	Losses item.LossReport
@@ -335,14 +331,14 @@ const maxStoreDefects = 1000
 // then returned with the error, its Complete false; a destination that is one
 // file is not left behind, and files already written into a directory are each
 // whole.
-func Store(ctx context.Context, source, destination string, to Target, opts ...Option) (StoreReport, error) {
+func Store(ctx context.Context, source, destination string, to item.Format, opts ...Option) (StoreReport, error) {
 	c := newConfig(opts)
 	return c.run(ctx, source, to, destination, func() (Sink, error) { return c.newSink(destination, to) })
 }
 
 // StoreTo is [Store] into a sink of the caller's. It calls Commit when the
 // conversion completes and leaves Close to the caller.
-func StoreTo(ctx context.Context, source string, sink Sink, to Target, opts ...Option) (StoreReport, error) {
+func StoreTo(ctx context.Context, source string, sink Sink, to item.Format, opts ...Option) (StoreReport, error) {
 	c := newConfig(opts)
 	return c.run(ctx, source, to, "", func() (Sink, error) { return keepOpen{sink}, nil })
 }
@@ -354,7 +350,7 @@ func (keepOpen) Close() error { return nil }
 type run struct {
 	c      *config
 	ctx    context.Context
-	to     Target
+	to     item.Format
 	sink   Sink
 	report StoreReport
 	totals map[[2]string]*LossTotal
@@ -366,13 +362,13 @@ type stop struct{ err error }
 
 func (s stop) Error() string { return s.err.Error() }
 
-func (c *config) run(ctx context.Context, source string, to Target, destination string, open func() (Sink, error)) (report StoreReport, err error) {
+func (c *config) run(ctx context.Context, source string, to item.Format, destination string, open func() (Sink, error)) (report StoreReport, err error) {
 	r := &run{c: c, ctx: ctx, to: to, totals: map[[2]string]*LossTotal{},
 		report: StoreReport{SkippedBy: map[SkipReason]int{}, Folders: map[string]FolderCount{}}}
 	defer func() { report = r.finish() }()
 
-	if !slices.Contains(Targets(), to) {
-		return report, fmt.Errorf("%w: %q", ErrTarget, to)
+	if err := checkTarget(to); err != nil {
+		return report, err
 	}
 	src, err := c.openSource(source, to)
 	if err != nil {
@@ -566,18 +562,22 @@ func (r *run) finish() StoreReport {
 	return r.report
 }
 
-// ConvertItem gives one item in the form of a target, without a destination:
-// the message for the mail stores, without the framing of an mbox record or an
-// .emlx file, and the file for the others. It returns nil and
-// no error when the target cannot hold an item of this kind. The items are
-// those this module reads: *eml.Message, *mapi.Message and its wrappers,
-// *olm.Item, *contact.Card and *calendar.Component. [TargetPST] is not a form
-// of one item.
-func ConvertItem(it item.Item, to Target, opts ...Option) ([]byte, item.LossReport, error) {
-	if to == TargetPST || !slices.Contains(Targets(), to) {
-		return nil, nil, fmt.Errorf("%w: %q", ErrTarget, to)
+// To returns one item in the format to: the message for the mail stores,
+// without the framing of an mbox record or an .emlx file, and the file for the
+// others, [item.FormatOFT] among them. It returns nil content and no error when
+// the format cannot hold an item of this kind. The items are those this module
+// reads: *eml.Message, *mapi.Message and what wraps one, *olm.Item,
+// *contact.Card and *calendar.Component. [item.FormatPST] is not a form of one
+// item, and it or a format that is not written gives a *item.FormatError.
+func To(it item.Item, to item.Format, opts ...Option) ([]byte, item.LossReport, error) {
+	template := to == item.FormatOFT
+	if template {
+		to = item.FormatMSG
+	} else if to == item.FormatPST || !slices.Contains(targets, to) {
+		return nil, nil, unwritable(to)
 	}
 	c := newConfig(opts)
+	c.template = template
 	s, err := sourceOf(it)
 	if err != nil {
 		return nil, nil, err

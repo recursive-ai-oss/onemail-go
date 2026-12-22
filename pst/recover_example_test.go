@@ -37,7 +37,7 @@ func ExampleNewRecovery() {
 
 // Write what recovery finds, deleted items included, into a new store.
 func ExampleRecovery_RepairTo() {
-	r, err := pst.Recover("testdata/outlook-ansi.pst", pst.WithForensic())
+	r, err := pst.OpenRecovery("testdata/outlook-ansi.pst", pst.WithForensic())
 	if err != nil {
 		log.Fatal(err)
 	}

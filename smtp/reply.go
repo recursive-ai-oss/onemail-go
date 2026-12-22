@@ -191,8 +191,8 @@ func (c *Capabilities) Keywords() []string {
 	return out
 }
 
-// Auth returns the SASL mechanisms offered, in upper case.
-func (c *Capabilities) Auth() []string {
+// Mechanisms returns the SASL mechanisms offered, in upper case.
+func (c *Capabilities) Mechanisms() []string {
 	if c == nil {
 		return nil
 	}

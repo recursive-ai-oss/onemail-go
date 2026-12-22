@@ -8,6 +8,7 @@ import (
 
 	"recursiveai.org/go/onemail/contact"
 	cl "recursiveai.org/go/onemail/contentline"
+	"recursiveai.org/go/onemail/internal/ascii"
 	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/mapi"
 )
@@ -67,16 +68,16 @@ func (im *vcardReader) first(name string) string {
 
 // sweep reports the properties nothing was made from.
 func (im *vcardReader) sweep() {
-	for _, it := range im.card.Component.Items() {
+	for _, it := range im.card.Component.Nodes() {
 		p, ok := it.(*cl.Property)
 		if !ok || p.Kind() != cl.LineProperty || p.Name() == "" || im.used[p] {
 			continue
 		}
-		name := cl.UpperASCII(p.Name())
+		name := ascii.UpperASCII(p.Name())
 		if group := p.Group(); group != "" {
 			name = group + "." + name
 		}
-		switch cl.UpperASCII(p.Name()) {
+		switch ascii.UpperASCII(p.Name()) {
 		case "VERSION", "PRODID", "MAILER":
 			im.lose(name, item.LossInternal, CodeVCardBookkeeping, "describes the card")
 		default:
@@ -239,7 +240,7 @@ func (im *vcardReader) contact() *mapi.Message {
 
 	if s := im.first("GENDER"); s != "" {
 		sex, identity, _ := strings.Cut(s, ";")
-		switch cl.UpperASCII(sex) {
+		switch ascii.UpperASCII(sex) {
 		case "F":
 			set(o, mapi.Int16(mapi.PidTagGender, 1))
 		case "M":
@@ -253,7 +254,7 @@ func (im *vcardReader) contact() *mapi.Message {
 	}
 	sensitivity := int32(0)
 	if s := im.first("CLASS"); s != "" {
-		n, ok := vcardClasses[cl.UpperASCII(s)]
+		n, ok := vcardClasses[ascii.UpperASCII(s)]
 		if !ok {
 			im.lose("CLASS", item.LossDropped, CodeClassNotMapped, "no sensitivity has this value")
 		}

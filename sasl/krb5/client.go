@@ -328,7 +328,7 @@ func (c *Client) asExchange(ctx context.Context) (*Credential, error) {
 		if pre != nil {
 			now := c.now().UTC()
 			stamp := sequence(field(0, kerberosTime(now)), field(1, integer(int64(now.Nanosecond()/1000))))
-			sealed, err := pre.key.Encrypt(usagePATimestamp, stamp)
+			sealed, err := pre.key.encryptRandom(usagePATimestamp, stamp)
 			if err != nil {
 				return nil, err
 			}
@@ -418,7 +418,7 @@ func (c *Client) longTermKey(client Principal, info etypeInfo, version uint32) (
 		}
 		iterations = int(n)
 	}
-	return StringToKey(info.etype, c.password, salt, iterations)
+	return stringToKey(info.etype, c.password, salt, iterations)
 }
 
 // asReply opens an AS reply and checks that it answers the request.
@@ -460,7 +460,7 @@ func (c *Client) asReply(b []byte, client Principal, body kdcBody, pre *preauth)
 			return nil, err
 		}
 	}
-	plain, err := key.Decrypt(usageASRep, rep.enc.cipher)
+	plain, err := key.decrypt(usageASRep, rep.enc.cipher)
 	if err != nil {
 		return nil, fmt.Errorf("%w, or an altered reply: %w", ErrPassword, err)
 	}
@@ -546,7 +546,7 @@ func (c *Client) tgsExchange(ctx context.Context, tgt *Credential, service Princ
 		if rep.enc.etype != a.subkey.Type {
 			return nil, fmt.Errorf("%w: it is not under the request's key", ErrReply)
 		}
-		plain, err := a.subkey.Decrypt(usageTGSRepSubkey, rep.enc.cipher)
+		plain, err := a.subkey.decrypt(usageTGSRepSubkey, rep.enc.cipher)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrReply, err)
 		}
@@ -567,7 +567,7 @@ func (c *Client) tgsExchange(ctx context.Context, tgt *Credential, service Princ
 }
 
 func checksumFor(k Key, usage uint32, data []byte) (int32, []byte, error) {
-	sum, err := k.Checksum(usage, data)
+	sum, err := k.checksum(usage, data)
 	if err != nil {
 		return 0, nil, err
 	}

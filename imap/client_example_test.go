@@ -11,9 +11,10 @@ import (
 func example(replies map[string]string) (context.Context, *imap.Client, *fakeServer) {
 	s := newFakeServer("* PREAUTH [CAPABILITY IMAP4rev1 IDLE MOVE SORT THREAD=REFERENCES UIDPLUS] ready", replies)
 	ctx := context.Background()
-	// A real server is dialled with imap.WithImplicitTLS() on port 993, then
+	// A real server is dialled with imap.WithSecurity(imap.TLS) on port 993, then
 	// client.Login.
-	c, err := imap.Dial(ctx, s.address)
+	// This stand-in server has no TLS.
+	c, err := imap.Dial(ctx, s.address, imap.WithSecurity(imap.NoTLS))
 	if err != nil {
 		panic(err)
 	}

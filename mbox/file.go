@@ -39,7 +39,7 @@ func Open(name string, opts ...Option) (*File, error) {
 // NewFile reads an mbox of size bytes from r. It reads nothing until asked.
 // Any bytes are a valid mbox: what precedes the first envelope line is the
 // preamble, which for a file that is no mbox at all is the whole of it. Use
-// [Sniff] or [Detect] to tell.
+// [Detect] or [DetectVariant] to tell.
 func NewFile(r io.ReaderAt, size int64, opts ...Option) *File {
 	c := newConfig(opts)
 	return &File{r: r, size: max(size, 0), c: c,

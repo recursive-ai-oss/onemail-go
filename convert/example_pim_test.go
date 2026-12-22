@@ -113,7 +113,7 @@ func ExampleOLMToICalendar() {
 		fmt.Println(err)
 		return
 	}
-	for it, err := range a.Items() {
+	for it, err := range a.Messages() {
 		if err != nil {
 			fmt.Println(err)
 			return
@@ -135,7 +135,7 @@ func ExampleOLMToVCard() {
 		fmt.Println(err)
 		return
 	}
-	for it, err := range a.Items() {
+	for it, err := range a.Messages() {
 		if err != nil {
 			fmt.Println(err)
 			return

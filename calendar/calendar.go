@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	cl "recursiveai.org/go/onemail/contentline"
+	"recursiveai.org/go/onemail/internal/ascii"
 	"recursiveai.org/go/onemail/internal/memo"
 	"recursiveai.org/go/onemail/item"
 )
@@ -106,7 +107,7 @@ func (c *Calendar) index() *index {
 	for _, m := range c.Items() {
 		x.listed[m.Component] = true
 		if uid := m.UID(); uid != "" {
-			k := [2]string{cl.UpperASCII(m.Name()), uid}
+			k := [2]string{ascii.UpperASCII(m.Name()), uid}
 			x.series[k] = append(x.series[k], m.Component)
 		}
 	}

@@ -79,7 +79,7 @@ func olmOurs(data []byte, keep taker) (out []storeMsg, err error) {
 		return nil, err
 	}
 	defer a.Close()
-	for it, err := range a.Items() {
+	for it, err := range a.Messages() {
 		if err != nil {
 			return nil, err
 		}

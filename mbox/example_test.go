@@ -43,8 +43,8 @@ func ExampleWriter_WriteMessage() {
 	// Output: "From bob@example.org Mon Jan  1 12:00:00 2024\nSubject: Hi\n\n>From me\n\n"
 }
 
-func ExampleDetect() {
-	d, err := mbox.Detect(strings.NewReader(sample), int64(len(sample)))
+func ExampleDetectVariant() {
+	d, err := mbox.DetectVariant(strings.NewReader(sample), int64(len(sample)))
 	if err != nil {
 		log.Fatal(err)
 	}

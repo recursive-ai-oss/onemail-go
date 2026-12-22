@@ -23,7 +23,6 @@ import (
 	"recursiveai.org/go/onemail/msg"
 	"recursiveai.org/go/onemail/olm"
 	"recursiveai.org/go/onemail/pst"
-	"recursiveai.org/go/onemail/sniff"
 	"recursiveai.org/go/onemail/tnef"
 )
 
@@ -106,7 +105,7 @@ func draftOf(it item.Item) (*eml.Message, error) {
 		if a.Content == nil {
 			continue
 		}
-		d.Attachments = append(d.Attachments, eml.Attachment{Name: a.FileName, ContentType: a.ContentType,
+		d.Attachments = append(d.Attachments, eml.Attachment{FileName: a.FileName, ContentType: a.ContentType,
 			ContentID: a.ContentID, Inline: a.Inline, Content: a.Content})
 	}
 	// A new message needs a sender, a recipient, a date and an identifier. A
@@ -363,7 +362,7 @@ func convertCommand(args []string, w, stderr io.Writer) error {
 	var to string
 	var o storeOptions
 	var asJSON bool
-	rest, err := flags{"--to": &to, "--folder": &o.folder, "--no-other-items": &o.noOther, "--json": &asJSON,
+	rest, err := flags{"--to": &to, "--format": &to, "--folder": &o.folder, "--no-other-items": &o.noOther, "--json": &asJSON,
 		"--since": &o.since, "--before": &o.before, "--add-to-existing": &o.add, "--mbox-variant": &o.variant,
 		"--progress": &o.progress}.parse(args)
 	if err != nil {
@@ -378,6 +377,9 @@ func convertCommand(args []string, w, stderr io.Writer) error {
 		if !targets[to] || to == "maildir" || to == "emlx" {
 			return usagef("name the format of %q with --to", output)
 		}
+	}
+	if to == "vcard" {
+		to = "vcf"
 	}
 	if !targets[to] {
 		return usagef("unknown format %q", to)
@@ -406,7 +408,7 @@ func convertCommand(args []string, w, stderr io.Writer) error {
 
 	// A calendar or a card file is one document, however many items it holds.
 	if doc := s.document; doc != nil && !asStore && o.folder == "" && o.since == "" && o.before == "" {
-		isCard := s.format == string(item.FormatVCard) || s.format == string(sniff.JCard) || s.format == string(sniff.XCard)
+		isCard := s.format == string(item.FormatVCard) || s.format == string(item.FormatJCard) || s.format == string(item.FormatXCard)
 		wantCard := to == "vcf" || to == "jcard" || to == "xcard"
 		wantCalendar := to == "ics" || to == "jcal" || to == "xcal"
 		if (wantCard && isCard) || (wantCalendar && !isCard) {

@@ -40,7 +40,7 @@ func draft(s spec) (*eml.Message, error) {
 		Date: s.Date, MessageID: s.ID, Subject: s.Subject, Text: s.Text, HTML: s.HTML,
 	}
 	for _, a := range s.Atts {
-		d.Attachments = append(d.Attachments, eml.Attachment{Name: a.Name, ContentType: a.Type, Content: item.Bytes(a.Data)})
+		d.Attachments = append(d.Attachments, eml.Attachment{FileName: a.Name, ContentType: a.Type, Content: item.Bytes(a.Data)})
 	}
 	return d.Message()
 }

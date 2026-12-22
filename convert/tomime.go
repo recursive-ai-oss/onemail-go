@@ -583,12 +583,8 @@ func (ex *exporter) tnefBody(m *mapi.Message, path string, header *eml.Header) (
 		return nil, err
 	}
 	for _, l := range losses {
-		name := "PidTagAttachDataBinary"
-		if l.Key != nil {
-			name = lossName(l.Key, nil)
-		}
-		ex.r.Add(item.Loss{Family: item.FamilyMAPI, Name: name, Path: at(path, tnefPath(l.Object)), Kind: item.LossDropped,
-			Code: CodeTNEFWriterLimit, Reason: l.Reason})
+		l.Path = at(path, l.Path)
+		ex.r.Add(l)
 	}
 	data, err := eml.NewPart(`application/ms-tnef; name="winmail.dat"`, item.Bytes(out.Bytes()))
 	if err != nil {
@@ -598,28 +594,6 @@ func (ex *exporter) tnefBody(m *mapi.Message, path string, header *eml.Header) (
 		return nil, err
 	}
 	return eml.NewMultipart("mixed", text, data)
-}
-
-// tnefPath turns a path of the TNEF writer, such as "attachment 0/recipient 1",
-// into one of a report.
-func tnefPath(object string) string {
-	if object == "" {
-		return ""
-	}
-	var out []string
-	for s := range strings.SplitSeq(object, "/") {
-		kind, number, _ := strings.Cut(s, " ")
-		switch kind {
-		case "recipient":
-			out = append(out, "recipient")
-		case "attachment":
-			if len(out) > 0 && strings.HasPrefix(out[len(out)-1], "attachment[") {
-				out = append(out, "message")
-			}
-			out = append(out, "attachment["+number+"]")
-		}
-	}
-	return strings.Join(out, "/")
 }
 
 // withProperty returns a copy of a message with one more property, leaving the

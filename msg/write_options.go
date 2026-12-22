@@ -93,7 +93,7 @@ func WithEmptyStrings() WriteOption { return func(c *writeConfig) { c.keepEmpty 
 // class, the store support mask, recipient types and row IDs, attachment
 // numbers and methods; a subject marker is split into its properties; and
 // 8-bit strings beside Unicode ones are written as Unicode. Each change is
-// reported as [FindingPropertyAdjusted] or [FindingStringConverted].
+// reported as [CodePropertyAdjusted] or [CodeStringConverted].
 func WithoutRequiredProperties() WriteOption { return func(c *writeConfig) { c.asSaved = true } }
 
 func newWriteConfig(opts []WriteOption) writeConfig {
@@ -116,82 +116,84 @@ func newWriteConfig(opts []WriteOption) writeConfig {
 // A level is two storages, and the reader takes maxNameDepth of them.
 const maxWriteDepth = 500
 
-// The findings of writing. Those from [FindingTooManyProperties] to
-// [FindingUnsupportedCodePage] refuse the file; the others say what was changed
+// The codes of what writing reports. Those from [CodeTooManyProperties] to
+// [CodeUnsupportedCodePage] refuse the file; the others say what was changed
 // or left out.
 const (
-	FindingTooManyProperties   item.Code = "too-many-properties"
-	FindingTooManyRecipients   item.Code = "too-many-recipients"
-	FindingTooManyAttachments  item.Code = "too-many-attachments"
-	FindingTooManyNamed        item.Code = "too-many-named-properties"
-	FindingTooManyValues       item.Code = "too-many-values"
-	FindingTooManyEntries      item.Code = "too-many-entries"
-	FindingValueTooLarge       item.Code = "value-too-large"
-	FindingTotalTooLarge       item.Code = "total-too-large"
-	FindingEmbeddingTooDeep    item.Code = "embedding-too-deep"
-	FindingUnsupportedCodePage item.Code = "unsupported-code-page"
+	CodeTooManyProperties   item.Code = "too-many-properties"
+	CodeTooManyRecipients   item.Code = "too-many-recipients"
+	CodeTooManyAttachments  item.Code = "too-many-attachments"
+	CodeTooManyNamed        item.Code = "too-many-named-properties"
+	CodeTooManyValues       item.Code = "too-many-values"
+	CodeTooManyEntries      item.Code = "too-many-entries"
+	CodeValueTooLarge       item.Code = "value-too-large"
+	CodeTotalTooLarge       item.Code = "total-too-large"
+	CodeEmbeddingTooDeep    item.Code = "embedding-too-deep"
+	CodeUnsupportedCodePage item.Code = "unsupported-code-page"
 
-	// FindingDuplicateProperty: a property is there twice; the later is written.
-	FindingDuplicateProperty item.Code = "duplicate-property"
-	// FindingEmptyStringDropped: an empty string is left out.
-	FindingEmptyStringDropped item.Code = "empty-string-dropped"
-	// FindingStringConverted: a string is written in the other string type.
-	FindingStringConverted item.Code = "string-converted"
-	// FindingStringNotRepresentable: a character the code page lacks became "?".
-	FindingStringNotRepresentable item.Code = "string-not-representable"
-	// FindingPropertyAdjusted: a property was added or changed for Outlook.
-	FindingPropertyAdjusted item.Code = "property-adjusted"
-	// FindingNamedUnmapped: a property in the named range without a name is left
+	// CodeDuplicateProperty: a property is there twice; the later is written.
+	CodeDuplicateProperty item.Code = "duplicate-property"
+	// CodeEmptyStringDropped: an empty string is left out.
+	CodeEmptyStringDropped item.Code = "empty-string-dropped"
+	// CodeStringConverted: a string is written in the other string type.
+	CodeStringConverted item.Code = "string-converted"
+	// CodeStringNotRepresentable: a character the code page lacks became "?".
+	CodeStringNotRepresentable item.Code = "string-not-representable"
+	// CodePropertyAdjusted: a property was added or changed for Outlook.
+	CodePropertyAdjusted item.Code = "property-adjusted"
+	// CodeNamedUnmapped: a property in the named range without a name is left
 	// out.
-	FindingNamedUnmapped item.Code = "named-property-unmapped"
-	// FindingFixedValueResized: a value of fixed width had another length.
-	FindingFixedValueResized item.Code = "fixed-value-resized"
-	// FindingOddStringLength: a UTF-16 string of an odd number of bytes.
-	FindingOddStringLength item.Code = "odd-string-length"
-	// FindingAttachmentDataDropped: an attachment holds a message or a storage,
+	CodeNamedUnmapped item.Code = "named-property-unmapped"
+	// CodeFixedValueResized: a value of fixed width had another length.
+	CodeFixedValueResized item.Code = "fixed-value-resized"
+	// CodeOddStringLength: a UTF-16 string of an odd number of bytes.
+	CodeOddStringLength item.Code = "odd-string-length"
+	// CodeAttachmentDataDropped: an attachment holds a message or a storage,
 	// so its binary data is left out.
-	FindingAttachmentDataDropped item.Code = "attachment-data-dropped"
-	// FindingStorageEntryDropped: an entry of an attached storage has a name a
+	CodeAttachmentDataDropped item.Code = "attachment-data-dropped"
+	// CodeStorageEntryDropped: an entry of an attached storage has a name a
 	// compound file cannot hold, or one already taken.
-	FindingStorageEntryDropped item.Code = "storage-entry-dropped"
+	CodeStorageEntryDropped item.Code = "storage-entry-dropped"
 )
 
-// Finding is something writing changed, left out or refused.
-type Finding struct {
-	Code item.Code
-	// Location is the object concerned, such as "recipient 0" or
-	// "attachment 1/recipient 0"; "" is the message itself.
-	Location string
-	// Property is the property concerned, or "".
-	Property string
-}
-
-// String returns the code with its location and property.
-func (f Finding) String() string {
-	s := string(f.Code)
-	if f.Location != "" {
-		s += " at " + f.Location
+// loss is a finding of the writer in the form of the report: location is the
+// object concerned, such as "recipient 0" or "attachment 1/recipient 0", or ""
+// for the message itself. The writer's rewrites that lose no content are
+// [item.LossInternal].
+func loss(code item.Code, location, property string) item.Loss {
+	kind := item.LossDropped
+	switch code {
+	// Nothing of content: an empty string says no more than a missing one.
+	case CodePropertyAdjusted, CodeStringConverted, CodeEmptyStringDropped:
+		kind = item.LossInternal
+	case CodeDuplicateProperty, CodeStringNotRepresentable, CodeUnsupportedCodePage,
+		CodeFixedValueResized, CodeOddStringLength:
+		kind = item.LossApproximated
 	}
-	if f.Property != "" {
-		s += " (" + f.Property + ")"
+	reason := string(code)
+	if location != "" {
+		reason += " at " + location
 	}
-	return s
+	if property != "" {
+		reason += " (" + property + ")"
+	}
+	return item.Loss{Family: item.FamilyMAPI, Name: property, Kind: kind, Code: code, Reason: reason, Path: location}
 }
 
 // WriteError reports a model that cannot be written. Nothing was written.
 type WriteError struct {
-	// Findings are all the findings, those that refuse the file among them.
-	Findings []Finding
+	// Losses are all the findings, those that refuse the file among them.
+	Losses item.LossReport
 
-	cause Finding
+	cause item.Loss
 }
 
 // Error names the first finding that refuses the file.
-func (e *WriteError) Error() string { return "msg: cannot write: " + e.cause.String() }
+func (e *WriteError) Error() string { return "msg: cannot write: " + e.cause.Reason }
 
 // Unwrap returns [item.ErrLimit] when a limit refused the file.
 func (e *WriteError) Unwrap() error {
-	if e.cause.Code == FindingUnsupportedCodePage {
+	if e.cause.Code == CodeUnsupportedCodePage {
 		return nil
 	}
 	return item.ErrLimit
@@ -199,9 +201,9 @@ func (e *WriteError) Unwrap() error {
 
 func refuses(code item.Code) bool {
 	switch code {
-	case FindingTooManyProperties, FindingTooManyRecipients, FindingTooManyAttachments, FindingTooManyNamed,
-		FindingTooManyValues, FindingTooManyEntries, FindingValueTooLarge, FindingTotalTooLarge,
-		FindingEmbeddingTooDeep, FindingUnsupportedCodePage:
+	case CodeTooManyProperties, CodeTooManyRecipients, CodeTooManyAttachments, CodeTooManyNamed,
+		CodeTooManyValues, CodeTooManyEntries, CodeValueTooLarge, CodeTotalTooLarge,
+		CodeEmbeddingTooDeep, CodeUnsupportedCodePage:
 		return true
 	}
 	return false

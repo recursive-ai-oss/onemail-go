@@ -108,25 +108,25 @@ func TestTextSheetsAndLimits(t *testing.T) {
 		}
 		return false
 	}
-	if r := Text("<ul><li>a<ul><li>b</li></ul></li></ul>", MaxNesting(1)); !has(r.Defects, DefectNestingTooDeep) {
+	if r := Text("<ul><li>a<ul><li>b</li></ul></li></ul>", WithMaxNesting(1)); !has(r.Defects, DefectNestingTooDeep) {
 		t.Error("nesting", r.Defects)
 	}
-	if r := Text("<table><tr><td>a</td><td>b</td></tr></table>", MaxTableCells(1)); r.Text != "a" || !has(r.Defects, DefectTableTooLarge) {
+	if r := Text("<table><tr><td>a</td><td>b</td></tr></table>", WithMaxTableCells(1)); r.Text != "a" || !has(r.Defects, DefectTableTooLarge) {
 		t.Error("cells", r.Text, r.Defects)
 	}
-	if r := Text("<pre>a    b</pre>", MaxWhitespaceRun(2)); r.Text != "a  b" || !has(r.Defects, DefectWhitespaceBounded) {
+	if r := Text("<pre>a    b</pre>", WithMaxWhitespaceRun(2)); r.Text != "a  b" || !has(r.Defects, DefectWhitespaceBounded) {
 		t.Error("spaces", r.Text, r.Defects)
 	}
 	for i, m := range []Markup{
-		FromText(strings.Repeat("&", 2000), Fragment(), FromTextLimits(0, 300)),
-		FromText(strings.Repeat("word\n", 400), Fragment(), FromTextLimits(0, 300)),
-		FromText(strings.Repeat("www.a.test ", 400), Fragment(), FromTextLimits(0, 300)),
+		FromText(strings.Repeat("&", 2000), Fragment(), WithFromTextLimits(Limits{MaxOutput: 300})),
+		FromText(strings.Repeat("word\n", 400), Fragment(), WithFromTextLimits(Limits{MaxOutput: 300})),
+		FromText(strings.Repeat("www.a.test ", 400), Fragment(), WithFromTextLimits(Limits{MaxOutput: 300})),
 	} {
 		if len(m.HTML) > 320 || !m.Truncated || !has(m.Defects, DefectOutputTruncated) || !strings.HasSuffix(m.HTML, "</p>") {
 			t.Error("output limit "+strconv.Itoa(i), len(m.HTML), m.HTML[max(0, len(m.HTML)-40):])
 		}
 	}
-	m := FromText(">>> a\x01\tb www.a.test", Fragment(), MaxQuoteDepth(1), TabWidth(2), NoLinks())
+	m := FromText(">>> a\x01\tb www.a.test", Fragment(), WithMaxQuoteDepth(1), WithTabWidth(2), NoLinks())
 	if m.HTML != `<blockquote type="cite"><p>a&nbsp;&nbsp;b www.a.test</p></blockquote>` ||
 		!has(m.Defects, DefectQuoteDepthCapped) || !has(m.Defects, DefectControlsRemoved) {
 		t.Error(m.HTML, m.Defects)
@@ -140,7 +140,7 @@ func FuzzFromText(f *testing.F) {
 		if most <= 0 || most > 1<<16 {
 			return
 		}
-		m := FromText(text, Fragment(), FromTextLimits(0, most))
+		m := FromText(text, Fragment(), WithFromTextLimits(Limits{MaxOutput: most}))
 		if len(m.HTML) > most+maxQuoteDepth*40+40 {
 			t.Errorf("%d bytes for a limit of %d", len(m.HTML), most)
 		}

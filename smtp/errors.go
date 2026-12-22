@@ -42,6 +42,9 @@ var (
 	ErrDowngradeRefused = errors.New("smtp: message cannot be re-encoded for this server")
 )
 
+// TLSError reports a failed TLS handshake, certificate verification included.
+type TLSError = wire.TLSError
+
 // ReplyError is a refusal by the server.
 type ReplyError struct {
 	// Kind is ErrGreeting, ErrAuth, ErrCommand, ErrTLSRequired or
@@ -64,8 +67,14 @@ type FeatureError struct {
 	Feature string
 }
 
-// Error names the extension.
-func (e *FeatureError) Error() string { return "smtp: the server does not offer " + e.Feature }
+// Error names the extension; for STARTTLS it names the option that allows an
+// unencrypted session.
+func (e *FeatureError) Error() string {
+	if e.Feature == "STARTTLS" {
+		return "smtp: server offers no encryption (use WithSecurity(smtp.StartTLSIfOffered) to allow that)"
+	}
+	return "smtp: the server does not offer " + e.Feature
+}
 
 // Is matches ErrUnsupported, and ErrTLSRequired for STARTTLS.
 func (e *FeatureError) Is(target error) bool {

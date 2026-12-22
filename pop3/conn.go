@@ -45,9 +45,9 @@ func withPort(address string, s Security) string {
 	return net.JoinHostPort(strings.Trim(address, "[]"), port)
 }
 
-// Dial connects to a server, given as "host" or "host:port". With
+// DialConn connects to a server, given as "host" or "host:port". With
 // [WithSecurity] [TLS] the handshake runs at once.
-func Dial(ctx context.Context, address string, opts ...Option) (*Conn, error) {
+func DialConn(ctx context.Context, address string, opts ...Option) (*Conn, error) {
 	return dial(ctx, address, newConfig(opts))
 }
 
@@ -90,6 +90,12 @@ func (c *Conn) Secure() bool { return c.w.Secure() }
 
 // TLSState returns the state of the TLS session, and false without one.
 func (c *Conn) TLSState() (tls.ConnectionState, bool) { return c.w.TLSState() }
+
+// ReadTimeout returns the longest wait for the server; zero means none.
+func (c *Conn) ReadTimeout() time.Duration { return c.w.ReadTimeout() }
+
+// WriteTimeout returns the longest time one write may take; zero means none.
+func (c *Conn) WriteTimeout() time.Duration { return c.w.WriteTimeout() }
 
 // SetReadTimeout changes the read timeout; zero or less means none.
 func (c *Conn) SetReadTimeout(d time.Duration) { c.w.SetReadTimeout(d) }
@@ -471,7 +477,7 @@ func (c *Conn) secretCommand(ctx context.Context, clear, secret string) (Respons
 	return r, c.check(r, ErrAuth)
 }
 
-// Login sends USER and PASS. Without TLS it needs [WithAllowInsecureAuth]. The
+// Login sends USER and PASS. Without TLS it needs [AllowInsecureAuth]. The
 // response is that of PASS, or of USER when that one was refused; a refusal is
 // a *[ResponseError] of kind ErrAuth.
 func (c *Conn) Login(ctx context.Context, user, password string) (Response, error) {
@@ -491,7 +497,7 @@ func (c *Conn) Login(ctx context.Context, user, password string) (Response, erro
 // APOP logs in with a digest of the greeting's timestamp and the password
 // (RFC 1939 section 7); [Conn.Greeting] must have been called. The digest is
 // MD5, which lets whoever sees it guess at the password, so without TLS it
-// needs [WithAllowInsecureAuth]. A greeting without a timestamp is a
+// needs [AllowInsecureAuth]. A greeting without a timestamp is a
 // *[FeatureError].
 func (c *Conn) APOP(ctx context.Context, user, password string) (Response, error) {
 	if err := checkAll(user, password); err != nil {
@@ -517,12 +523,12 @@ func (c *Conn) APOP(ctx context.Context, user, password string) (Response, error
 // carry an initial response (RFC 5034 section 4).
 const maxAuthCommand = 253
 
-// Auth runs one SASL exchange (RFC 5034). Unless [WithAllowInsecureAuth] was
+// Authenticate runs one SASL exchange (RFC 5034). Unless [AllowInsecureAuth] was
 // given, a mechanism that needs encryption is refused without TLS before
 // anything is written. A refusal is a *[ResponseError] of kind ErrAuth; a
 // failure on the client's side matches sasl.ErrExchange or
 // sasl.ErrCredentials.
-func (c *Conn) Auth(ctx context.Context, m sasl.Mechanism) (Response, error) {
+func (c *Conn) Authenticate(ctx context.Context, m sasl.Mechanism) (Response, error) {
 	info := m.Info()
 	if !c.w.Secure() && !info.Cleartext && !c.cfg.allowInsecure {
 		return Response{}, ErrInsecureAuth

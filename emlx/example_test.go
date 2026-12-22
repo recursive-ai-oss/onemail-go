@@ -16,7 +16,7 @@ func ExampleWrite() {
 		log.Fatal(err)
 	}
 	// A file on disk is read with emlx.Open.
-	m, err := emlx.NewMessage(bytes.NewReader(file.Bytes()), int64(file.Len()))
+	m, err := emlx.NewFile(bytes.NewReader(file.Bytes()), int64(file.Len()))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -28,9 +28,9 @@ func ExampleWrite() {
 	// Output: "Subject: Hi\n\n" seen
 }
 
-func ExampleNewBundle() {
-	// A bundle on disk is opened with emlx.OpenBundle.
-	bundle, err := emlx.NewBundle(fstest.MapFS{
+func ExampleNewStore() {
+	// A bundle on disk is opened with emlx.OpenStore.
+	bundle, err := emlx.NewStore(fstest.MapFS{
 		"Messages/2.emlx":         {Data: []byte("2\nb\n")},
 		"Messages/1.partial.emlx": {Data: []byte("2\na\n")},
 	})

@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"strconv"
@@ -17,33 +18,9 @@ import (
 	"recursiveai.org/go/onemail/mapi"
 )
 
-// Loss is something of a message that [Write] could not carry, or carries in
-// another form.
-type Loss struct {
-	// Object is where it was: "" for the message, else a path such as
-	// "attachment 0" or "attachment 0/recipient 1".
-	Object string
-	// Key is the property concerned, or nil.
-	Key mapi.Key
-	// Reason says what happened.
-	Reason string
-}
-
-// String returns the loss as one line.
-func (l Loss) String() string {
-	s := l.Reason
-	if l.Key != nil {
-		name := l.Key.String()
-		if info, ok := mapi.LookupKey(l.Key); ok {
-			name += " (" + info.Name + ")"
-		}
-		s = name + ": " + s
-	}
-	if l.Object != "" {
-		s = l.Object + ": " + s
-	}
-	return s
-}
+// CodeWriterLimit is the code of everything [Write] reports: something the
+// format cannot carry, or carries in another form.
+const CodeWriterLimit item.Code = "tnef-writer-limit"
 
 // maxMessages bounds the messages of one stream when Limits.MaxDepth is
 // removed.
@@ -60,7 +37,7 @@ const maxMessages = 100_000
 // Write takes [WithLimits] (MaxDepth), [WithLegacyKey] and
 // [WithoutRecipients]. An error means that w or some content failed, and what
 // reached w is then incomplete.
-func Write(w io.Writer, m *mapi.Message, opts ...Option) ([]Loss, error) {
+func Write(w io.Writer, m *mapi.Message, opts ...Option) (item.LossReport, error) {
 	cfg := newConfig(opts)
 	e := &encoder{cfg: &cfg, named: map[mapi.PropertyName]mapi.ID{}}
 	out, err := e.encode(m)
@@ -170,12 +147,52 @@ func (b *blob) simple(level Level, id AttributeID, data []byte) error {
 
 type encoder struct {
 	cfg    *config
-	losses []Loss
+	losses item.LossReport
 	named  map[mapi.PropertyName]mapi.ID
 }
 
-func (e *encoder) lose(object string, key mapi.Key, reason string) {
-	e.losses = append(e.losses, Loss{Object: object, Key: key, Reason: reason})
+func (e *encoder) lose(object string, key mapi.Key, kind item.LossKind, reason string) {
+	e.losses = append(e.losses, item.Loss{Family: item.FamilyMAPI, Name: lossName(key), Kind: kind,
+		Code: CodeWriterLimit, Reason: reason, Path: lossPath(object)})
+}
+
+// lossName names a property as [item.Loss] does.
+func lossName(k mapi.Key) string {
+	if info, ok := mapi.LookupKey(k); ok {
+		return info.Name
+	}
+	switch k := k.(type) {
+	case mapi.PropertyName:
+		if k.Name != "" {
+			return fmt.Sprintf("{%s}/%q", k.Set, k.Name)
+		}
+		return fmt.Sprintf("{%s}/\"%d\"", k.Set, k.LID)
+	case mapi.ID:
+		return fmt.Sprintf("0x%04X", uint16(k))
+	}
+	return "unknown"
+}
+
+// lossPath turns the writer's object path, such as "attachment 0/recipient 1",
+// into the form of [item.Loss].
+func lossPath(object string) string {
+	if object == "" {
+		return ""
+	}
+	var out []string
+	for s := range strings.SplitSeq(object, "/") {
+		kind, number, _ := strings.Cut(s, " ")
+		switch kind {
+		case "recipient":
+			out = append(out, "recipient")
+		case "attachment":
+			if len(out) > 0 && strings.HasPrefix(out[len(out)-1], "attachment[") {
+				out = append(out, "message")
+			}
+			out = append(out, "attachment["+number+"]")
+		}
+	}
+	return strings.Join(out, "/")
 }
 
 // node is one message to be written, and the stream made of it.
@@ -216,7 +233,7 @@ func (e *encoder) encode(m *mapi.Message) (*blob, error) {
 			}
 			path := join(n.path, "attachment "+strconv.Itoa(k))
 			if n.depth >= e.cfg.limits.MaxDepth || len(nodes) >= maxMessages {
-				e.lose(path, mapi.PidTagAttachDataObject, "embedded message left out: nested too deep")
+				e.lose(path, mapi.PidTagAttachDataObject, item.LossDropped, "embedded message left out: nested too deep")
 				continue
 			}
 			child, err := a.Message()
@@ -476,7 +493,7 @@ func (e *encoder) attachment(s *blob, a *mapi.Attachment, child *blob, page stre
 		return err
 	}
 	if a.Storage != nil {
-		e.lose(path, mapi.PidTagAttachDataObject, "TNEF cannot carry an attached storage")
+		e.lose(path, mapi.PidTagAttachDataObject, item.LossDropped, "TNEF cannot carry an attached storage")
 	}
 	var object *blob
 	if a.HasMessage() || a.Storage != nil {
@@ -570,7 +587,7 @@ func (e *encoder) transcoded(o *mapi.Object, p mapi.Property, page streamPage, p
 	values := narrowed
 	if t == mapi.TypeUnicode {
 		values = wide
-		e.lose(path, p.Key(), "written as Unicode: the code page of the stream cannot hold it")
+		e.lose(path, p.Key(), item.LossApproximated, "written as Unicode: the code page of the stream cannot hold it")
 	}
 	var out mapi.Property
 	if p.Type().Multi() {
@@ -603,7 +620,7 @@ func carried(t mapi.PropType) bool {
 func (e *encoder) property(o *mapi.Object, p mapi.Property, own int, page streamPage, path string) (*blob, bool, error) {
 	t, element := p.Type(), p.Type().Element()
 	drop := func(reason string) (*blob, bool, error) {
-		e.lose(path, p.Key(), reason)
+		e.lose(path, p.Key(), item.LossDropped, reason)
 		return nil, false, nil
 	}
 	switch {

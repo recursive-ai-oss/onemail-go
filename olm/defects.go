@@ -1,7 +1,7 @@
 package olm
 
 import (
-	"errors"
+	"recursiveai.org/go/onemail/internal/formaterr"
 	"slices"
 	"sync"
 
@@ -75,7 +75,7 @@ const (
 
 // ErrFormat is returned for input that is not an archive: not a zip file, one
 // whose directory cannot be read, or one that holds nothing an archive holds.
-var ErrFormat = errors.New("olm: not an Outlook for Mac archive")
+var ErrFormat = formaterr.New("olm: not an Outlook for Mac archive")
 
 // defectLog collects each distinct defect once, however often the same entries
 // are read.

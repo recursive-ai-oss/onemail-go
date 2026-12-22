@@ -19,7 +19,7 @@ func TestOtherChannelBinding(t *testing.T) {
 		return tag + " NO Unsupported channel binding type"
 	})
 	ctx := context.Background()
-	c, err := imap.Dial(ctx, s.Address, imap.WithImplicitTLS(), imap.WithTLSConfig(s.Client))
+	c, err := imap.Dial(ctx, s.Address, imap.WithSecurity(imap.TLS), imap.WithTLSConfig(s.Client))
 	if err != nil {
 		t.Fatal(err)
 	}

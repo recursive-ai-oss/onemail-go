@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"recursiveai.org/go/onemail/item"
 )
@@ -43,8 +44,8 @@ type Draft struct {
 
 // Attachment is a file to attach to a [Draft].
 type Attachment struct {
-	// Name is the file name shown to the recipient.
-	Name string
+	// FileName is the file name shown to the recipient.
+	FileName string
 	// ContentType is the media type; application/octet-stream when empty.
 	ContentType string
 	// ContentID lets the HTML body refer to the attachment as "cid:...".
@@ -139,10 +140,14 @@ func (d *Draft) header() (Header, error) {
 		}
 	}
 	if d.Subject != "" {
-		if !safeValue(d.Subject) {
-			return h, fmt.Errorf("%w: subject", ErrInvalidHeader)
-		}
-		subject := d.Subject
+		// A line break or other control character becomes a space, so that a
+		// subject taken from elsewhere cannot add a header line.
+		subject := strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+				return ' '
+			}
+			return r
+		}, d.Subject)
 		if !d.UTF8Headers {
 			subject = encodeText(subject, "Subject")
 		}
@@ -259,12 +264,12 @@ func (d *Draft) attachment(a Attachment) (*Entity, error) {
 		disposition = "inline"
 	}
 	var params Params
-	if a.Name != "" {
-		params = Params{{Name: "filename", Value: a.Name}}
+	if a.FileName != "" {
+		params = Params{{Name: "filename", Value: a.FileName}}
 	}
 	var value string
-	if d.UTF8Headers && safeValue(a.Name) && !strings.Contains(a.Name, "=?") && len(a.Name) < maxLine/2 && a.Name != "" {
-		value = string(appendQuoted([]byte(disposition+"; filename="), a.Name))
+	if d.UTF8Headers && safeValue(a.FileName) && !strings.Contains(a.FileName, "=?") && len(a.FileName) < maxLine/2 && a.FileName != "" {
+		value = string(appendQuoted([]byte(disposition+"; filename="), a.FileName))
 	} else if value, err = FormatParameters(disposition, params); err != nil {
 		return nil, err
 	}

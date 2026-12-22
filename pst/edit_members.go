@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 
+	"recursiveai.org/go/onemail/pst/internal/ndbhook"
 	"recursiveai.org/go/onemail/pst/ltp"
 	"recursiveai.org/go/onemail/pst/ndb"
 )
@@ -86,7 +87,7 @@ func (e *Editor) checkMembership() error {
 			astray(id, n.parent)
 		}
 	}
-	return e.db.CountDamage(len(e.astray))
+	return ndbhook.CountDamage(e.db, len(e.astray))
 }
 
 // inPlace refuses to delete or move what the tables and its node place

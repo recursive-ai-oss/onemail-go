@@ -15,14 +15,14 @@ import (
 type Security uint8
 
 const (
-	// StartTLS requires STLS (RFC 2595). Port 110.
+	// StartTLS requires STLS (RFC 2595) and is the default. Port 110.
 	StartTLS Security = iota
 	// TLS encrypts from the first byte (RFC 8314). Port 995.
 	TLS
 	// StartTLSIfOffered uses STLS when the server announces it and goes on
-	// unencrypted when not. It is the default. Secrets are still not sent in
-	// the clear, but someone on the path can remove the announcement and read
-	// the session. Port 110.
+	// unencrypted when not. Whoever controls the network can switch it off, by
+	// removing the announcement, and read the session: use it on trusted
+	// networks only. Port 110.
 	StartTLSIfOffered
 	// NoTLS never encrypts. Port 110.
 	NoTLS
@@ -31,19 +31,36 @@ const (
 // Limits bounds what a server can make the client read. A zero field keeps the
 // default; a negative one removes the limit.
 type Limits struct {
-	// Line is the longest line, without its line end. Default 1 MiB.
-	Line int
-	// Response is the largest multi-line response held in memory: a listing,
+	// MaxLine is the longest line, without its line end. Default 1 MiB.
+	MaxLine int
+	// MaxResponse is the largest multi-line response held in memory: a listing,
 	// or a message read by [Client.Message], [Client.Messages] or
 	// [Client.Top]. Streamed bodies are not held and are not bounded. Default
 	// 64 MiB.
-	Response int
-	// ReplyLines is the most lines of a CAPA or LANG listing. Default 1,000.
-	ReplyLines int
-	// Entries is the most messages in a LIST or UIDL listing. Default
+	MaxResponse int
+	// MaxReplyLines is the most lines of a CAPA or LANG listing. Default 1,000.
+	MaxReplyLines int
+	// MaxEntries is the most messages in a LIST or UIDL listing. Default
 	// 1,000,000.
-	Entries int
+	MaxEntries int
 }
+
+// DefaultLimits returns the limits used when none are given.
+func DefaultLimits() Limits {
+	return Limits{MaxLine: 1 << 20, MaxResponse: DefaultMaxResponse, MaxReplyLines: 1000, MaxEntries: 1_000_000}
+}
+
+// What applies when no option or [Limits] field says otherwise.
+const (
+	// DefaultConnectTimeout bounds connecting; see [WithConnectTimeout].
+	DefaultConnectTimeout = wire.DefaultConnectTimeout // 30 seconds
+	// DefaultReadTimeout bounds each wait; see [WithReadTimeout].
+	DefaultReadTimeout = wire.DefaultReadTimeout // 2 minutes
+	// DefaultWriteTimeout bounds each write; see [WithWriteTimeout].
+	DefaultWriteTimeout = wire.DefaultWriteTimeout // 2 minutes
+	// DefaultMaxResponse is [Limits.MaxResponse].
+	DefaultMaxResponse = wire.DefaultMaxResponse // 64 MiB
+)
 
 // DefaultPipelineWindow is the most commands in flight unless
 // [WithPipelineWindow] says otherwise.
@@ -65,11 +82,11 @@ type config struct {
 
 // Option configures a Conn or a Client. Options about authentication, UTF8 and
 // pipelining do not affect a Conn's own commands, except
-// [WithAllowInsecureAuth].
+// [AllowInsecureAuth].
 type Option func(*config)
 
 func newConfig(opts []Option) *config {
-	c := &config{security: StartTLSIfOffered, window: DefaultPipelineWindow}
+	c := &config{window: DefaultPipelineWindow}
 	for _, o := range opts {
 		o(c)
 	}
@@ -78,7 +95,7 @@ func newConfig(opts []Option) *config {
 }
 
 // WithSecurity sets how the connection is protected. The default is
-// [StartTLSIfOffered].
+// [StartTLS].
 func WithSecurity(s Security) Option { return func(c *config) { c.security = s } }
 
 // WithTLSConfig sets the TLS configuration, which is cloned. With an empty
@@ -123,7 +140,7 @@ func TextTrace(w io.Writer, maxLine int) func(sent bool, data []byte) {
 // WithLimits sets the reading limits.
 func WithLimits(l Limits) Option {
 	return func(c *config) {
-		c.wire.Limits = wire.Limits{Line: l.Line, Response: l.Response, ReplyLines: l.ReplyLines, Items: l.Entries}
+		c.wire.Limits = wire.Limits{Line: l.MaxLine, Response: l.MaxResponse, ReplyLines: l.MaxReplyLines, Items: l.MaxEntries}
 	}
 }
 
@@ -141,9 +158,9 @@ func WithCredentials(cred sasl.Credentials) Option {
 // connections made at the same time.
 func WithMechanisms(m ...sasl.Mechanism) Option { return func(c *config) { c.mechanisms = m } }
 
-// WithAllowInsecureAuth lets passwords, digests and tokens go over an
+// AllowInsecureAuth lets passwords, digests and tokens go over an
 // unencrypted connection.
-func WithAllowInsecureAuth() Option { return func(c *config) { c.allowInsecure = true } }
+func AllowInsecureAuth() Option { return func(c *config) { c.allowInsecure = true } }
 
 // WithUTF8 makes a Client send UTF8 (RFC 6856) before authenticating, when the
 // server announces it, so that messages with internationalized headers are

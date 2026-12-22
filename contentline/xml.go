@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"recursiveai.org/go/onemail/item"
 )
 
 const (
@@ -256,12 +258,12 @@ func (w *xmlWriter) value(name, typ string, v fvalue, path string) {
 }
 
 // XCal writes the calendar components as xCal (RFC 6321).
-func (d *Document) XCal(opts ...FormOption) ([]byte, []Loss) { return d.xml(false, opts) }
+func (d *Document) XCal(opts ...FormOption) ([]byte, item.LossReport) { return d.xml(false, opts) }
 
 // XCard writes the cards as xCard (RFC 6351), which is vCard 4.0.
-func (d *Document) XCard(opts ...FormOption) ([]byte, []Loss) { return d.xml(true, opts) }
+func (d *Document) XCard(opts ...FormOption) ([]byte, item.LossReport) { return d.xml(true, opts) }
 
-func (d *Document) xml(card bool, opts []FormOption) ([]byte, []Loss) {
+func (d *Document) xml(card bool, opts []FormOption) ([]byte, item.LossReport) {
 	cfg := newFormConfig(opts)
 	form := &formWriter{}
 	w := &xmlWriter{form: form, indent: cfg.indent, card: card}
@@ -345,5 +347,5 @@ func (d *Document) xml(card bool, opts []FormOption) ([]byte, []Loss) {
 		}
 	}
 	w.close(root)
-	return w.b.Bytes(), form.losses
+	return w.b.Bytes(), form.report(card)
 }

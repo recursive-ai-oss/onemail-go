@@ -10,6 +10,7 @@ import (
 
 	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/mapi"
+	"recursiveai.org/go/onemail/pst/internal/ndbhook"
 	"recursiveai.org/go/onemail/pst/ltp"
 	"recursiveai.org/go/onemail/pst/ndb"
 )
@@ -82,7 +83,7 @@ func WithAutoCommit(rows int) EditOption {
 // the file at [Editor.Commit], all together, and a failure or power cut at any
 // point leaves the old state or the new one, on the assumption that the header
 // write is not torn and that Sync is honoured (see [ndb.Editor]). A cut during
-// a commit can leave the allocation maps marked invalid: the next Edit then
+// a commit can leave the allocation maps marked invalid: the next OpenEditor then
 // refuses the file unless [ndb.RiskAllocationMaps] is allowed, which rebuilds
 // them.
 //
@@ -153,7 +154,7 @@ var tableTypes = [2]ndb.NIDType{ndb.NIDTypeContentsTable, ndb.NIDTypeAssocConten
 // Edit opens the named store to change it, holding it exclusively. A file that
 // is not safe to edit gives a [*ndb.RefusedError] and is left as it was; so do
 // ANSI files and OST files, which are only read.
-func Edit(name string, opts ...EditOption) (*Editor, error) {
+func OpenEditor(name string, opts ...EditOption) (*Editor, error) {
 	cfg := newEditConfig(opts)
 	db, err := ndb.OpenEditor(name, cfg.database...)
 	if err != nil {
@@ -164,7 +165,7 @@ func Edit(name string, opts ...EditOption) (*Editor, error) {
 
 // EditFile edits the store of size bytes in s, keeping others away from which
 // is the caller's affair.
-func EditFile(s ndb.Storage, size int64, opts ...EditOption) (*Editor, error) {
+func NewEditor(s ndb.Storage, size int64, opts ...EditOption) (*Editor, error) {
 	cfg := newEditConfig(opts)
 	db, err := ndb.NewEditor(s, size, cfg.database...)
 	if err != nil {
@@ -226,7 +227,7 @@ func (e *Editor) load() error {
 		blocks:     e.db.Blocks(),
 		names:      names,
 		newNID:     e.newNID,
-		useSubnode: func(id ndb.NID) { e.db.NoteNID(id) },
+		useSubnode: func(id ndb.NID) { ndbhook.NoteNID(e.db, uint32(id)) },
 		required:   e.wcfg.required,
 		timestamp:  e.wcfg.timestamp,
 		depth:      e.wcfg.depth,
@@ -1228,7 +1229,7 @@ func (e *Editor) Rollback() error {
 	return e.reload()
 }
 
-// Close drops what is not committed and closes the file [Edit] opened.
+// Close drops what is not committed and closes the file [OpenEditor] opened.
 func (e *Editor) Close() error { return e.db.Close() }
 
 // Commit makes the changes the state of the file. An error matching
@@ -1278,7 +1279,7 @@ func (e *Editor) CommitContext(ctx context.Context) error {
 // cannot is stopped, as it no longer knows what the file holds.
 func (e *Editor) reload() error {
 	if err := e.load(); err != nil {
-		return e.db.Stop(err)
+		return ndbhook.Stop(e.db, err)
 	}
 	return nil
 }

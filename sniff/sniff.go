@@ -32,11 +32,6 @@ const Unknown item.Format = ""
 const (
 	// A compound file that is not an Outlook message.
 	CompoundFile item.Format = "compound-file"
-	// The JSON and XML forms of iCalendar and vCard.
-	JCal  item.Format = "jcal"
-	JCard item.Format = "jcard"
-	XCal  item.Format = "xcal"
-	XCard item.Format = "xcard"
 	// Directories.
 	DBXStore        item.Format = "dbx-store"
 	MaildirFolder   item.Format = "maildir-folder"
@@ -93,9 +88,9 @@ func detect(head []byte, r io.ReaderAt, size int64) (item.Format, error) {
 		return f, nil
 	}
 	switch {
-	case mbox.Sniff(head):
+	case mbox.Detect(head):
 		return item.FormatMbox, nil
-	case emlx.Sniff(head, size):
+	case emlx.Detect(head, size):
 		return item.FormatEMLX, nil
 	case headerField(head):
 		return item.FormatEML, nil
@@ -143,9 +138,9 @@ func text(head []byte) item.Format {
 		}
 		switch {
 		case begins(`"vcalendar"`):
-			return JCal
+			return item.FormatJCal
 		case begins(`"vcard"`):
-			return JCard
+			return item.FormatJCard
 		}
 	case len(b) > 0 && b[0] == '<':
 		d := xml.NewDecoder(bytes.NewReader(b))
@@ -158,9 +153,9 @@ func text(head []byte) item.Format {
 			if e, ok := t.(xml.StartElement); ok {
 				switch e.Name.Local {
 				case "icalendar":
-					return XCal
+					return item.FormatXCal
 				case "vcards":
-					return XCard
+					return item.FormatXCard
 				}
 				break
 			}
@@ -214,7 +209,7 @@ func FS(fsys fs.FS) (item.Format, error) {
 			return DBXStore, nil
 		}
 	}
-	_, err = emlx.NewBundle(fsys)
+	_, err = emlx.NewStore(fsys)
 	switch {
 	case err == nil:
 		return AppleMailBundle, nil

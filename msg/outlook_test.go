@@ -30,7 +30,7 @@ func TestWriteSaysAMessageHasAttachments(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, f := range findings {
-			if f.Property == mapi.PidTagHasAttachments.String() {
+			if f.Name == mapi.PidTagHasAttachments.String() {
 				t.Errorf("a property that follows from the attachments is reported: %+v", f)
 			}
 		}

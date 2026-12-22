@@ -48,11 +48,11 @@ func TestTextByteBudgets(t *testing.T) {
 func TestTextWrappedOutputLimit(t *testing.T) {
 	rep := strings.Repeat
 	html := rep("<blockquote>", 32) + rep("<ul><li>", 32) + rep("a ", 100_000)
-	r := Text(html, LineWidth(78), TextLimits(0, 10_000))
+	r := Text(html, WithLineWidth(78), WithTextLimits(Limits{MaxOutput: 10_000}))
 	if len(r.Text) > 10_000 || !r.Truncated {
 		t.Errorf("%d bytes, truncated %v", len(r.Text), r.Truncated)
 	}
-	if r := Text("<p>"+rep("y", 1000), TextLimits(0, 100)); len(r.Text) != 100 || !r.Truncated {
+	if r := Text("<p>"+rep("y", 1000), WithTextLimits(Limits{MaxOutput: 100})); len(r.Text) != 100 || !r.Truncated {
 		t.Errorf("long word: %d bytes, truncated %v", len(r.Text), r.Truncated)
 	}
 }
@@ -109,7 +109,7 @@ func TestAddressesShowDisguisingCharacters(t *testing.T) {
 	}
 	href := "https://" + hiding + "@x.test/p"
 	check("Text", Text(`<a href="`+href+`">bank.test</a>`).Text, "bank.test <https://"+encoded+"@x.test/p>")
-	check("Text footnote", Text(`<a href="`+href+`">bank.test</a>`, Links(LinkFootnotes)).Text, "[1] https://"+encoded)
+	check("Text footnote", Text(`<a href="`+href+`">bank.test</a>`, WithLinkStyle(LinkFootnotes)).Text, "[1] https://"+encoded)
 	check("Text, other scheme", Text(`<a href="ftp://a/`+hiding+`txt.exe">f</a>`).Text, "<ftp://a/"+encoded+"txt.exe>")
 	from := FromText("ftp://a/"+hiding+"txt.exe", Fragment()).HTML
 	if !strings.Contains(from, ">ftp://a/"+encoded+"txt.exe</a>") {

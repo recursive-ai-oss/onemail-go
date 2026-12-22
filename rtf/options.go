@@ -31,6 +31,9 @@ type Limits struct {
 	MaxDefects int
 }
 
+// DefaultLimits returns the limits used when none are given.
+func DefaultLimits() Limits { return newOptions(nil).limits }
+
 // Option configures a function of this package. An option a function has no
 // use for is ignored.
 type Option func(*options)

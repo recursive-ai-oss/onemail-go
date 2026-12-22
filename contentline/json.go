@@ -12,10 +12,11 @@ import (
 // JSON writes the document as jCal (RFC 7265) and jCard (RFC 7095): one
 // component as it is, several in an array. The losses say what the form could
 // not carry.
-func (d *Document) JSON(opts ...FormOption) ([]byte, []Loss) {
+func (d *Document) JSON(opts ...FormOption) ([]byte, item.LossReport) {
 	cfg := newFormConfig(opts)
 	var w formWriter
 	top := w.model(d)
+	card := len(top) > 0 && top[0].name == "vcard"
 	var b bytes.Buffer
 	array := cfg.array || len(top) != 1
 	if array {
@@ -33,10 +34,10 @@ func (d *Document) JSON(opts ...FormOption) ([]byte, []Loss) {
 	if cfg.indent {
 		var out bytes.Buffer
 		if json.Indent(&out, b.Bytes(), "", "  ") == nil {
-			return out.Bytes(), w.losses
+			return out.Bytes(), w.report(card)
 		}
 	}
-	return b.Bytes(), w.losses
+	return b.Bytes(), w.report(card)
 }
 
 func jsonString(b *bytes.Buffer, s string) {

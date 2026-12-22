@@ -126,7 +126,7 @@ func recoverOLM(input, output string, o recoverOptions) (*outcome, error) {
 	defer a.Close()
 	report := &recoveryReport{Input: input, Format: "olm", Items: []recovered{}, Counts: map[string]int{}}
 	out := newLayout(output)
-	for it, err := range a.Items() {
+	for it, err := range a.Messages() {
 		if err != nil {
 			return nil, err
 		}
@@ -269,7 +269,7 @@ func recoverPST(input, output string, o recoverOptions) (*outcome, error) {
 	if o.duplicates {
 		opts = append(opts, pst.WithSuperseded())
 	}
-	r, err := pst.Recover(input, opts...)
+	r, err := pst.OpenRecovery(input, opts...)
 	if err != nil {
 		return nil, err
 	}

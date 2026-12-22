@@ -96,7 +96,7 @@ type Writer struct {
 // CreateFile creates the named file and returns a writer of it that holds it
 // open exclusively. A file that exists is not replaced: the error then matches
 // fs.ErrExist.
-func CreateFile(name string, opts ...WriterOption) (*Writer, error) {
+func Create(name string, opts ...WriterOption) (*Writer, error) {
 	f, err := filelock.OpenWriter(name, os.O_RDWR|os.O_CREATE|os.O_EXCL)
 	if err != nil {
 		return nil, err

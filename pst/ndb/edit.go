@@ -12,6 +12,7 @@ import (
 
 	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/pst/internal/filelock"
+	"recursiveai.org/go/onemail/pst/internal/ndbhook"
 )
 
 // Storage is what an [Editor] changes a store in; an *os.File is one.
@@ -400,20 +401,21 @@ func (e *Editor) open() error {
 	return nil
 }
 
-// CountDamage counts n defects that a layer above found while opening towards
+// countDamage counts n defects that a layer above found while opening towards
 // the threshold, together with those of the node database. Over it, and without
 // [RiskDamage] allowed, it returns a [*RefusedError].
-func (e *Editor) CountDamage(n int) error {
+func (e *Editor) countDamage(n int) error {
 	if n > 0 && e.damage+n > e.cfg.threshold && e.cfg.allow&RiskDamage == 0 {
 		return &RefusedError{[]Refusal{{ReasonDamage, true}}}
 	}
 	return nil
 }
 
-// Stop makes the editor refuse further use because of err, which it returns,
-// wrapped. It is for a layer above that can no longer tell what the editor
-// holds.
-func (e *Editor) Stop(err error) error { return e.fail(err) }
+func init() {
+	ndbhook.CountDamage = func(e any, n int) error { return e.(*Editor).countDamage(n) }
+	ndbhook.NoteNID = func(e any, id uint32) { e.(*Editor).noteNID(NID(id)) }
+	ndbhook.Stop = func(e any, err error) error { return e.(*Editor).fail(err) }
+}
 
 // stopOnPanic is deferred around writing: if a panic of the storage unwinds
 // through, it stops the editor, as going on from half a commit could zero what

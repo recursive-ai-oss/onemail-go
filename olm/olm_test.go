@@ -64,7 +64,7 @@ func open(t testing.TB, data []byte, opts ...olm.Option) *olm.Archive {
 func items(t testing.TB, a *olm.Archive) []*olm.Item {
 	t.Helper()
 	var out []*olm.Item
-	for it, err := range a.Items() {
+	for it, err := range a.Messages() {
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -104,7 +104,7 @@ func TestFoldersAndItems(t *testing.T) {
 	var byFolder []*olm.Item
 	for _, f := range a.Folders() {
 		paths = append(paths, strings.Join(f.Path, "/"))
-		for it, err := range f.Items() {
+		for it, err := range f.Messages() {
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -303,7 +303,7 @@ func FuzzRecords(f *testing.F) {
 
 func read(a *olm.Archive) {
 	a.Folders()
-	for it, err := range a.Items() {
+	for it, err := range a.Messages() {
 		if err != nil {
 			return
 		}

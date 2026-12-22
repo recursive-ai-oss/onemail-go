@@ -33,8 +33,9 @@ type Client struct {
 	capture       *[]Event
 }
 
-// Dial connects to address, a host and port such as "imap.example.com:993",
-// reads the greeting and upgrades with STARTTLS as WithStartTLS says. A
+// Dial connects to a server, given as "host" or "host:port",
+// reads the greeting, upgrades with STARTTLS as [WithSecurity] says and signs
+// in if [WithCredentials] or [WithMechanisms] is given. A
 // PREAUTH greeting gives an authenticated client.
 func Dial(ctx context.Context, address string, opts ...Option) (*Client, error) {
 	conn, err := DialConn(ctx, address, opts...)
@@ -44,9 +45,10 @@ func Dial(ctx context.Context, address string, opts ...Option) (*Client, error) 
 	return start(ctx, conn)
 }
 
-// NewClient is Dial on a connection that is already open.
-func NewClient(ctx context.Context, nc net.Conn, opts ...Option) (*Client, error) {
-	conn, err := NewConn(ctx, nc, opts...)
+// NewClient is [Dial] on a connection that is already open. host is the
+// server's name, which its certificate is checked against.
+func NewClient(ctx context.Context, nc net.Conn, host string, opts ...Option) (*Client, error) {
+	conn, err := NewConn(ctx, nc, host, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -71,14 +73,14 @@ func start(ctx context.Context, conn *Conn) (*Client, error) {
 func (c *Client) connect(ctx context.Context) error {
 	cfg := c.c.cfg
 	preauth := c.c.greeting.Status == "PREAUTH"
-	if cfg.startTLS == StartTLSRequired && preauth && !c.c.Encrypted() {
+	if cfg.security == StartTLS && preauth && !c.c.Secure() {
 		// STARTTLS is not allowed once authenticated.
-		return fmt.Errorf("%w: the server greeted with PREAUTH on an unencrypted connection", ErrTLSRequired)
+		return clearError("the server greeted with PREAUTH on an unencrypted connection")
 	}
 	if err := c.askCapabilities(ctx); err != nil {
 		return err
 	}
-	if !c.c.Encrypted() && !preauth && cfg.startTLS != StartTLSDisabled {
+	if !c.c.Secure() && !preauth && (cfg.security == StartTLS || cfg.security == StartTLSIfOffered) {
 		switch {
 		case c.c.HasCapability("STARTTLS"):
 			res, err := c.c.StartTLS(ctx)
@@ -91,8 +93,8 @@ func (c *Client) connect(ctx context.Context) error {
 			if err := c.askCapabilities(ctx); err != nil {
 				return err
 			}
-		case cfg.startTLS == StartTLSRequired:
-			return fmt.Errorf("%w: the server does not offer STARTTLS", ErrTLSRequired)
+		case cfg.security == StartTLS:
+			return clearError("server offers no encryption")
 		}
 	}
 	if cfg.clientID != nil && c.c.HasCapability("ID") {
@@ -100,10 +102,34 @@ func (c *Client) connect(ctx context.Context) error {
 			return err
 		}
 	}
-	if preauth {
+	switch {
+	case preauth:
 		return c.authenticatedNow(ctx)
+	case len(cfg.mechanisms) > 0:
+		return c.Authenticate(ctx, cfg.mechanisms...)
+	case cfg.credentials != nil:
+		return c.signIn(ctx, *cfg.credentials)
 	}
 	return nil
+}
+
+// signIn authenticates with what the server offers and the caller holds.
+func (c *Client) signIn(ctx context.Context, cred sasl.Credentials) error {
+	target := sasl.Target{Service: "imap", Host: c.c.host, Port: c.c.port, AllowInsecure: c.c.cfg.allowInsecure}
+	if state, ok := c.c.TLSState(); ok {
+		target.TLS = &state
+		if state.ServerName != "" {
+			target.Host = state.ServerName
+		}
+	}
+	mechanisms, err := sasl.Select(c.Mechanisms(), cred, target)
+	if err == nil {
+		return c.Authenticate(ctx, mechanisms...)
+	}
+	if cred.Password == "" {
+		return err
+	}
+	return c.Login(ctx, cred.Username, cred.Password)
 }
 
 // askCapabilities sends CAPABILITY when the server has not said what it offers.

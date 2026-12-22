@@ -2,7 +2,6 @@ package onemail
 
 import (
 	"bytes"
-	"errors"
 	"io"
 	"iter"
 	"os"
@@ -22,25 +21,11 @@ import (
 )
 
 // ErrUnsupportedFormat reports a format a call cannot read or write. The error
-// that matches it is a [*FormatError].
-var ErrUnsupportedFormat = errors.New("onemail: unsupported format")
+// that matches it is a [*FormatError]. It is [item.ErrUnsupportedFormat].
+var ErrUnsupportedFormat = item.ErrUnsupportedFormat
 
-// FormatError names the format that was refused.
-type FormatError struct {
-	// Format is what was recognised or asked for; [sniff.Unknown] when nothing
-	// was recognised.
-	Format item.Format
-}
-
-func (e *FormatError) Error() string {
-	if e.Format == sniff.Unknown {
-		return "onemail: unrecognised format"
-	}
-	return "onemail: unsupported format " + string(e.Format)
-}
-
-// Unwrap makes the error match [ErrUnsupportedFormat].
-func (e *FormatError) Unwrap() error { return ErrUnsupportedFormat }
+// FormatError names the format that was refused; it is [item.FormatError].
+type FormatError = item.FormatError
 
 type openConfig struct {
 	mime []eml.Option
@@ -78,7 +63,7 @@ func Parse(data []byte) (item.Item, error) {
 	case item.FormatMSG, item.FormatTNEF, item.FormatEMLX:
 		return single(f, bytes.NewReader(data), int64(len(data)), config(nil))
 	default:
-		return nil, &FormatError{f}
+		return nil, unreadable(f, bytes.NewReader(data), int64(len(data)))
 	}
 }
 
@@ -88,6 +73,17 @@ func asItem[T item.Item](v T, err error) (item.Item, error) {
 		return nil, err
 	}
 	return v, nil
+}
+
+// unreadable is the error for input that is not opened. A damaged message file
+// is recognised only as a compound file, so the error carries what the message
+// reader makes of it.
+func unreadable(f item.Format, r io.ReaderAt, size int64) error {
+	e := &FormatError{Format: f}
+	if f == sniff.CompoundFile {
+		_, e.Err = msg.NewFile(r, size)
+	}
+	return e
 }
 
 // single reads a format that holds one message.
@@ -106,7 +102,7 @@ func single(f item.Format, r io.ReaderAt, size int64, c openConfig) (item.Item, 
 		}
 		return file.Message(), nil
 	case item.FormatEMLX:
-		m, err := emlx.NewMessage(r, size)
+		m, err := emlx.NewFile(r, size)
 		if err != nil {
 			return nil, err
 		}
@@ -242,7 +238,7 @@ func open(format item.Format, r io.ReaderAt, size int64, c openConfig) (*Source,
 		if err != nil {
 			return nil, err
 		}
-		s.items = converted(file.Items(), func(m *olm.Item) (item.Item, error) { return m, nil })
+		s.items = converted(file.Messages(), func(m *olm.Item) (item.Item, error) { return m, nil })
 		s.defects = file.Defects
 	case item.FormatDBX:
 		file, err := dbx.NewFile(r, size)
@@ -252,7 +248,7 @@ func open(format item.Format, r io.ReaderAt, size int64, c openConfig) (*Source,
 		s.items = converted(file.Messages(), func(m *dbx.Message) (item.Item, error) { return asItem(m.Item(c.mime...)) })
 		s.defects = file.Defects
 	default:
-		return nil, &FormatError{format}
+		return nil, unreadable(format, r, size)
 	}
 	return s, nil
 }
@@ -272,7 +268,7 @@ func openDir(name string, c openConfig) (*Source, error) {
 		s.items = converted(store.Messages(), func(m *maildir.Message) (item.Item, error) { return asItem(m.Item(c.mime...)) })
 		s.defects = store.Defects
 	case sniff.AppleMailBundle:
-		bundle, err := emlx.OpenBundle(name)
+		bundle, err := emlx.OpenStore(name)
 		if err != nil {
 			return nil, err
 		}
@@ -285,7 +281,7 @@ func openDir(name string, c openConfig) (*Source, error) {
 		s.items = converted(store.Messages(), func(m *dbx.Message) (item.Item, error) { return asItem(m.Item(c.mime...)) })
 		s.defects = store.Defects
 	default:
-		return nil, &FormatError{format}
+		return nil, &FormatError{Format: format}
 	}
 	return s, nil
 }

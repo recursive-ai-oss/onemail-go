@@ -128,7 +128,7 @@ type Builder struct {
 // matches fs.ErrExist.
 func Create(name string, opts ...WriteOption) (*Builder, error) {
 	cfg := newWriteConfig(opts)
-	w, err := ndb.CreateFile(name, cfg.writerOptions()...)
+	w, err := ndb.Create(name, cfg.writerOptions()...)
 	if err != nil {
 		return nil, err
 	}

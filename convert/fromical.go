@@ -12,6 +12,7 @@ import (
 
 	"recursiveai.org/go/onemail/calendar"
 	cl "recursiveai.org/go/onemail/contentline"
+	"recursiveai.org/go/onemail/internal/ascii"
 	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/mapi"
 )
@@ -166,15 +167,15 @@ func (e *eventImport) value(v *calendar.Component, name string) (string, bool) {
 
 // sweep reports the properties and components of v that nothing was made from.
 func (e *eventImport) sweep(v *calendar.Component) {
-	for _, it := range v.Component.Items() {
+	for _, it := range v.Component.Nodes() {
 		switch x := it.(type) {
 		case *cl.Property:
 			if x.Kind() == cl.LineProperty && !e.used[x] && x.Name() != "" {
-				e.lose(cl.UpperASCII(x.Name()), item.LossDropped, CodeNoMAPIMapping, "has no property of an Outlook item")
+				e.lose(ascii.UpperASCII(x.Name()), item.LossDropped, CodeNoMAPIMapping, "has no property of an Outlook item")
 			}
 		case *cl.Component:
 			if !x.Is("VALARM") {
-				e.lose(cl.UpperASCII(x.Name()), item.LossDropped, CodeNoMAPIMapping, "has no property of an Outlook item")
+				e.lose(ascii.UpperASCII(x.Name()), item.LossDropped, CodeNoMAPIMapping, "has no property of an Outlook item")
 			}
 		}
 	}
@@ -294,7 +295,7 @@ func (e *eventImport) priority(o *mapi.Object, v *calendar.Component) {
 // common sets what events and tasks say alike.
 func (e *eventImport) common(o *mapi.Object, v *calendar.Component) {
 	if s, ok := e.value(v, "CLASS"); ok {
-		if n, ok := classValues[cl.UpperASCII(s)]; ok {
+		if n, ok := classValues[ascii.UpperASCII(s)]; ok {
 			set(o, mapi.Int32(mapi.PidTagSensitivity, n))
 		} else {
 			e.lose("CLASS", item.LossDropped, CodeClassNotMapped, "no sensitivity has this value")
@@ -432,7 +433,7 @@ func minutesBetween(start, end time.Time) int32 {
 func (e *eventImport) busyStatus(v *calendar.Component) mapi.BusyStatus {
 	transp, _ := e.value(v, "TRANSP")
 	if s, ok := e.value(v, "X-MICROSOFT-CDO-BUSYSTATUS"); ok {
-		if b, ok := busyValues[cl.UpperASCII(s)]; ok {
+		if b, ok := busyValues[ascii.UpperASCII(s)]; ok {
 			return b
 		}
 	}
@@ -503,7 +504,7 @@ func (e *eventImport) event(g *seriesGroup) *mapi.Message {
 	case "REPLY", "COUNTER":
 		status := ""
 		if len(attendees) > 0 {
-			status = cl.UpperASCII(attendees[0].Status)
+			status = ascii.UpperASCII(attendees[0].Status)
 		}
 		switch {
 		case e.method == "COUNTER":
@@ -539,7 +540,7 @@ func (e *eventImport) event(g *seriesGroup) *mapi.Message {
 	}
 	e.value(v, "X-MICROSOFT-CDO-ALLDAYEVENT")
 	if s, ok := e.value(v, "X-MICROSOFT-CDO-INTENDEDSTATUS"); ok {
-		if b, ok := busyValues[cl.UpperASCII(s)]; ok {
+		if b, ok := busyValues[ascii.UpperASCII(s)]; ok {
 			set(o, mapi.Int32(mapi.PidLidIntendedBusyStatus, int32(b)))
 		}
 	}
@@ -689,7 +690,7 @@ func (e *eventImport) people(m *mapi.Message, v *calendar.Component, attendees [
 			continue
 		}
 		kind := mapi.RecipientTo
-		switch role := cl.UpperASCII(a.Role); role {
+		switch role := ascii.UpperASCII(a.Role); role {
 		case "", "REQ-PARTICIPANT":
 		case "OPT-PARTICIPANT":
 			kind = mapi.RecipientCc
@@ -698,9 +699,9 @@ func (e *eventImport) people(m *mapi.Message, v *calendar.Component, attendees [
 		default:
 			e.lose("ATTENDEE;ROLE", item.LossApproximated, CodeAttendeeRoleNotCarried, "no recipient type stands for the role")
 		}
-		switch cl.UpperASCII(a.UserType) {
+		switch ascii.UpperASCII(a.UserType) {
 		case "", "INDIVIDUAL":
-			if cl.UpperASCII(a.Role) == "NON-PARTICIPANT" {
+			if ascii.UpperASCII(a.Role) == "NON-PARTICIPANT" {
 				e.lose("ATTENDEE;ROLE", item.LossApproximated, CodeAttendeeRoleNotCarried, "no recipient type stands for the role")
 			}
 		case "RESOURCE":
@@ -712,7 +713,7 @@ func (e *eventImport) people(m *mapi.Message, v *calendar.Component, attendees [
 			e.lose("ATTENDEE;CUTYPE", item.LossApproximated, CodeAttendeeTypeApproximated, "the type of attendee is not kept")
 		}
 		track := mapi.ResponseNone
-		switch status := cl.UpperASCII(a.Status); status {
+		switch status := ascii.UpperASCII(a.Status); status {
 		case "", "NEEDS-ACTION":
 		default:
 			t, ok := trackValues[status]
@@ -728,10 +729,10 @@ func (e *eventImport) people(m *mapi.Message, v *calendar.Component, attendees [
 		}
 		if a.Property != nil {
 			for _, p := range a.Property.Params() {
-				switch cl.UpperASCII(p.Name) {
+				switch ascii.UpperASCII(p.Name) {
 				case "CN", "ROLE", "PARTSTAT", "CUTYPE", "RSVP":
 				default:
-					e.lose("ATTENDEE;"+cl.UpperASCII(p.Name), item.LossDropped, CodeParameterNotMapped, "has no property of a recipient")
+					e.lose("ATTENDEE;"+ascii.UpperASCII(p.Name), item.LossDropped, CodeParameterNotMapped, "has no property of a recipient")
 				}
 			}
 		}
@@ -800,7 +801,7 @@ func (e *eventImport) task(v *calendar.Component) *mapi.Message {
 	state := mapi.TaskNotStarted
 	done := v.Completed()
 	e.prop(v, "COMPLETED")
-	switch cl.UpperASCII(status) {
+	switch ascii.UpperASCII(status) {
 	case "NEEDS-ACTION":
 	case "IN-PROCESS":
 		state = mapi.TaskInProgress

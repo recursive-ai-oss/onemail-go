@@ -30,6 +30,9 @@ type Limits struct {
 	MaxItems int
 }
 
+// DefaultLimits returns the limits used when none are given.
+func DefaultLimits() Limits { return Limits{}.withDefaults() }
+
 func (l Limits) withDefaults() Limits {
 	l.MaxLine = limit(l.MaxLine, 1<<20, math.MaxInt)
 	l.MaxResponse = limit(l.MaxResponse, 64<<20, math.MaxInt64)

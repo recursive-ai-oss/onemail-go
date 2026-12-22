@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"recursiveai.org/go/onemail/internal/wire"
 	"recursiveai.org/go/onemail/sasl"
@@ -27,6 +28,8 @@ type Conn struct {
 	src      *wireSource
 	r        *Reader
 	cfg      *config
+	host     string
+	port     int
 	greeting *Response
 
 	caps    []string // upper case, sorted
@@ -55,34 +58,51 @@ func (s *wireSource) Read(p []byte) (int, error) { return s.w.Read(s.ctx, p) }
 
 func (s *wireSource) Buffered() int { return s.w.Buffered() }
 
-// DialConn connects to address, a host and port, and reads the greeting. It
-// does not use STARTTLS by itself.
+// DialConn connects to a server, given as "host" or "host:port" (the port
+// follows [WithSecurity]), and reads the greeting. It does not send STARTTLS
+// by itself.
 func DialConn(ctx context.Context, address string, opts ...Option) (*Conn, error) {
 	cfg := newConfig(opts)
+	if _, _, err := net.SplitHostPort(address); err != nil {
+		port := "143"
+		if cfg.security == TLS {
+			port = "993"
+		}
+		address = net.JoinHostPort(strings.Trim(address, "[]"), port)
+	}
 	w, err := wire.Dial(ctx, address, cfg.wire)
 	if err != nil {
 		return nil, err
 	}
-	return open(ctx, w, cfg)
+	host, port, _ := net.SplitHostPort(address)
+	n, _ := strconv.Atoi(port)
+	return open(ctx, w, &Conn{cfg: cfg, host: host, port: n})
 }
 
-// NewConn reads the greeting from a connection that is already open. With
-// WithImplicitTLS it starts TLS first, and WithTLSConfig must then name the
-// server.
-func NewConn(ctx context.Context, nc net.Conn, opts ...Option) (*Conn, error) {
+// NewConn reads the greeting from a connection that is already open. host is
+// the server's name, which its certificate is checked against. With [TLS]
+// security a connection that is not a *tls.Conn is encrypted first.
+func NewConn(ctx context.Context, nc net.Conn, host string, opts ...Option) (*Conn, error) {
 	cfg := newConfig(opts)
-	w := wire.New(nc, "", cfg.wire)
+	w := wire.New(nc, host, cfg.wire)
 	if cfg.wire.ImplicitTLS && !w.Secure() {
 		if err := w.StartTLS(ctx); err != nil {
 			nc.Close()
 			return nil, err
 		}
 	}
-	return open(ctx, w, cfg)
+	c := &Conn{cfg: cfg, host: host}
+	if a := nc.RemoteAddr(); a != nil {
+		if _, p, err := net.SplitHostPort(a.String()); err == nil {
+			c.port, _ = strconv.Atoi(p)
+		}
+	}
+	return open(ctx, w, c)
 }
 
-func open(ctx context.Context, w *wire.Conn, cfg *config) (*Conn, error) {
-	c := &Conn{w: w, cfg: cfg, src: &wireSource{w: w}}
+func open(ctx context.Context, w *wire.Conn, c *Conn) (*Conn, error) {
+	cfg := c.cfg
+	c.w, c.src = w, &wireSource{w: w}
 	c.r = newReader(c.src, cfg.limits)
 	if cfg.noGreeting {
 		return c, nil
@@ -113,8 +133,14 @@ func (c *Conn) Close() error { return c.w.Close() }
 // authentication to the session.
 func (c *Conn) TLSState() (tls.ConnectionState, bool) { return c.w.TLSState() }
 
-// Encrypted reports whether TLS is in use.
-func (c *Conn) Encrypted() bool { return c.w.Secure() }
+// Secure reports whether the connection is encrypted.
+func (c *Conn) Secure() bool { return c.w.Secure() }
+
+// ReadTimeout returns the longest wait for the server; zero means none.
+func (c *Conn) ReadTimeout() time.Duration { return c.w.ReadTimeout() }
+
+// WriteTimeout returns the longest time one write may take; zero means none.
+func (c *Conn) WriteTimeout() time.Duration { return c.w.WriteTimeout() }
 
 // Compressed reports whether DEFLATE is in use.
 func (c *Conn) Compressed() bool { return c.w.Compressed() }

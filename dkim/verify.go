@@ -36,7 +36,7 @@ func Verify(ctx context.Context, msg []byte, opts ...Option) ([]Result, error) {
 	out := []Result{}
 	for index, at := range m.byName["dkim-signature"] {
 		r := Result{HeaderName: "DKIM-Signature", Index: index, Timing: TimeValid, BodyLength: -1,
-			Header: Range{m.fields[at].start, m.fields[at].end}}
+			Header: span(m.fields[at].start, m.fields[at].end)}
 		if c.limits.MaxSignatures >= 0 && index >= c.limits.MaxSignatures {
 			r.fail(StatusNeutral, ReasonTooManySignatures, "not examined")
 		} else {
@@ -352,11 +352,11 @@ func (v *verifier) signature(ctx context.Context, r *Result, at int, arc bool) {
 		r.Warnings |= WarnUnsignedHeaderInstances
 	}
 	for _, i := range picked {
-		r.CoveredHeaders = append(r.CoveredHeaders, Range{v.m.fields[i].start, v.m.fields[i].end})
+		r.CoveredHeaders = append(r.CoveredHeaders, span(v.m.fields[i].start, v.m.fields[i].end))
 	}
 	body := v.body(bodyKey{bc, h, limit})
 	r.BodyBytes, r.UnsignedContent = body.hashed, limit >= 0 && body.total > limit
-	r.CoveredBody = Range{v.m.body, v.m.body + body.until}
+	r.CoveredBody = span(v.m.body, v.m.body+body.until)
 
 	now := v.now()
 	if hasT && r.SignedAt.After(now.Add(v.skew)) {

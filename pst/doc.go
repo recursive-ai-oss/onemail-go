@@ -28,7 +28,7 @@
 // identifier of the new file; [Builder.Defects] says what was added, changed or
 // left out. The file is a store once [Builder.Complete] has written its header.
 //
-// [Edit] opens a Unicode PST to add, replace, move and delete messages and
+// [OpenEditor] opens a Unicode PST to add, replace, move and delete messages and
 // folders and to set their properties. Nothing is the state of the file until
 // [Editor.Commit], which leaves the old state or the new one whenever the
 // process or the power fails. ANSI files, OST files and damaged files are

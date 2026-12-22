@@ -7,7 +7,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"recursiveai.org/go/onemail/convert"
 	"strings"
 
 	"recursiveai.org/go/onemail"
@@ -135,7 +134,7 @@ func ExampleConvertStore() {
 	if err := os.WriteFile(source, []byte("Subject: Hello\r\n\r\nHi.\r\n"), 0o600); err != nil {
 		panic(err)
 	}
-	report, err := onemail.ConvertStore(context.Background(), source, filepath.Join(dir, "out.pst"), convert.TargetPST)
+	report, err := onemail.ConvertStore(context.Background(), source, filepath.Join(dir, "out.pst"), item.FormatPST)
 	if err != nil {
 		panic(err)
 	}
@@ -154,4 +153,22 @@ func ExampleReplyAll() {
 	}
 	fmt.Println(res.Subject, "to", len(res.To))
 	// Output: Re: Lunch to 2
+}
+
+func ExampleCards() {
+	invitation := "From: ann@x.example\r\nContent-Type: text/calendar; method=REQUEST\r\n\r\n" +
+		"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:1\r\n" +
+		"DTSTART:20240304T090000Z\r\nSUMMARY:Lunch\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+	m, err := onemail.Parse([]byte(invitation))
+	if err != nil {
+		log.Fatal(err)
+	}
+	cards, err := onemail.Cards(m)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, c := range cards {
+		fmt.Println(c.Action, c.Summary)
+	}
+	// Output: Invitation Lunch
 }

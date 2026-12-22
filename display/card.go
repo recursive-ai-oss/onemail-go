@@ -44,7 +44,7 @@ type Card struct {
 	// Summary is the title, "(no title)" when there is none.
 	Summary string
 	UID     string
-	// When is the time in words, "" without a start. With [CardTimeZone] it is
+	// When is the time in words, "" without a start. With [WithCardTimeZone] it is
 	// in that zone, and OriginalTime is the time as the organizer wrote it.
 	When, OriginalTime string
 	Location           string
@@ -99,45 +99,45 @@ type cardOptions struct {
 // CardOption sets how cards are made.
 type CardOption func(*cardOptions)
 
-// CardTimeZone shows times in the zone of this name: a VTIMEZONE of the
+// WithCardTimeZone shows times in the zone of this name: a VTIMEZONE of the
 // calendar, a Windows zone name or an IANA name. By default times are shown in
 // the event's own zone. Floating times and dates are never converted.
-func CardTimeZone(name string) CardOption { return func(o *cardOptions) { o.zone = name } }
+func WithCardTimeZone(name string) CardOption { return func(o *cardOptions) { o.zone = name } }
 
-// CardAfter lists the occurrences that start at or after t. The cards never
+// WithCardAfter lists the occurrences that start at or after t. The cards never
 // read the clock, so a caller who wants upcoming ones passes the time. By
 // default the list starts with the series.
-func CardAfter(t time.Time) CardOption { return func(o *cardOptions) { o.after = t } }
+func WithCardAfter(t time.Time) CardOption { return func(o *cardOptions) { o.after = t } }
 
-// CardOccurrences sets how many occurrences of a recurring event are listed:
+// WithCardOccurrences sets how many occurrences of a recurring event are listed:
 // 5 by default, at most 50, none for 0.
-func CardOccurrences(n int) CardOption {
+func WithCardOccurrences(n int) CardOption {
 	return func(o *cardOptions) { o.next = max(0, min(n, 50)) }
 }
 
-// CardMaxDescription sets the longest description in characters (default
+// WithCardMaxDescription sets the longest description in characters (default
 // 1,000, always at most 30 lines).
-func CardMaxDescription(n int) CardOption { return func(o *cardOptions) { o.maxDescription = n } }
+func WithCardMaxDescription(n int) CardOption { return func(o *cardOptions) { o.maxDescription = n } }
 
-// CardMaxAttendees sets how many attendees are listed (default 50).
-func CardMaxAttendees(n int) CardOption { return func(o *cardOptions) { o.maxAttendees = n } }
+// WithCardMaxAttendees sets how many attendees are listed (default 50).
+func WithCardMaxAttendees(n int) CardOption { return func(o *cardOptions) { o.maxAttendees = n } }
 
-// CardMaxField sets the longest one-line field in characters (default 200).
-func CardMaxField(n int) CardOption { return func(o *cardOptions) { o.maxField = n } }
+// WithCardMaxField sets the longest one-line field in characters (default 200).
+func WithCardMaxField(n int) CardOption { return func(o *cardOptions) { o.maxField = n } }
 
-// CardCalendar tells [Cards] how to get the calendar of an item that holds
+// WithCardCalendar tells [Cards] how to get the calendar of an item that holds
 // none itself, such as an Outlook appointment. of returns nil for an item that
 // is not a calendar item. convert.CalendarOf is such a function:
 //
-//	cards, err := display.Cards(appointment, display.CardCalendar(convert.CalendarOf))
+//	cards, err := display.Cards(appointment, display.WithCardCalendar(convert.CalendarOf))
 //
 // It is not asked about MIME messages or calendar components.
-func CardCalendar(of func(item.Item) (*calendar.Calendar, error)) CardOption {
+func WithCardCalendar(of func(item.Item) (*calendar.Calendar, error)) CardOption {
 	return func(o *cardOptions) { o.calendarOf = of }
 }
 
-// CardMaxCards sets how many cards one calendar gives (default 20).
-func CardMaxCards(n int) CardOption { return func(o *cardOptions) { o.maxCards = n } }
+// WithCardMaxCards sets how many cards one calendar gives (default 20).
+func WithCardMaxCards(n int) CardOption { return func(o *cardOptions) { o.maxCards = n } }
 
 func newCardOptions(opts []CardOption) cardOptions {
 	o := cardOptions{next: 5, maxDescription: 1000, maxAttendees: 50, maxField: 200, maxCards: 20}
@@ -158,7 +158,7 @@ func newCardOptions(opts []CardOption) cardOptions {
 
 // Cards returns the calendar cards of an item: those of the calendar parts of
 // a MIME message, or of a calendar component. Other items, Outlook ones
-// included, give none unless [CardCalendar] says how to read them. The errors
+// included, give none unless [WithCardCalendar] says how to read them. The errors
 // are those of reading the item.
 func Cards(it item.Item, opts ...CardOption) ([]Card, error) {
 	switch x := it.(type) {

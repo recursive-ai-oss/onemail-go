@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"recursiveai.org/go/onemail/eml"
+	"recursiveai.org/go/onemail/item"
 )
 
 // Status is the outcome of a signature (RFC 8601 section 2.7.1).
@@ -112,9 +113,6 @@ func (w Warning) Names() []string {
 // String joins Names with "|".
 func (w Warning) String() string { return strings.Join(w.Names(), "|") }
 
-// Range is a span of the message's bytes, End excluded.
-type Range struct{ Start, End int }
-
 // Result is the outcome of one DKIM-Signature, ARC-Message-Signature or
 // ARC-Seal field. Fields that were not reached keep their zero value.
 type Result struct {
@@ -141,9 +139,9 @@ type Result struct {
 	SignedHeaders, OversignedHeaders, UnsignedHeaders []string
 	// Header is the signature field, CoveredHeaders the fields hashed, in
 	// hashing order, and CoveredBody the body bytes hashed.
-	Header         Range
-	CoveredHeaders []Range
-	CoveredBody    Range
+	Header         item.Range
+	CoveredHeaders []item.Range
+	CoveredBody    item.Range
 	// BodyBytes is the number of canonical body bytes hashed.
 	BodyBytes int64
 	// BodyLength is l=, or -1 when there is none.
@@ -237,4 +235,9 @@ func AuthResults(results []Result) []eml.AuthResult {
 		out[i] = r.AuthResult()
 	}
 	return out
+}
+
+// span is the bytes from start to end, end excluded.
+func span(start, end int) item.Range {
+	return item.Range{Offset: int64(start), Length: int64(end - start)}
 }

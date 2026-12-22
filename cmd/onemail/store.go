@@ -14,12 +14,13 @@ import (
 	"time"
 
 	"recursiveai.org/go/onemail/convert"
+	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/mbox"
 )
 
 // storeTargets are the names of the command line for the targets of a store
 // conversion, where the two differ.
-var storeTargets = map[string]convert.Target{"emlx": convert.TargetAppleMail, "vcf": convert.TargetVCard}
+var storeTargets = map[string]item.Format{"vcf": item.FormatVCard}
 
 var mboxVariants = map[string]mbox.Variant{
 	"mboxo": mbox.VariantMboxo, "mboxrd": mbox.VariantMboxrd, "mboxcl": mbox.VariantMboxcl, "mboxcl2": mbox.VariantMboxcl2,
@@ -81,7 +82,7 @@ func convertStore(input, output, to string, opts []convert.Option, progress io.W
 	defer stop()
 	// A second interrupt ends the program at once.
 	context.AfterFunc(ctx, stop)
-	target := convert.Target(to)
+	target := item.Format(to)
 	if t, ok := storeTargets[to]; ok {
 		target = t
 	}

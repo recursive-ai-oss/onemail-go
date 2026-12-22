@@ -21,7 +21,7 @@
 // Listing builds one record at a time and reads attachments only when asked, so
 // memory does not grow with the number of records or the size of the data. Two
 // small indexes are kept once they are needed: one entry for each attachment
-// file, and, when folders are listed one by one with [Folder.Items], one for
+// file, and, when folders are listed one by one with [Folder.Messages], one for
 // each record file.
 //
 // # Damage

@@ -24,7 +24,7 @@ func TestCalendarOfOutlookForMac(t *testing.T) {
 			t.Fatal(err)
 		}
 		items := 0
-		for it, err := range a.Items() {
+		for it, err := range a.Messages() {
 			if err != nil {
 				t.Fatal(err)
 			}

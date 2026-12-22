@@ -7,7 +7,7 @@ import (
 
 // Sniff reports whether head, the start of a file, begins as an mbox does:
 // after any empty lines, an envelope line. A few kilobytes are enough.
-func Sniff(head []byte) bool {
+func Detect(head []byte) bool {
 	for {
 		switch {
 		case bytes.HasPrefix(head, []byte("\n")):
@@ -26,7 +26,7 @@ func Sniff(head []byte) bool {
 	}
 }
 
-// Evidence says what decided the variant [Detect] found.
+// Evidence says what decided the variant [DetectVariant] found.
 type Evidence uint8
 
 // The evidence, from none to the variant each points to.
@@ -55,9 +55,9 @@ func (e Evidence) String() string {
 	return evidenceNames[e]
 }
 
-// Detection is what [Detect] concludes.
+// Detection is what [DetectVariant] concludes.
 type Detection struct {
-	// IsMbox is what [Sniff] says of the start of the file.
+	// IsMbox is what [Detect] says of the start of the file.
 	IsMbox bool
 	// Variant is VariantUnknown without evidence, which reads any file.
 	Variant  Variant
@@ -73,7 +73,7 @@ const sniffBytes = 8 << 10
 // Detect guesses the variant of a file from its first messages, within
 // Limits.MaxDetectBytes and MaxDetectMessages. Reading never depends on calling
 // it. The only errors are those of r.
-func Detect(r io.ReaderAt, size int64, opts ...Option) (Detection, error) {
+func DetectVariant(r io.ReaderAt, size int64, opts ...Option) (Detection, error) {
 	f := NewFile(r, size, append(opts[:len(opts):len(opts)], WithVariant(VariantUnknown))...)
 	var d Detection
 	p := parser{f: f, w: f.window(), limit: min(f.size, f.c.limits.MaxDetectBytes)}
@@ -97,7 +97,7 @@ func Detect(r io.ReaderAt, size int64, opts ...Option) (Detection, error) {
 		}
 	}
 	head, err := p.w.bytes(e.at, sniffBytes)
-	if err != nil || !Sniff(head) {
+	if err != nil || !Detect(head) {
 		return d, err
 	}
 	d.IsMbox = true

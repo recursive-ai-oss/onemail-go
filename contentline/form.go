@@ -1,11 +1,12 @@
 package contentline
 
 import (
-	"errors"
 	"slices"
 	"strconv"
 	"strings"
 
+	"recursiveai.org/go/onemail/internal/ascii"
+	"recursiveai.org/go/onemail/internal/formaterr"
 	"recursiveai.org/go/onemail/item"
 )
 
@@ -13,17 +14,7 @@ import (
 // properties. This file maps it to and from content lines.
 
 // ErrFormat is returned when input is not the form asked for at all.
-var ErrFormat = errors.New("contentline: not a recognised form")
-
-// Loss is something a JSON or XML form could not carry as it was.
-type Loss struct {
-	Code item.Code
-	// Property is the path of the first property or component it happened to,
-	// such as "vcalendar/vevent/summary", or "".
-	Property string
-	// Count is how often it happened.
-	Count int
-}
+var ErrFormat = formaterr.New("contentline: not a recognised form")
 
 // The losses.
 const (
@@ -340,7 +331,7 @@ func recurParts(s string) ([]fparam, bool) {
 		switch q.name {
 		case "freq", "wkst", "byday", "skip", "rscale":
 			for i := range q.values {
-				q.values[i] = UpperASCII(q.values[i])
+				q.values[i] = ascii.UpperASCII(q.values[i])
 			}
 		case "until":
 			q.values = []string{extendedDateTime(v)}

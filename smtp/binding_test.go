@@ -21,7 +21,7 @@ func TestOtherChannelBinding(t *testing.T) {
 		}
 		return "535 5.7.8 Unsupported channel binding type"
 	})
-	c, err := smtp.Connect(context.Background(), s.Address, smtp.WithSecurity(smtp.TLS), smtp.WithTLSConfig(s.Client),
+	c, err := smtp.Dial(context.Background(), s.Address, smtp.WithSecurity(smtp.TLS), smtp.WithTLSConfig(s.Client),
 		smtp.WithCredentials(sasl.Credentials{Username: "me", Password: "secret"}))
 	if err == nil {
 		c.Close()

@@ -48,7 +48,7 @@ type Limits struct {
 	MaxHeaderBytes int
 	// MaxDefects is the number of defects a [File] keeps. Default 10,000.
 	MaxDefects int
-	// MaxDetectBytes and MaxDetectMessages bound what [Detect] examines.
+	// MaxDetectBytes and MaxDetectMessages bound what [DetectVariant] examines.
 	// Defaults 8 MiB and 2,000.
 	MaxDetectBytes    int64
 	MaxDetectMessages int

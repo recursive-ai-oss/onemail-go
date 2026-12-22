@@ -389,9 +389,9 @@ func (c *Client) Download(ctx context.Context, uid uint32, section string, w io.
 	return n, err
 }
 
-// ReadMessage downloads the message with the unique identifier uid and parses
+// Message downloads the message with the unique identifier uid and parses
 // it.
-func (c *Client) ReadMessage(ctx context.Context, uid uint32, opts ...eml.Option) (*eml.Message, error) {
+func (c *Client) Message(ctx context.Context, uid uint32, opts ...eml.Option) (*eml.Message, error) {
 	var b bytes.Buffer
 	if _, err := c.Download(ctx, uid, "", &b); err != nil {
 		return nil, err

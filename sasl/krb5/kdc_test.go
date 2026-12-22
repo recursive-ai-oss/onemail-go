@@ -58,7 +58,7 @@ func (k *kdc) add(t testing.TB, name, password string, typ EncryptionType) accou
 	if password == "" {
 		a.key, err = randomKey(typ)
 	} else {
-		a.key, err = StringToKey(typ, password, a.salt, int(k.iterations))
+		a.key, err = stringToKey(typ, password, a.salt, int(k.iterations))
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -263,7 +263,7 @@ func (k *kdc) as(b []byte) []byte {
 		r := &record{}
 		r.f[0] = q.padata[stamp].value
 		sealed := r.encrypted(0)
-		plain, err := a.key.Decrypt(usagePATimestamp, sealed.cipher)
+		plain, err := a.key.decrypt(usagePATimestamp, sealed.cipher)
 		if err != nil {
 			return k.failure(codePreauthFailed, q.realm, nil)
 		}
@@ -291,7 +291,7 @@ func (k *kdc) issue(msgType int, q *kdcRequest, client, server Principal, replyK
 	secret := application(3, sequence(field(0, flagBits(0)), field(1, encodeKey(session)),
 		field(2, generalString(client.Realm)), field(3, principalName(client)), field(4, sequence()),
 		field(5, kerberosTime(now)), field(7, kerberosTime(inTicket.end))))
-	sealedTicket, _ := service.key.Encrypt(usageTicket, secret)
+	sealedTicket, _ := service.key.encryptRandom(usageTicket, secret)
 	ticket := application(msgTicket, sequence(field(0, integer(5)), field(1, generalString(server.Realm)),
 		field(2, principalName(server)), field(3, encryptedData{etype: service.key.Type, kvno: 1, cipher: sealedTicket}.encode())))
 
@@ -303,7 +303,7 @@ func (k *kdc) issue(msgType int, q *kdcRequest, client, server Principal, replyK
 		field(2, integer(int64(part.nonce))), field(4, flagBits(1<<30)), field(5, kerberosTime(now)),
 		field(6, kerberosTime(part.start)), field(7, kerberosTime(part.end)),
 		field(9, generalString(part.server.Realm)), field(10, principalName(part.server))))
-	sealed, _ := replyKey.Encrypt(usage, encPart)
+	sealed, _ := replyKey.encryptRandom(usage, encPart)
 	return application(msgType, sequence(field(0, integer(5)), field(1, integer(int64(msgType))),
 		field(3, generalString(part.client.Realm)), field(4, principalName(part.client)), field(5, ticket),
 		field(6, encryptedData{etype: replyKey.Type, cipher: sealed}.encode())))
@@ -327,13 +327,13 @@ func openAPReq(apReq []byte, keys map[string]account, usage uint32) (*opened, in
 	if r.err != nil || !ok {
 		return nil, codeServerUnknown
 	}
-	plain, err := service.key.Decrypt(usageTicket, ticket.encrypted(3).cipher)
+	plain, err := service.key.decrypt(usageTicket, ticket.encrypted(3).cipher)
 	if err != nil {
 		return nil, codeBadIntegrity
 	}
 	secret := applicationRecord(plain, 3)
 	o := &opened{session: secret.key(1), client: secret.principal(3, secret.str(2)), end: secret.time(7), options: options}
-	plain, err = o.session.Decrypt(usage, r.encrypted(4).cipher)
+	plain, err = o.session.decrypt(usage, r.encrypted(4).cipher)
 	if err != nil {
 		return nil, codeBadIntegrity
 	}
@@ -357,7 +357,7 @@ func (k *kdc) tgs(b []byte) []byte {
 		return k.failure(codeTicketExpired, q.realm, nil)
 	}
 	cksum := parseRecord(o.auth.f[3])
-	sum, _ := o.session.Checksum(usageTGSChecksum, q.rawBody)
+	sum, _ := o.session.checksum(usageTGSChecksum, q.rawBody)
 	if !bytes.Equal(sum, cksum.octets(1)) || cksum.int(0) != int64(profiles[o.session.Type].checksum) {
 		return k.failure(41, q.realm, nil)
 	}
@@ -424,7 +424,7 @@ func (s *acceptor) accept(t testing.TB, token []byte) []byte {
 	}
 	part := application(encAPRepPart, sequence(field(0, kerberosTime(ctime)), field(1, integer(cusec)),
 		field(2, subkey), field(3, integer(int64(s.seq)))))
-	sealed, _ := o.session.Encrypt(usageAPRep, part)
+	sealed, _ := o.session.encryptRandom(usageAPRep, part)
 	rep := application(msgAPRep, sequence(field(0, integer(5)), field(1, integer(msgAPRep)),
 		field(2, encryptedData{etype: o.session.Type, cipher: sealed}.encode())))
 	return gssFrame(oidKerberos, append([]byte{tokAPRep >> 8, 0}, rep...))
@@ -449,9 +449,9 @@ func (s *acceptor) wrap(message []byte, sealed bool, extra, rrc int) []byte {
 	if sealed {
 		binary.BigEndian.PutUint16(header[4:], uint16(extra))
 		plain := append(append(slices.Clone(message), make([]byte, extra)...), header...)
-		body, _ = s.key.Encrypt(usageAcceptorSeal, plain)
+		body, _ = s.key.encryptRandom(usageAcceptorSeal, plain)
 	} else {
-		sum, _ := s.key.Checksum(usageAcceptorSeal, append(slices.Clone(message), header...))
+		sum, _ := s.key.checksum(usageAcceptorSeal, append(slices.Clone(message), header...))
 		binary.BigEndian.PutUint16(header[4:], uint16(len(sum)))
 		body = append(slices.Clone(message), sum...)
 	}
@@ -463,7 +463,7 @@ func (s *acceptor) wrap(message []byte, sealed bool, extra, rrc int) []byte {
 func (s *acceptor) mic(message []byte) []byte {
 	header := tokenHeader(tokMIC, s.flags(), s.seq)
 	s.seq++
-	sum, _ := s.key.Checksum(usageAcceptorSign, append(slices.Clone(message), header...))
+	sum, _ := s.key.checksum(usageAcceptorSign, append(slices.Clone(message), header...))
 	return append(header, sum...)
 }
 
@@ -478,7 +478,7 @@ func (s *acceptor) unwrap(t testing.TB, token []byte) []byte {
 	header := slices.Clone(token[:16])
 	header[4], header[5] = 0, 0
 	message := token[16 : len(token)-extra]
-	sum, _ := s.key.Checksum(usageInitiatorSeal, append(slices.Clone(message), header...))
+	sum, _ := s.key.checksum(usageInitiatorSeal, append(slices.Clone(message), header...))
 	if !bytes.Equal(sum, token[len(token)-extra:]) {
 		t.Fatal("bad checksum from the initiator")
 	}
@@ -488,7 +488,7 @@ func (s *acceptor) unwrap(t testing.TB, token []byte) []byte {
 
 func (s *acceptor) checkMIC(t testing.TB, message, token []byte) {
 	t.Helper()
-	sum, _ := s.key.Checksum(usageInitiatorSign, append(slices.Clone(message), token[:16]...))
+	sum, _ := s.key.checksum(usageInitiatorSign, append(slices.Clone(message), token[:16]...))
 	if binary.BigEndian.Uint16(token) != tokMIC || binary.BigEndian.Uint64(token[8:]) != s.peer || !bytes.Equal(sum, token[16:]) {
 		t.Fatalf("bad MIC token %x", token)
 	}

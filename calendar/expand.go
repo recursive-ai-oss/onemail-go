@@ -8,6 +8,7 @@ import (
 	"time"
 
 	cl "recursiveai.org/go/onemail/contentline"
+	"recursiveai.org/go/onemail/internal/ascii"
 	"recursiveai.org/go/onemail/item"
 )
 
@@ -69,7 +70,7 @@ func (c *Component) Expand(opts ...Option) *Expansion {
 	}
 	index := x.source.index()
 	if uid := c.UID(); uid != "" {
-		if list := index.series[[2]string{cl.UpperASCII(c.Name()), uid}]; len(list) > 0 {
+		if list := index.series[[2]string{ascii.UpperASCII(c.Name()), uid}]; len(list) > 0 {
 			x.members = x.source.wrapAll(list)
 			return x
 		}
@@ -149,7 +150,7 @@ func (r *run) series() []*series {
 		name, uid string
 	}
 	parents := r.x.source.index().parent
-	keyOf := func(m *Component) key { return key{parents[m.Component], cl.UpperASCII(m.Name()), m.UID()} }
+	keyOf := func(m *Component) key { return key{parents[m.Component], ascii.UpperASCII(m.Name()), m.UID()} }
 	masters := map[key]*series{}
 	var out []*series
 	var overrides []*Component

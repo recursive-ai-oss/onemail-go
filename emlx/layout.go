@@ -67,10 +67,10 @@ func ParseLayout(head []byte, size int64) Layout {
 	return l
 }
 
-// Sniff reports whether data, the start of a file of size bytes, begins as an
+// Detect reports whether data, the start of a file of size bytes, begins as an
 // .emlx file does: a byte count that fits the file, then a message header. A few
 // kilobytes are enough.
-func Sniff(data []byte, size int64) bool {
+func Detect(data []byte, size int64) bool {
 	l := ParseLayout(data, size)
 	if l.ByteCount <= 0 || len(l.Defects) > 0 || l.MessageOffset >= int64(len(data)) {
 		return false

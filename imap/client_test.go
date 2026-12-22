@@ -21,6 +21,8 @@ func connect(t *testing.T, greeting string, replies map[string]string, opts ...i
 	t.Cleanup(s.close)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
+	// The scripted server has no TLS.
+	opts = append([]imap.Option{imap.WithSecurity(imap.StartTLSIfOffered)}, opts...)
 	c, err := imap.Dial(ctx, s.address, opts...)
 	if err != nil {
 		t.Fatal(err)
@@ -32,7 +34,7 @@ func connect(t *testing.T, greeting string, replies map[string]string, opts ...i
 func TestPreauthWithRequiredStartTLSFails(t *testing.T) {
 	s := newFakeServer("* PREAUTH [CAPABILITY IMAP4rev1 STARTTLS] ready", nil)
 	defer s.close()
-	c, err := imap.Dial(context.Background(), s.address, imap.WithStartTLS(imap.StartTLSRequired))
+	c, err := imap.Dial(context.Background(), s.address, imap.WithSecurity(imap.StartTLS))
 	if err == nil {
 		c.Close()
 	}
@@ -45,6 +47,30 @@ func TestPreauthWithRequiredStartTLSFails(t *testing.T) {
 	}
 }
 
+// By default a session is encrypted or does not happen, with or without a
+// password, and the error names the option that allows the other.
+func TestEncryptionRequiredByDefault(t *testing.T) {
+	for greeting, want := range map[string]string{
+		"* OK [CAPABILITY IMAP4rev1] ready": "imap: server offers no encryption " +
+			"(use WithSecurity(imap.StartTLSIfOffered) to allow that)",
+		"* PREAUTH [CAPABILITY IMAP4rev1 STARTTLS] ready": "imap: the server greeted with PREAUTH " +
+			"on an unencrypted connection (use WithSecurity(imap.StartTLSIfOffered) to allow that)",
+	} {
+		s := newFakeServer(greeting, nil)
+		c, err := imap.Dial(context.Background(), s.address)
+		if err == nil {
+			c.Close()
+		}
+		if !errors.Is(err, imap.ErrTLSRequired) || err.Error() != want {
+			t.Error(err)
+		}
+		s.close()
+		if got := s.commands(); len(got) != 0 {
+			t.Errorf("sent %q", got)
+		}
+	}
+}
+
 // Bytes that follow the OK of STARTTLS arrived in clear. They must not be read
 // as if they had come over TLS: the connection ends and nothing more is sent.
 func TestDataBeforeHandshakeEndsConnection(t *testing.T) {
@@ -53,7 +79,7 @@ func TestDataBeforeHandshakeEndsConnection(t *testing.T) {
 	s.replies = map[string]string{"STARTTLS": ""}
 	s.injectAfterOK = "* CAPABILITY IMAP4rev1 AUTH=PLAIN\r\n"
 	defer s.close()
-	c, err := imap.Dial(context.Background(), s.address)
+	c, err := imap.Dial(context.Background(), s.address, imap.WithSecurity(imap.StartTLS))
 	if err == nil {
 		c.Close()
 	}
@@ -135,7 +161,7 @@ func TestIdle(t *testing.T) {
 			reply += "DROP"
 		}
 		s := newFakeServer(preauth, map[string]string{"IDLE": reply})
-		c, err := imap.Dial(context.Background(), s.address)
+		c, err := imap.Dial(context.Background(), s.address, imap.WithSecurity(imap.NoTLS))
 		if err != nil {
 			t.Fatal(err)
 		}

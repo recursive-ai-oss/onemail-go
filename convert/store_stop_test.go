@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"recursiveai.org/go/onemail/convert"
+	"recursiveai.org/go/onemail/item"
 )
 
 // added is the number of items in the source of the stop tests.
@@ -32,7 +33,7 @@ func TestStoreStoppedAdditionKeepsOriginal(t *testing.T) {
 			}
 		})
 		_, err := convert.Store(context.Background(), os.Getenv("ONEMAIL_STOP_SRC"), os.Getenv("ONEMAIL_STOP_DST"),
-			convert.TargetPST, convert.WithAddToExisting(), convert.WithProgress(func(r convert.StoreResult) {
+			item.FormatPST, convert.WithAddToExisting(), convert.WithProgress(func(r convert.StoreResult) {
 				if r.Index+1 == stop {
 					os.Exit(3)
 				}
@@ -45,7 +46,7 @@ func TestStoreStoppedAdditionKeepsOriginal(t *testing.T) {
 	}
 	more := tree(t, files)
 	base := filepath.Join(t.TempDir(), "base.pst")
-	if _, err := convert.Store(context.Background(), mailbox(t), base, convert.TargetPST); err != nil {
+	if _, err := convert.Store(context.Background(), mailbox(t), base, item.FormatPST); err != nil {
 		t.Fatal(err)
 	}
 	original, err := os.ReadFile(base)
@@ -85,7 +86,7 @@ func TestStoreStoppedAdditionKeepsOriginal(t *testing.T) {
 			dst := fresh(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			report, err := convert.Store(ctx, more, dst, convert.TargetPST, convert.WithAddToExisting(),
+			report, err := convert.Store(ctx, more, dst, item.FormatPST, convert.WithAddToExisting(),
 				convert.WithProgress(func(r convert.StoreResult) {
 					if r.Index+1 == at {
 						cancel()
@@ -124,7 +125,7 @@ func bigMbox(t *testing.T, n int) string {
 
 // peak converts and gives the largest live heap seen, above what was live
 // before.
-func peak(t *testing.T, source, destination string, to convert.Target, items int) int64 {
+func peak(t *testing.T, source, destination string, to item.Format, items int) int64 {
 	t.Helper()
 	live := func() int64 {
 		runtime.GC()
@@ -153,15 +154,15 @@ func TestStoreMemoryDoesNotGrow(t *testing.T) {
 	const allowed = 3 << 20
 	sources := map[int]string{small: bigMbox(t, small), large: bigMbox(t, large)}
 	stores := map[int]string{}
-	for _, to := range []convert.Target{convert.TargetPST, convert.TargetMbox, convert.TargetEML} {
+	for _, to := range []item.Format{item.FormatPST, item.FormatMbox, item.FormatEML} {
 		got := map[int]int64{}
 		for _, n := range []int{small, large} {
 			dst := filepath.Join(t.TempDir(), "out")
 			switch to {
-			case convert.TargetPST:
+			case item.FormatPST:
 				dst += ".pst"
 				stores[n] = dst
-			case convert.TargetMbox:
+			case item.FormatMbox:
 				dst += ".mbox"
 			}
 			got[n] = peak(t, sources[n], dst, to, n)
@@ -173,7 +174,7 @@ func TestStoreMemoryDoesNotGrow(t *testing.T) {
 	}
 	got := map[int]int64{}
 	for _, n := range []int{small, large} {
-		got[n] = peak(t, stores[n], filepath.Join(t.TempDir(), "out.mbox"), convert.TargetMbox, n)
+		got[n] = peak(t, stores[n], filepath.Join(t.TempDir(), "out.mbox"), item.FormatMbox, n)
 	}
 	t.Logf("pst to mbox: %d and %d KiB", got[small]>>10, got[large]>>10)
 	if got[large]-got[small] > allowed {

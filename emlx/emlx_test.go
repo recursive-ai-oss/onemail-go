@@ -25,7 +25,7 @@ func TestRoundTrip(t *testing.T) {
 	date := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)
 	message := "Subject: a\r\n\r\n\x00\xff"
 	data := written(t, message, emlx.Info{Flags: item.FlagSeen | item.FlagDraft, DateReceived: date})
-	m, err := emlx.NewMessage(bytes.NewReader(data), int64(len(data)))
+	m, err := emlx.NewFile(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestPlistLimits(t *testing.T) {
 }
 
 func TestBundleWithoutMessages(t *testing.T) {
-	_, err := emlx.NewBundle(fstest.MapFS{"a/b.emlx": {}})
+	_, err := emlx.NewStore(fstest.MapFS{"a/b.emlx": {}})
 	if !errors.Is(err, emlx.ErrFormat) {
 		t.Error(err)
 	}
@@ -108,7 +108,7 @@ func FuzzParsePlist(f *testing.F) {
 func FuzzMessage(f *testing.F) {
 	f.Add(written(f, "Subject: a\n\n", emlx.Info{}))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		m, err := emlx.NewMessage(bytes.NewReader(data), int64(len(data)))
+		m, err := emlx.NewFile(bytes.NewReader(data), int64(len(data)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -119,6 +119,6 @@ func FuzzMessage(f *testing.F) {
 		if _, err := m.WriteTo(&out); err != nil {
 			t.Fatal(err)
 		}
-		emlx.Sniff(data, int64(len(data)))
+		emlx.Detect(data, int64(len(data)))
 	})
 }

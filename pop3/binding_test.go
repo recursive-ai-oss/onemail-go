@@ -20,7 +20,7 @@ func TestOtherChannelBinding(t *testing.T) {
 		}
 		return "-ERR [AUTH] Unsupported channel binding type"
 	})
-	c, err := pop3.Connect(context.Background(), s.Address, pop3.WithSecurity(pop3.TLS), pop3.WithTLSConfig(s.Client),
+	c, err := pop3.Dial(context.Background(), s.Address, pop3.WithSecurity(pop3.TLS), pop3.WithTLSConfig(s.Client),
 		pop3.WithCredentials(sasl.Credentials{Username: "me", Password: "secret"}))
 	if err == nil {
 		c.Close()

@@ -16,7 +16,7 @@ func seeds(f *testing.F) {
 func FuzzDocument(f *testing.F) {
 	seeds(f)
 	f.Fuzz(func(t *testing.T, data []byte) {
-		d, err := ReadDocument(data)
+		d, err := ParseDocument(data)
 		if err != nil {
 			return
 		}

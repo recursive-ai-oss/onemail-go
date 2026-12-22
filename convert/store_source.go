@@ -103,7 +103,7 @@ type source struct {
 	format item.Format
 }
 
-func (c *config) openSource(name string, to Target) (*source, error) {
+func (c *config) openSource(name string, to item.Format) (*source, error) {
 	info, err := os.Stat(name)
 	if err != nil {
 		return nil, err
@@ -165,7 +165,7 @@ func detectFile(r io.ReaderAt, size int64, name string) (item.Format, error) {
 // walker lists the items of a source, one at a time.
 type walker struct {
 	c       *config
-	to      Target
+	to      item.Format
 	item    func(*srcItem) error
 	defects func([]item.Defect)
 	// folder, when set, is told of every folder of a PST, empty ones too.
@@ -331,7 +331,7 @@ func (w *walker) store(dir string, folder []string, entries []fs.DirEntry) (bool
 	// A directory that only holds bundles lower down is walked, so that its
 	// other files are read too.
 	case format == sniff.AppleMailBundle && strings.HasSuffix(filepath.Base(dir), ".mbox"):
-		b, err := emlx.NewBundle(fsys)
+		b, err := emlx.NewStore(fsys)
 		if err != nil {
 			return false, err
 		}
@@ -429,7 +429,7 @@ func (w *walker) file(name string, format item.Format, folder, prefix []string) 
 			return failStore(err)
 		}
 		defer a.Close()
-		for it, err := range a.Items() {
+		for it, err := range a.Messages() {
 			if err != nil {
 				return err
 			}
@@ -577,9 +577,9 @@ func (w *walker) textFile(name string, format item.Format, folder []string) erro
 	}
 	var doc *cl.Document
 	switch format {
-	case sniff.JCal, sniff.JCard:
+	case item.FormatJCal, item.FormatJCard:
 		doc, err = cl.FromJSON(data)
-	case sniff.XCal, sniff.XCard:
+	case item.FormatXCal, item.FormatXCard:
 		doc, err = cl.FromXML(data)
 	default:
 		doc, err = cl.Parse(data)
@@ -593,7 +593,7 @@ func (w *walker) textFile(name string, format item.Format, folder []string) erro
 			return fail(err)
 		}
 	}
-	if format == item.FormatICS || format == sniff.JCal || format == sniff.XCal {
+	if format == item.FormatICS || format == item.FormatJCal || format == item.FormatXCal {
 		s := &srcItem{folder: folder, text: data}
 		if items := calendar.FromDocument(doc).Items(); len(items) > 0 {
 			s.view = items[0]

@@ -33,7 +33,7 @@ func FuzzParse(f *testing.F) {
 	f.Add(write(f, sample()))
 	f.Add(write(f, nested(3), msg.WithStrings(msg.StringsANSI)))
 	f.Fuzz(func(t *testing.T, b []byte) {
-		for _, opts := range [][]msg.Option{{small}, {small, msg.WithRecovery(1 << 20)}} {
+		for _, opts := range [][]msg.Option{{small}, {small, msg.WithRecovery()}} {
 			if file, err := msg.Parse(b, opts...); err == nil {
 				exercise(t, file)
 			}

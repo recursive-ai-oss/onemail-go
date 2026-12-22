@@ -212,7 +212,7 @@ func randomMessage(r *rand.Rand) *mapi.Message {
 func session(t *testing.T, start []byte, r *rand.Rand, commits int, opts ...pst.EditOption) (*disk, []window) {
 	t.Helper()
 	d := &disk{recorded: recorded{data: bytes.Clone(start)}}
-	e, err := pst.EditFile(d, int64(len(start)), opts...)
+	e, err := pst.NewEditor(d, int64(len(start)), opts...)
 	must(t, err)
 	defer e.Close()
 	last, _, err := contents(start)

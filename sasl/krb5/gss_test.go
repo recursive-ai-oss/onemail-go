@@ -57,7 +57,7 @@ func TestMessages(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if plain, err := s.key.Decrypt(usageInitiatorSeal, sealed[16:]); err != nil || string(plain[:7]) != "private" || !bytes.Equal(plain[7:], sealed[:16]) {
+		if plain, err := s.key.decrypt(usageInitiatorSeal, sealed[16:]); err != nil || string(plain[:7]) != "private" || !bytes.Equal(plain[7:], sealed[:16]) {
 			t.Fatal(plain, err)
 		}
 		s.peer++
@@ -307,7 +307,7 @@ func TestSMTP(t *testing.T) {
 	s.subkey = true
 	result := make(chan string, 1)
 	_, port, _ := net.SplitHostPort(gssServer(t, s, result))
-	c, err := smtp.Connect(ctx, "localhost:"+port, smtp.WithSecurity(smtp.NoTLS),
+	c, err := smtp.Dial(ctx, "localhost:"+port, smtp.WithSecurity(smtp.NoTLS),
 		smtp.WithCredentials(sasl.Credentials{GSS: k.client(t, "secret"), AuthzID: "bob"}))
 	if err != nil {
 		t.Fatal(err)

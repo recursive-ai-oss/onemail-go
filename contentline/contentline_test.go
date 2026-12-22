@@ -149,7 +149,7 @@ func checkWritten(t *testing.T, doc *Document) {
 
 func count(c *Component) int {
 	n := 0
-	for _, it := range c.Items() {
+	for _, it := range c.Nodes() {
 		n++
 		if x, ok := it.(*Component); ok {
 			n += count(x)

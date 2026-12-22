@@ -226,6 +226,8 @@ func exportCommand(args []string, w io.Writer) error {
 	switch format {
 	case "":
 		format = "eml"
+	case "vcard":
+		format = "vcf"
 	case "eml", "mbox", "maildir", "ics", "vcf":
 	default:
 		return usagef("unknown export format %q", format)

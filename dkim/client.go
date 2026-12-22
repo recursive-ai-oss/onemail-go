@@ -20,7 +20,7 @@ import (
 // reply is taken only from the server asked and with the ID and question sent
 // (RFC 5452). There is no DNSSEC: the server is trusted. It is safe for
 // concurrent use.
-type Client struct {
+type DNSClient struct {
 	servers  []string
 	timeout  time.Duration
 	attempts int
@@ -29,12 +29,12 @@ type Client struct {
 }
 
 // ClientOption configures a Client. A zero value keeps the default.
-type ClientOption func(*Client)
+type DNSClientOption func(*DNSClient)
 
 // WithServers sets the name servers, as "host:port" or an IP address for port
 // 53, in the order tried.
-func WithServers(servers ...string) ClientOption {
-	return func(c *Client) {
+func WithServers(servers ...string) DNSClientOption {
+	return func(c *DNSClient) {
 		c.servers = nil
 		for _, s := range servers {
 			if _, _, err := net.SplitHostPort(s); err != nil {
@@ -46,8 +46,8 @@ func WithServers(servers ...string) ClientOption {
 }
 
 // WithTimeout sets how long one attempt may take. Default 3 seconds.
-func WithTimeout(d time.Duration) ClientOption {
-	return func(c *Client) {
+func WithTimeout(d time.Duration) DNSClientOption {
+	return func(c *DNSClient) {
 		if d > 0 {
 			c.timeout = d
 		}
@@ -55,8 +55,8 @@ func WithTimeout(d time.Duration) ClientOption {
 }
 
 // WithAttempts sets how often each server is tried. Default 2.
-func WithAttempts(n int) ClientOption {
-	return func(c *Client) {
+func WithAttempts(n int) DNSClientOption {
+	return func(c *DNSClient) {
 		if n > 0 {
 			c.attempts = min(n, 10)
 		}
@@ -64,8 +64,8 @@ func WithAttempts(n int) ClientOption {
 }
 
 // WithUDPPayloadSize sets the reply size offered by EDNS0. Default 1232.
-func WithUDPPayloadSize(n int) ClientOption {
-	return func(c *Client) {
+func WithUDPPayloadSize(n int) DNSClientOption {
+	return func(c *DNSClient) {
 		if n > 0 {
 			c.payload = max(512, min(n, 65535))
 		}
@@ -74,8 +74,8 @@ func WithUDPPayloadSize(n int) ClientOption {
 
 // WithMaxTCPResponse sets the largest reply read over TCP. Default 65,535, the
 // most the framing allows.
-func WithMaxTCPResponse(n int) ClientOption {
-	return func(c *Client) {
+func WithMaxTCPResponse(n int) DNSClientOption {
+	return func(c *DNSClient) {
 		if n > 0 {
 			c.maxTCP = min(n, 65535)
 		}
@@ -86,8 +86,8 @@ func WithMaxTCPResponse(n int) ClientOption {
 // gives them. Where the system lists none in a file, as on Windows, lookups go
 // through net.DefaultResolver and the options other than WithServers have no
 // effect.
-func NewClient(opts ...ClientOption) *Client {
-	c := &Client{timeout: 3 * time.Second, attempts: 2, payload: 1232, maxTCP: 65535}
+func NewDNSClient(opts ...DNSClientOption) *DNSClient {
+	c := &DNSClient{timeout: 3 * time.Second, attempts: 2, payload: 1232, maxTCP: 65535}
 	for _, o := range opts {
 		o(c)
 	}
@@ -103,11 +103,11 @@ var defaultClient Resolver = lazyClient{}
 type lazyClient struct{}
 
 func (lazyClient) LookupTXT(ctx context.Context, name string) ([]string, error) {
-	return NewClient().LookupTXT(ctx, name)
+	return NewDNSClient().LookupTXT(ctx, name)
 }
 
 // Servers returns the servers the client asks.
-func (c *Client) Servers() []string { return slices.Clone(c.servers) }
+func (c *DNSClient) Servers() []string { return slices.Clone(c.servers) }
 
 // SystemServers returns the name servers of /etc/resolv.conf as "host:port", at
 // most three, or nil.
@@ -143,7 +143,7 @@ func isNotFound(err error) bool {
 }
 
 // LookupTXT implements Resolver.
-func (c *Client) LookupTXT(ctx context.Context, name string) ([]string, error) {
+func (c *DNSClient) LookupTXT(ctx context.Context, name string) ([]string, error) {
 	records, _, err := c.LookupTXTWithTTL(ctx, name)
 	return records, err
 }
@@ -151,7 +151,7 @@ func (c *Client) LookupTXT(ctx context.Context, name string) ([]string, error) {
 // LookupTXTWithTTL implements TTLResolver. The duration is the smallest TTL of
 // the records and aliases used. Errors are ErrNameNotFound, ErrNoRecords, the
 // context's, or one matching ErrDNS.
-func (c *Client) LookupTXTWithTTL(ctx context.Context, name string) ([]string, time.Duration, error) {
+func (c *DNSClient) LookupTXTWithTTL(ctx context.Context, name string) ([]string, time.Duration, error) {
 	if len(c.servers) == 0 {
 		records, err := net.DefaultResolver.LookupTXT(ctx, name)
 		return records, -1, err
@@ -183,7 +183,7 @@ func (c *Client) LookupTXTWithTTL(ctx context.Context, name string) ([]string, t
 	return nil, -1, fmt.Errorf("%w: %v", ErrDNS, last)
 }
 
-func (c *Client) exchange(ctx context.Context, server string, name []byte, asked string) (dnsAnswer, error) {
+func (c *DNSClient) exchange(ctx context.Context, server string, name []byte, asked string) (dnsAnswer, error) {
 	var id [2]byte
 	if _, err := rand.Read(id[:]); err != nil {
 		return dnsAnswer{}, err
@@ -235,7 +235,7 @@ func dial(ctx context.Context, network, server string) (net.Conn, func(), error)
 	return conn, func() { after(); conn.Close() }, nil
 }
 
-func (c *Client) exchangeTCP(ctx context.Context, server string, query []byte, qid uint16, asked string) (dnsAnswer, error) {
+func (c *DNSClient) exchangeTCP(ctx context.Context, server string, query []byte, qid uint16, asked string) (dnsAnswer, error) {
 	conn, stop, err := dial(ctx, "tcp", server)
 	if err != nil {
 		return dnsAnswer{}, err

@@ -55,42 +55,43 @@ type textOptions struct {
 // TextOption sets how [Text] works.
 type TextOption func(*textOptions)
 
-// LineWidth wraps lines at spaces so that they are at most n characters, quote
+// WithLineWidth wraps lines at spaces so that they are at most n characters, quote
 // marks and indents included. Preformatted text and words longer than a line
 // are not split. By default lines are not wrapped.
-func LineWidth(n int) TextOption { return func(o *textOptions) { o.width = n } }
+func WithLineWidth(n int) TextOption { return func(o *textOptions) { o.width = n } }
 
-// CellSeparator is written between the cells of a table row; " | " by default.
-func CellSeparator(s string) TextOption { return func(o *textOptions) { o.separator = s } }
+// WithCellSeparator is written between the cells of a table row; " | " by default.
+func WithCellSeparator(s string) TextOption { return func(o *textOptions) { o.separator = s } }
 
-// Links sets how links are written.
-func Links(s LinkStyle) TextOption { return func(o *textOptions) { o.links = s } }
+// WithLinkStyle sets how links are written.
+func WithLinkStyle(s LinkStyle) TextOption { return func(o *textOptions) { o.links = s } }
 
-// Images sets how images are written.
-func Images(s ImageStyle) TextOption { return func(o *textOptions) { o.images = s } }
+// WithImageStyle sets how images are written.
+func WithImageStyle(s ImageStyle) TextOption { return func(o *textOptions) { o.images = s } }
 
-// TextLimits sets the most bytes of HTML read and of text written. Zero keeps
-// the default of 16 MiB and a negative value removes the limit.
-func TextLimits(maxInput, maxOutput int) TextOption {
-	return func(o *textOptions) { o.maxInput, o.maxOutput = maxInput, maxOutput }
+// WithTextLimits sets the most bytes of HTML read (MaxInput) and of text
+// written (MaxOutput). The other fields are not used. Zero keeps the default
+// of 16 MiB and a negative value removes the limit.
+func WithTextLimits(l Limits) TextOption {
+	return func(o *textOptions) { o.maxInput, o.maxOutput = l.MaxInput, l.MaxOutput }
 }
 
 // IgnoreStyleSheets leaves the document's style sheets unread, so that only the
 // hidden attribute and style attributes hide an element.
 func IgnoreStyleSheets() TextOption { return func(o *textOptions) { o.ignoreSheets = true } }
 
-// MaxNesting sets how many levels of quotation, and of list indent, add a
+// WithMaxNesting sets how many levels of quotation, and of list indent, add a
 // prefix; deeper ones add none. Zero keeps the default of 32 and a negative
 // value removes the limit.
-func MaxNesting(n int) TextOption { return func(o *textOptions) { o.maxNesting = n } }
+func WithMaxNesting(n int) TextOption { return func(o *textOptions) { o.maxNesting = n } }
 
-// MaxTableCells sets the most table cells written; later ones are left out.
+// WithMaxTableCells sets the most table cells written; later ones are left out.
 // Zero keeps the default of 100,000 and a negative value removes the limit.
-func MaxTableCells(n int) TextOption { return func(o *textOptions) { o.maxCells = n } }
+func WithMaxTableCells(n int) TextOption { return func(o *textOptions) { o.maxCells = n } }
 
-// MaxWhitespaceRun sets the longest run of spaces and tabs written. Zero keeps
+// WithMaxWhitespaceRun sets the longest run of spaces and tabs written. Zero keeps
 // the default of 256 and a negative value removes the limit.
-func MaxWhitespaceRun(n int) TextOption { return func(o *textOptions) { o.maxSpaces = n } }
+func WithMaxWhitespaceRun(n int) TextOption { return func(o *textOptions) { o.maxSpaces = n } }
 
 const (
 	maxTextCSS       = 1_000_000 // bytes of different style sheets and attributes read
@@ -116,7 +117,7 @@ type PlainText struct {
 // the document's style sheets (a type, a class or an ID), not from the whole
 // cascade; white-space is read the same way. It accepts any input; the same input and options give the same text.
 //
-// Work is bounded by bytes as well as by [TextLimits]: at most 1,000,000 bytes
+// Work is bounded by bytes as well as by [WithTextLimits]: at most 1,000,000 bytes
 // of different styles are read, and at most 64 MiB of attributes (or the output
 // limit, when that is larger), the copies a parser makes of unclosed formatting
 // elements included. Either limit sets [PlainText.Truncated]. In the address of

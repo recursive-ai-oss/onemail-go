@@ -21,7 +21,7 @@ type Message struct {
 	// Flags is what the flag word says in the terms every store shares.
 	Flags item.Flags
 
-	// For a message of a [Bundle]: Number is the file's number, Path its
+	// For a message of a [Store]: Number is the file's number, Path its
 	// path in the bundle, Position its place in the listing, Partial reports
 	// a .partial.emlx file, whose attachments Mail keeps in the directory
 	// AttachmentsDir.
@@ -39,7 +39,7 @@ var _ item.Content = (*Message)(nil)
 // NewMessage reads a file of size bytes from r, which is used again when the
 // message is read. The only errors are those of r. Any bytes give a Message:
 // see its Defects.
-func NewMessage(r io.ReaderAt, size int64) (*Message, error) {
+func NewFile(r io.ReaderAt, size int64) (*Message, error) {
 	m := &Message{Position: -1, open: func() (io.ReaderAt, io.Closer, error) { return r, nil, nil }}
 	return m, m.load(r, max(size, 0))
 }

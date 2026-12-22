@@ -174,9 +174,9 @@ func (h *held) add(b []byte) {
 
 func imapOurs(addr string, tlsConfig *tls.Config, h *held) error {
 	ctx := context.Background()
-	opts := []imap.Option{imap.AllowInsecureAuth(), imap.WithStartTLS(imap.StartTLSDisabled)}
+	opts := []imap.Option{imap.AllowInsecureAuth(), imap.WithSecurity(imap.NoTLS)}
 	if tlsConfig != nil {
-		opts = []imap.Option{imap.WithImplicitTLS(), imap.WithTLSConfig(tlsConfig)}
+		opts = []imap.Option{imap.WithSecurity(imap.TLS), imap.WithTLSConfig(tlsConfig)}
 	}
 	c, err := imap.Dial(ctx, addr, opts...)
 	if err != nil {
@@ -412,7 +412,7 @@ func pop3Server(messages [][]byte) (string, error) {
 
 func pop3Ours(addr string, h *held) error {
 	ctx := context.Background()
-	c, err := pop3.Connect(ctx, addr, pop3.WithSecurity(pop3.NoTLS), pop3.WithAllowInsecureAuth())
+	c, err := pop3.Dial(ctx, addr, pop3.WithSecurity(pop3.NoTLS), pop3.AllowInsecureAuth())
 	if err != nil {
 		return err
 	}

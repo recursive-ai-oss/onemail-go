@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"recursiveai.org/go/onemail/charset"
+	"recursiveai.org/go/onemail/internal/ascii"
 	"recursiveai.org/go/onemail/internal/memo"
 	"recursiveai.org/go/onemail/item"
 )
@@ -15,9 +16,9 @@ import (
 // format, or an item cannot be placed where asked.
 var ErrInvalid = errors.New("contentline: invalid content line")
 
-// Item is what a component holds: a *[Component] or a *[Property], the latter
+// Node is what a component holds: a *[Component] or a *[Property], the latter
 // also standing for blank and malformed lines.
-type Item interface {
+type Node interface {
 	owner() *Component
 	setOwner(*Component)
 }
@@ -107,10 +108,10 @@ func (p *Property) ParamValues(name string) []string {
 func (p *Property) Encoding() string {
 	for _, q := range p.params {
 		if len(q.Values) > 0 && equalFold(q.Name, "ENCODING") {
-			return UpperASCII(q.Values[0])
+			return ascii.UpperASCII(q.Values[0])
 		}
 		if q.Values == nil && (equalFold(q.Name, "BASE64") || equalFold(q.Name, "QUOTED-PRINTABLE")) {
-			return UpperASCII(q.Name)
+			return ascii.UpperASCII(q.Name)
 		}
 	}
 	return ""
@@ -293,7 +294,7 @@ func (p *Property) RemoveParam(name string) {
 type Component struct {
 	parent     *Component
 	begin, end *Property // end is nil when the component was not closed
-	items      []Item
+	items      []Node
 	root       bool
 	memo       atomic.Pointer[any] // derived from the lines, see internal/memo
 }
@@ -375,7 +376,7 @@ func (c *Component) Offset() int64 {
 
 // Items returns what the component holds, in order. The slice must not be
 // modified.
-func (c *Component) Items() []Item { return c.items }
+func (c *Component) Nodes() []Node { return c.items }
 
 // Property returns the first property of this name, or nil.
 func (c *Component) Property(name string) *Property {
@@ -413,10 +414,10 @@ func (c *Component) Components(name string) []*Component {
 
 // Add appends an item. An item belongs to one place: one that is already in a
 // component, or that holds c, is refused.
-func (c *Component) Add(it Item) error { return c.Insert(len(c.items), it) }
+func (c *Component) Add(it Node) error { return c.Insert(len(c.items), it) }
 
 // Insert places an item before the item at index i.
-func (c *Component) Insert(i int, it Item) error {
+func (c *Component) Insert(i int, it Node) error {
 	c.forget()
 	if it == nil || it.owner() != nil || i < 0 || i > len(c.items) {
 		return ErrInvalid
@@ -450,7 +451,7 @@ func (c *Component) Remove(i int) error {
 // RemoveProperties removes every property of this name.
 func (c *Component) RemoveProperties(name string) {
 	c.forget()
-	c.items = slices.DeleteFunc(c.items, func(it Item) bool {
+	c.items = slices.DeleteFunc(c.items, func(it Node) bool {
 		p, ok := it.(*Property)
 		if ok && p.Is(name) {
 			p.parent = nil
@@ -558,7 +559,7 @@ func Parse(data []byte, opts ...Option) (*Document, error) {
 		p := d.property(l, &r.defects)
 		switch {
 		case l.Kind == LineProperty && len(l.Group) == 0 && equalFold(p.name, "BEGIN"):
-			name := UpperASCII(trimSpace(p.value))
+			name := ascii.UpperASCII(trimSpace(p.value))
 			switch {
 			case name == "":
 				r.defects.add(DefectBeginWithoutName, int(l.Offset))
@@ -579,13 +580,13 @@ func Parse(data []byte, opts ...Option) (*Document, error) {
 				continue
 			}
 		case l.Kind == LineProperty && len(l.Group) == 0 && equalFold(p.name, "END"):
-			name := UpperASCII(trimSpace(p.value))
+			name := ascii.UpperASCII(trimSpace(p.value))
 			switch {
 			case ignored[name] > 0:
 				ignored[name]--
 			case open[name] > 0:
 				for {
-					n := UpperASCII(cur.Name())
+					n := ascii.UpperASCII(cur.Name())
 					open[n]--
 					depth--
 					if n == name {
@@ -616,7 +617,7 @@ func Parse(data []byte, opts ...Option) (*Document, error) {
 	return d, nil
 }
 
-func (c *Component) append(it Item) {
+func (c *Component) append(it Node) {
 	c.memo.Store(nil)
 	it.setOwner(c)
 	c.items = append(c.items, it)

@@ -224,7 +224,7 @@ func (g *Context) apRep(message []byte) error {
 	if err != nil || sealed.etype != g.cred.Key.Type {
 		return mutualError("an unreadable reply")
 	}
-	plain, err := g.cred.Key.Decrypt(usageAPRep, sealed.cipher)
+	plain, err := g.cred.Key.decrypt(usageAPRep, sealed.cipher)
 	if err != nil {
 		return mutualError("%w", err)
 	}
@@ -351,7 +351,7 @@ func (g *Context) Wrap(message []byte) ([]byte, error) {
 		return nil, err
 	}
 	header := tokenHeader(tokWrap, g.sendFlags(), g.seqOut)
-	sum, err := g.key.Checksum(usageInitiatorSeal, append(slices.Clone(message), header...))
+	sum, err := g.key.checksum(usageInitiatorSeal, append(slices.Clone(message), header...))
 	if err != nil {
 		return nil, err
 	}
@@ -367,7 +367,7 @@ func (g *Context) Seal(message []byte) ([]byte, error) {
 		return nil, err
 	}
 	header := tokenHeader(tokWrap, g.sendFlags()|flagSealed, g.seqOut)
-	sealed, err := g.key.Encrypt(usageInitiatorSeal, append(slices.Clone(message), header...))
+	sealed, err := g.key.encryptRandom(usageInitiatorSeal, append(slices.Clone(message), header...))
 	if err != nil {
 		return nil, err
 	}
@@ -411,7 +411,7 @@ func (g *Context) Unwrap(token []byte) ([]byte, error) {
 	header[6], header[7] = 0, 0
 	var message []byte
 	if header[2]&flagSealed != 0 {
-		plain, err := g.key.Decrypt(usageAcceptorSeal, body)
+		plain, err := g.key.decrypt(usageAcceptorSeal, body)
 		if err != nil {
 			return nil, mutualError("%w", err)
 		}
@@ -426,7 +426,7 @@ func (g *Context) Unwrap(token []byte) ([]byte, error) {
 		}
 		message = body[:len(body)-extra]
 		header[4], header[5] = 0, 0
-		sum, err := g.key.Checksum(usageAcceptorSeal, append(slices.Clone(message), header...))
+		sum, err := g.key.checksum(usageAcceptorSeal, append(slices.Clone(message), header...))
 		if err != nil {
 			return nil, err
 		}
@@ -449,7 +449,7 @@ func (g *Context) MIC(message []byte) ([]byte, error) {
 
 func (g *Context) mic(message []byte) ([]byte, error) {
 	header := tokenHeader(tokMIC, g.sendFlags(), g.seqOut)
-	sum, err := g.key.Checksum(usageInitiatorSign, append(slices.Clone(message), header...))
+	sum, err := g.key.checksum(usageInitiatorSign, append(slices.Clone(message), header...))
 	if err != nil {
 		return nil, err
 	}
@@ -469,7 +469,7 @@ func (g *Context) verify(message, token []byte) error {
 	if err := g.checkHeader(token, tokMIC); err != nil {
 		return err
 	}
-	sum, err := g.key.Checksum(usageAcceptorSign, append(slices.Clone(message), token[:16]...))
+	sum, err := g.key.checksum(usageAcceptorSign, append(slices.Clone(message), token[:16]...))
 	if err != nil {
 		return err
 	}

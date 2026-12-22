@@ -24,27 +24,27 @@ type FromTextOption func(*fromTextOptions)
 // default.
 func Fragment() FromTextOption { return func(o *fromTextOptions) { o.fragment = true } }
 
-// FromFlowed reads the text as format=flowed first (RFC 3676).
-func FromFlowed(delSp bool) FromTextOption {
+// WithFlowed reads the text as format=flowed first (RFC 3676).
+func WithFlowed(delSp bool) FromTextOption {
 	return func(o *fromTextOptions) { o.flowed, o.delSp = true, delSp }
 }
 
 // NoLinks leaves addresses in the text as text.
 func NoLinks() FromTextOption { return func(o *fromTextOptions) { o.noLinks = true } }
 
-// TabWidth sets how many spaces a tab is written as: 4 by default, at most 64.
-func TabWidth(n int) FromTextOption { return func(o *fromTextOptions) { o.tabWidth = n } }
+// WithTabWidth sets how many spaces a tab is written as: 4 by default, at most 64.
+func WithTabWidth(n int) FromTextOption { return func(o *fromTextOptions) { o.tabWidth = n } }
 
-// MaxQuoteDepth sets the deepest nesting of quotations written; deeper quoting
+// WithMaxQuoteDepth sets the deepest nesting of quotations written; deeper quoting
 // is shown at this depth. The default, and the most, is 32.
-func MaxQuoteDepth(n int) FromTextOption { return func(o *fromTextOptions) { o.maxQuote = n } }
+func WithMaxQuoteDepth(n int) FromTextOption { return func(o *fromTextOptions) { o.maxQuote = n } }
 
-// FromTextLimits sets the most bytes of text read and of HTML written, not
-// counting the tags that close what is open when the limit is reached. Zero
-// keeps the defaults of 16 MiB and 64 MiB and a negative value removes the
-// limit.
-func FromTextLimits(maxInput, maxOutput int) FromTextOption {
-	return func(o *fromTextOptions) { o.maxInput, o.maxOutput = maxInput, maxOutput }
+// WithFromTextLimits sets the most bytes of text read (MaxInput) and of HTML
+// written (MaxOutput), not counting the tags that close what is open when the
+// limit is reached. The other fields are not used. Zero keeps the defaults of
+// 16 MiB and 64 MiB and a negative value removes the limit.
+func WithFromTextLimits(l Limits) FromTextOption {
+	return func(o *fromTextOptions) { o.maxInput, o.maxOutput = l.MaxInput, l.MaxOutput }
 }
 
 // Markup is HTML made from text.
@@ -90,7 +90,7 @@ func FromText(text string, opts ...FromTextOption) Markup {
 }
 
 // FromParagraphs writes paragraphs, such as those [ParseFlowed] reads, as
-// [FromText] writes lines. The input limit and [FromFlowed] do not apply.
+// [FromText] writes lines. The input limit and [WithFlowed] do not apply.
 func FromParagraphs(paragraphs []Paragraph, opts ...FromTextOption) Markup {
 	w := newHTMLWriter(opts)
 	for _, p := range paragraphs {

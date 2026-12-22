@@ -253,6 +253,11 @@ type Result struct {
 // IsSMIME reports whether the message has an S/MIME layer.
 func (r *Result) IsSMIME() bool { return len(r.Layers) > 0 }
 
+// Encrypted reports an encryption layer.
+func (r *Result) Encrypted() bool {
+	return slices.ContainsFunc(r.Layers, (*Layer).encrypted)
+}
+
 // Opened reports that there is at least one layer, every layer is OK, none was
 // left unopened and nothing protected sat inside an unprotected multipart. It
 // does not say the message is signed; see [Result.Verify].
@@ -269,7 +274,9 @@ func (r *Result) Opened() bool {
 }
 
 // SignersTrusted reports that the message is opened, has a signature, and every
-// signer is trusted. It does not say a signer is the sender.
+// signer is trusted. Unlike openpgp's Authenticated, which needs one good
+// signature, one signer that is not trusted makes it false. It does not say a
+// signer is the sender.
 func (r *Result) SignersTrusted() bool {
 	if !r.Opened() || len(r.Signers) == 0 {
 		return false

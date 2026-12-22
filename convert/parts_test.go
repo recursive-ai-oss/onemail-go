@@ -81,7 +81,7 @@ func TestStoreItemCalendarAndCheck(t *testing.T) {
 	if _, ok := mapi.Of(it); !ok {
 		t.Fatal("no Outlook message under a store item")
 	}
-	cards, err := display.Cards(it, display.CardCalendar(convert.CalendarOf))
+	cards, err := display.Cards(it, display.WithCardCalendar(convert.CalendarOf))
 	if err != nil || len(cards) != 1 || cards[0].Summary != "Review" {
 		t.Fatalf("cards %+v, %v", cards, err)
 	}

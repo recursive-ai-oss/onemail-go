@@ -7,12 +7,13 @@ import (
 	"io"
 	"math"
 
+	"recursiveai.org/go/onemail/internal/formaterr"
 	"recursiveai.org/go/onemail/item"
 )
 
 // ErrFormat is returned for input that does not start with the TNEF signature
 // and a legacy key.
-var ErrFormat = errors.New("tnef: not a TNEF stream")
+var ErrFormat = formaterr.New("tnef: not a TNEF stream")
 
 const (
 	signature  = 0x223E9F78
@@ -114,15 +115,15 @@ type Document struct {
 	defects    defects
 }
 
-// ReadDocument reads the attributes of data, which is retained. It returns
+// ParseDocument reads the attributes of data, which is retained. It returns
 // [ErrFormat] when data is not TNEF. Of the options it takes [WithLimits] and
 // [WithoutChecksums].
-func ReadDocument(data []byte, opts ...Option) (*Document, error) {
+func ParseDocument(data []byte, opts ...Option) (*Document, error) {
 	cfg := newConfig(opts)
 	return readDocument(source{mem: data}, 0, int64(len(data)), &cfg)
 }
 
-// NewDocument is [ReadDocument] over size bytes of r. Attribute data is read
+// NewDocument is [ParseDocument] over size bytes of r. Attribute data is read
 // from r when asked for.
 func NewDocument(r io.ReaderAt, size int64, opts ...Option) (*Document, error) {
 	cfg := newConfig(opts)

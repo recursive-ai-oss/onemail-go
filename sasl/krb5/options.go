@@ -30,6 +30,9 @@ type Limits struct {
 	MaxReferrals int
 }
 
+// DefaultLimits returns the limits used when none are given.
+func DefaultLimits() Limits { return Limits{}.withDefaults() }
+
 func (l Limits) withDefaults() Limits {
 	set := func(v *int, d int) {
 		switch {

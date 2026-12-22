@@ -24,7 +24,7 @@ func ExampleEditProperties() {
 		}
 	}
 
-	w, err := ndb.CreateFile(name)
+	w, err := ndb.Create(name)
 	check(err)
 	pc := ltp.NewPropertyBuilder(w.Blocks(), nil)
 	check(pc.Set(0x6600, mapi.TypeBinary, item.Bytes([]byte("old"))))

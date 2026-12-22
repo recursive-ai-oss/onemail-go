@@ -36,7 +36,7 @@ var stamped = pst.WithItemOptions(pst.WithTimestamp(time.Unix(1e9, 0)))
 func edit(t *testing.T, data []byte, opts ...pst.EditOption) (*pst.Editor, *disk) {
 	t.Helper()
 	d := &disk{recorded: recorded{data: bytes.Clone(data)}}
-	e, err := pst.EditFile(d, int64(len(data)), opts...)
+	e, err := pst.NewEditor(d, int64(len(data)), opts...)
 	must(t, err)
 	return e, d
 }
@@ -44,7 +44,7 @@ func edit(t *testing.T, data []byte, opts ...pst.EditOption) (*pst.Editor, *disk
 func refusedFor(t *testing.T, data []byte, reason ndb.Reason) *ndb.RefusedError {
 	t.Helper()
 	d := &disk{recorded: recorded{data: bytes.Clone(data)}}
-	_, err := pst.EditFile(d, int64(len(data)))
+	_, err := pst.NewEditor(d, int64(len(data)))
 	var refused *ndb.RefusedError
 	if !errors.As(err, &refused) || !slices.ContainsFunc(refused.Refusals, func(r ndb.Refusal) bool { return r.Reason == reason }) {
 		t.Fatalf("not refused for %s: %v", reason, err)
@@ -193,7 +193,7 @@ func (f *failReads) ReadAt(p []byte, off int64) (int, error) {
 func TestEditCommittedError(t *testing.T) {
 	base := editable(t)
 	run := func(d *disk) (id ndb.NID, err error) {
-		e, _ := pst.EditFile(d, int64(len(d.data)), pst.WithAutoCommit(1))
+		e, _ := pst.NewEditor(d, int64(len(d.data)), pst.WithAutoCommit(1))
 		if e == nil {
 			t.Fatal("no editor")
 		}
@@ -239,7 +239,7 @@ func TestEditCommittedError(t *testing.T) {
 	}
 	// The changes are in, and the store cannot be read again.
 	d := &failReads{disk: &disk{recorded: recorded{data: bytes.Clone(base)}}, after: 4}
-	e, err := pst.EditFile(d, int64(len(base)), pst.WithEditorOptions(ndb.KeepFreedData()))
+	e, err := pst.NewEditor(d, int64(len(base)), pst.WithEditorOptions(ndb.KeepFreedData()))
 	must(t, err)
 	_, err = e.AddMessage(folderByName(t, e, "Inbox"), sample(20, 10))
 	must(t, err)
@@ -328,7 +328,7 @@ func TestEditPanickingStorage(t *testing.T) {
 	for at := 1; at <= 5; at++ {
 		for _, retry := range []bool{false, true} {
 			d := &panicDisk{disk: &disk{recorded: recorded{data: bytes.Clone(base)}}, at: at}
-			e, err := pst.EditFile(d, int64(len(base)))
+			e, err := pst.NewEditor(d, int64(len(base)))
 			must(t, err)
 			_, err = e.AddMessage(folderByName(t, e, "Inbox"), sample(20, 30000))
 			must(t, err)
@@ -363,7 +363,7 @@ func TestEditShortWrite(t *testing.T) {
 	old := snapshot(t, base)
 	var changed string
 	run := func(d *shortDisk) error {
-		e, err := pst.EditFile(d, int64(len(base)), stamped)
+		e, err := pst.NewEditor(d, int64(len(base)), stamped)
 		must(t, err)
 		defer e.Close()
 		if _, err := e.AddMessage(folderByName(t, e, "Inbox"), sample(20, 30000)); err != nil {
@@ -475,7 +475,7 @@ func TestEditRefusesANSIAndOST(t *testing.T) {
 		reason ndb.Reason
 	}{"ansi": {ansi, ndb.ReasonANSI}, "ost": {ost, ndb.ReasonOfflineStore}, "4k ost": {large, ndb.ReasonLargePages}} {
 		d := &disk{recorded: recorded{data: bytes.Clone(c.data)}}
-		_, err := pst.EditFile(d, int64(len(c.data)), pst.WithEditorOptions(ndb.AllowRisks(
+		_, err := pst.NewEditor(d, int64(len(c.data)), pst.WithEditorOptions(ndb.AllowRisks(
 			ndb.RiskHeaderChecksum, ndb.RiskAllocationMaps, ndb.RiskDensityList, ndb.RiskDamage)))
 		var refused *ndb.RefusedError
 		if !errors.As(err, &refused) || !slices.ContainsFunc(refused.Refusals, func(r ndb.Refusal) bool {

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	cl "recursiveai.org/go/onemail/contentline"
+	"recursiveai.org/go/onemail/internal/ascii"
 )
 
 // Component is the typed view of one component: a VCALENDAR, VEVENT, VTODO,
@@ -366,7 +367,7 @@ func (c *Component) Busy() []Busy {
 	for _, p := range c.Properties("FREEBUSY") {
 		b := Busy{Type: "BUSY"}
 		if v, ok := p.Param("FBTYPE"); ok {
-			b.Type = cl.UpperASCII(v)
+			b.Type = ascii.UpperASCII(v)
 		}
 		for _, v := range strings.Split(p.Value(), ",") {
 			if x, ok := cl.ParsePeriod(v, ""); ok {

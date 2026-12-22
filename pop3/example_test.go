@@ -38,7 +38,7 @@ func ExampleClient_Messages() {
 	ctx := context.Background()
 	// NoTLS and insecure authentication only because the example's server is
 	// on this machine.
-	c, err := pop3.Connect(ctx, address, pop3.WithSecurity(pop3.NoTLS), pop3.WithAllowInsecureAuth(),
+	c, err := pop3.Dial(ctx, address, pop3.WithSecurity(pop3.NoTLS), pop3.AllowInsecureAuth(),
 		pop3.WithCredentials(sasl.Credentials{Username: "me", Password: "secret"}))
 	if err != nil {
 		fmt.Println(err)
@@ -77,7 +77,7 @@ func ExampleConn_Multiline() {
 	defer stop()
 
 	ctx := context.Background()
-	c, err := pop3.Dial(ctx, address)
+	c, err := pop3.DialConn(ctx, address)
 	if err != nil {
 		fmt.Println(err)
 		return

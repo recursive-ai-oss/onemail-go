@@ -139,8 +139,8 @@ func (c *Capabilities) Has(keyword string) bool {
 	return ok
 }
 
-// Arguments returns the words after a keyword.
-func (c *Capabilities) Arguments(keyword string) []string {
+// Params returns the words after a keyword.
+func (c *Capabilities) Params(keyword string) []string {
 	if c == nil {
 		return nil
 	}
@@ -160,10 +160,10 @@ func (c *Capabilities) Keywords() []string {
 	return out
 }
 
-// SASL returns the mechanisms of the SASL keyword, in upper case and in the
+// Mechanisms returns the mechanisms of the SASL keyword, in upper case and in the
 // server's order.
-func (c *Capabilities) SASL() []string {
-	out := c.Arguments("SASL")
+func (c *Capabilities) Mechanisms() []string {
+	out := c.Params("SASL")
 	for i := range out {
 		out[i] = upper(out[i])
 	}

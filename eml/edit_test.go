@@ -184,7 +184,7 @@ func FuzzEncoder(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte, step uint8) {
 		for _, enc := range []TransferEncoding{EncodingBase64, EncodingQuotedPrintable, EncodingUUEncode} {
 			var out bytes.Buffer
-			opts := []EncoderOption{}
+			opts := []WriterOption{}
 			if enc == EncodingQuotedPrintable {
 				opts = append(opts, WithBinary())
 			}

@@ -3,8 +3,8 @@
 //
 // An .emlx file is a line holding a byte count, that many bytes of message, and
 // usually an XML property list with the state Mail keeps: flags and dates.
-// [Open] and [NewMessage] read a file and give the message byte for byte;
-// [Write] makes one. [OpenBundle] lists the files of a mailbox directory.
+// [Open] and [NewFile] read a file and give the message byte for byte;
+// [Write] makes one. [OpenStore] lists the files of a mailbox directory.
 // [ParsePlist] and [MarshalPlist] are the property list layer.
 //
 // Reading does not fail on damaged content: what is wrong is an [item.Defect],

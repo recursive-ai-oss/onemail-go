@@ -190,11 +190,11 @@ func encode(img image.Image) ([]byte, error) {
 	return w.b, err
 }
 
-// Document returns the HTML document that [PDF] and [PNG] lay out: the view of
+// HTML returns the HTML document that [PDF] and [PNG] lay out: the view of
 // display.Render with the subject as its title. It is what the sanitiser
 // allowed, so it holds no script; it names remote addresses only if the
 // display options allow remote content. The Result has no pages.
-func Document(it item.Item, opts ...Option) (string, Result, error) {
+func HTML(it item.Item, opts ...Option) (string, Result, error) {
 	o, err := newOptions(opts)
 	if err != nil {
 		return "", Result{}, err

@@ -22,18 +22,20 @@ var (
 	// ErrTLSRequired reports that encryption was required and the connection
 	// could not be encrypted.
 	ErrTLSRequired = wire.ErrTLSRequired
+	// ErrTLS reports a failed handshake or certificate check.
+	ErrTLS = wire.ErrTLS
 	// ErrInsecureAuth reports that a secret would have been sent over an
 	// unencrypted connection. Nothing has been written.
 	ErrInsecureAuth = wire.ErrInsecureAuth
 	// ErrLoginDisabled reports that the server forbids LOGIN and offers no
 	// AUTHENTICATE PLAIN. Nothing has been written.
-	ErrLoginDisabled = errors.New("onemail: the server does not accept a password")
+	ErrLoginDisabled = errors.New("imap: the server does not accept a password")
 	// ErrBusy reports a command started while a Fetch or Idle enumeration of
 	// the same client is open.
-	ErrBusy = errors.New("onemail: another command is in progress")
+	ErrBusy = errors.New("imap: another command is in progress")
 	// ErrNoContent reports that the server sent nothing for the content asked
 	// for: the message or the section is not there.
-	ErrNoContent = errors.New("onemail: the server sent no content")
+	ErrNoContent = errors.New("imap: the server sent no content")
 )
 
 // TLSError reports a failed TLS handshake, certificate verification included.
@@ -65,7 +67,7 @@ func (e *CommandError) Error() string {
 	if name == "" {
 		name = "connecting"
 	}
-	return fmt.Sprintf("onemail: imap %s: %s %s", name, e.Response.Status, e.Response.Text)
+	return fmt.Sprintf("imap: %s: %s %s", name, e.Response.Status, e.Response.Text)
 }
 
 // CapabilityError reports a command that needs a capability the server does
@@ -74,10 +76,20 @@ type CapabilityError struct{ Capability string }
 
 // Error names the capability.
 func (e *CapabilityError) Error() string {
-	return "onemail: the server does not offer " + e.Capability
+	return "imap: the server does not offer " + e.Capability
 }
 
 // Unwrap returns errors.ErrUnsupported.
 func (e *CapabilityError) Unwrap() error { return errors.ErrUnsupported }
 
 func argumentError(why string) error { return fmt.Errorf("%w: %s", ErrArgument, why) }
+
+// clearError refuses a session that would stay unencrypted; it names the option
+// that allows one.
+type clearError string
+
+func (e clearError) Error() string {
+	return "imap: " + string(e) + " (use WithSecurity(imap.StartTLSIfOffered) to allow that)"
+}
+
+func (e clearError) Unwrap() error { return ErrTLSRequired }

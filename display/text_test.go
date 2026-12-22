@@ -23,9 +23,9 @@ func TestText(t *testing.T) {
 		{"pre", "<pre>  a\n\n  b</pre>", "  a\n\n  b", nil},
 		{"links", `<a href="http://www.example.com/">example.com</a> <a href="#x">in</a> <a href="javascript:x()">js</a> ` +
 			`<a href="https://e.example/"><img src=x></a>`, "example.com in js <https://e.example/>", nil},
-		{"footnotes", `<a href="https://e.example/a">a</a>`, "a [1]\n\n[1] https://e.example/a", []TextOption{Links(LinkFootnotes)}},
+		{"footnotes", `<a href="https://e.example/a">a</a>`, "a [1]\n\n[1] https://e.example/a", []TextOption{WithLinkStyle(LinkFootnotes)}},
 		{"images", `<img alt="Logo"><img alt="dot" width=1 height=1>`, "[Logo]", nil},
-		{"width", "<blockquote>aaa bbb ccc</blockquote>", "> aaa\n> bbb\n> ccc", []TextOption{LineWidth(6)}},
+		{"width", "<blockquote>aaa bbb ccc</blockquote>", "> aaa\n> bbb\n> ccc", []TextOption{WithLineWidth(6)}},
 	} {
 		if got := Text(c.html, c.opts...).Text; got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
@@ -65,7 +65,7 @@ func FuzzText(f *testing.F) {
 		if len(html) > 10_000 || len(text) > 10_000 {
 			return
 		}
-		Text(html, LineWidth(int(width)), Links(LinkFootnotes))
+		Text(html, WithLineWidth(int(width)), WithLinkStyle(LinkFootnotes))
 		out := FromText(text, Fragment()).HTML
 		doc, err := onehtml.ParseBytes([]byte(out))
 		if err != nil {

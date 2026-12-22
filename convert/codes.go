@@ -217,8 +217,6 @@ const (
 	CodeTNEFRecipientIgnored item.Code = "tnef-recipient-ignored"
 	// CodeTNEFTrailingCRLFIgnored: a TNEF stream followed by CR LF was unpacked.
 	CodeTNEFTrailingCRLFIgnored item.Code = "tnef-trailing-cr-lf-ignored"
-	// CodeTNEFWriterLimit: a property TNEF cannot carry.
-	CodeTNEFWriterLimit item.Code = "tnef-writer-limit"
 	// CodeTaskCancelledAsDeferred: a cancelled task, stored as deferred.
 	CodeTaskCancelledAsDeferred item.Code = "task-cancelled-as-deferred"
 	// CodeTaskStatusWeakened: a waiting or deferred task, written IN-PROCESS.

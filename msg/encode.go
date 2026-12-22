@@ -89,7 +89,7 @@ func (p *planner) edit(o *mapi.Object, where string) *editor {
 		}
 		id := identityOf(prop, prop.Type())
 		if i, ok := at[id]; ok {
-			p.find(FindingDuplicateProperty, where, prop.Key().String())
+			p.find(CodeDuplicateProperty, where, prop.Key().String())
 			e.props[i] = prop
 			continue
 		}
@@ -123,7 +123,7 @@ func (e *editor) put(q mapi.Property) {
 
 func (e *editor) set(q mapi.Property) {
 	e.put(q)
-	e.p.find(FindingPropertyAdjusted, e.where, q.ID().String())
+	e.p.find(CodePropertyAdjusted, e.where, q.ID().String())
 }
 
 // attach puts the object property of an embedded message or storage in the
@@ -145,7 +145,7 @@ func (e *editor) attach(holds held) {
 				return false
 			}
 			if q.Type() != mapi.TypeObject {
-				e.p.find(FindingAttachmentDataDropped, e.where, q.ID().String())
+				e.p.find(CodeAttachmentDataDropped, e.where, q.ID().String())
 			}
 			return true
 		})
@@ -222,7 +222,7 @@ func (e *editor) convert(from mapi.PropType) error {
 		}
 		target := t&mapi.TypeMulti | to
 		if there[identityOf(q, target)] {
-			e.p.find(FindingDuplicateProperty, e.where, q.Key().String())
+			e.p.find(CodeDuplicateProperty, e.where, q.Key().String())
 			continue
 		}
 		if q.Count() > e.p.limits.MaxValues {
@@ -238,7 +238,7 @@ func (e *editor) convert(from mapi.PropType) error {
 				return err
 			}
 			if n > e.p.limits.MaxValueBytes {
-				e.p.find(FindingValueTooLarge, e.where, q.Key().String())
+				e.p.find(CodeValueTooLarge, e.where, q.Key().String())
 				continue
 			}
 			b, err := q.BytesAt(i)
@@ -261,9 +261,9 @@ func (e *editor) convert(from mapi.PropType) error {
 			}
 		}
 		if lost > 0 {
-			e.p.find(FindingStringNotRepresentable, e.where, q.Key().String())
+			e.p.find(CodeStringNotRepresentable, e.where, q.Key().String())
 		}
-		e.p.find(FindingStringConverted, e.where, q.Key().String())
+		e.p.find(CodeStringConverted, e.where, q.Key().String())
 		out = append(out, with(q, target, values))
 	}
 	e.props = out
@@ -387,7 +387,7 @@ func (p *planner) prepare(o *mapi.Object, kind objectKind, index int, where stri
 // object writes the properties of one object to its storage.
 func (p *planner) object(t target, header []byte, props []mapi.Property, holds held, where string) error {
 	if len(props) > p.limits.MaxProperties {
-		p.find(FindingTooManyProperties, where, "")
+		p.find(CodeTooManyProperties, where, "")
 		return nil
 	}
 	entries := slices.Grow(header, entrySize*len(props))
@@ -406,7 +406,7 @@ func (p *planner) object(t target, header []byte, props []mapi.Property, holds h
 			i, ok := p.names[*q.Name]
 			if !ok {
 				if len(p.order) >= p.limits.MaxNamed {
-					p.find(FindingTooManyNamed, where, q.Key().String())
+					p.find(CodeTooManyNamed, where, q.Key().String())
 					continue
 				}
 				i = len(p.order)
@@ -415,7 +415,7 @@ func (p *planner) object(t target, header []byte, props []mapi.Property, holds h
 			}
 			id = mapi.ID(0x8000 + i)
 		case id.Named():
-			p.find(FindingNamedUnmapped, where, id.String())
+			p.find(CodeNamedUnmapped, where, id.String())
 			continue
 		}
 		property := q.Key().String()
@@ -468,12 +468,12 @@ func (p *planner) object(t target, header []byte, props []mapi.Property, holds h
 				return err
 			}
 			if len(b) != inlineSize(pt) {
-				p.find(FindingFixedValueResized, where, property)
+				p.find(CodeFixedValueResized, where, property)
 			}
 			copy(entry[8:8+inlineSize(pt)], b)
 		case multiple(pt):
 			if q.Count() > p.limits.MaxValues {
-				p.find(FindingTooManyValues, where, property)
+				p.find(CodeTooManyValues, where, property)
 				continue
 			}
 			n, err := p.multi(t, q, tag, where)
@@ -491,11 +491,11 @@ func (p *planner) object(t target, header []byte, props []mapi.Property, holds h
 				return err
 			}
 			if n == 0 && pt.IsString() && !p.keepEmpty && !p.stored() {
-				p.find(FindingEmptyStringDropped, where, property)
+				p.find(CodeEmptyStringDropped, where, property)
 				continue
 			}
 			if pt == mapi.TypeUnicode && n%2 != 0 {
-				p.find(FindingOddStringLength, where, property)
+				p.find(CodeOddStringLength, where, property)
 			}
 			p.size(n, where, property)
 			size(n + int64(terminator(pt)))
@@ -522,7 +522,7 @@ func (p *planner) multi(t target, q mapi.Property, tag uint32, where string) (in
 				return 0, err
 			}
 			if len(b) != width {
-				p.find(FindingFixedValueResized, where, property)
+				p.find(CodeFixedValueResized, where, property)
 				b = append(make([]byte, 0, width), b[:min(len(b), width)]...)[:width]
 			}
 			p.size(int64(width), where, property)

@@ -199,7 +199,7 @@ func TestRecoverDeleted(t *testing.T) {
 		if keep {
 			opts = append(opts, pst.WithEditorOptions(ndb.KeepFreedData()))
 		}
-		e, err := pst.EditFile(readWrite{file}, int64(len(file.data)), opts...)
+		e, err := pst.NewEditor(readWrite{file}, int64(len(file.data)), opts...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -260,7 +260,7 @@ func TestRepairRefusesSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.Close()
-	r, err := pst.Recover(name)
+	r, err := pst.OpenRecovery(name)
 	if err != nil {
 		t.Fatal(err)
 	}

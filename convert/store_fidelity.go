@@ -7,6 +7,7 @@ import (
 	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/msg"
 	"recursiveai.org/go/onemail/pst"
+	"recursiveai.org/go/onemail/tnef"
 )
 
 // SourceFamily is a kind of source item, for [Fidelity].
@@ -57,7 +58,7 @@ func (l FidelityLevel) String() string {
 // target by [Store].
 type FidelityCell struct {
 	Source SourceFamily
-	Target Target
+	Target item.Format
 	// Content is headers, addresses, bodies and attachments, or an
 	// appointment's or contact's fields; Properties what only the source's own
 	// format holds; Flags the read and reply state and keywords; Folders the
@@ -76,7 +77,7 @@ func FidelityMatrix() []FidelityCell {
 	var out []FidelityCell
 	for _, s := range []SourceFamily{SourceMIME, SourceOutlookMail, SourceOutlookCalendar, SourceOutlookContact,
 		SourceOLMMail, SourceOLMCalendar, SourceOLMContact, SourceOLMOther, SourceCalendarFile, SourceCardFile} {
-		for _, t := range Targets() {
+		for _, t := range targets {
 			cell, _ := Fidelity(s, t)
 			out = append(out, cell)
 		}
@@ -93,7 +94,7 @@ var (
 	codesToMIME = []item.Code{CodeAttachmentByReference, CodeAttachmentWithoutData, CodeBodyLineBreaksNormalized,
 		CodeCompositeTypeOnFlatData, CodeEmbeddedMessageTooDeep, CodeHTMLFromRTF, CodeInvalidMediaType,
 		CodeMessageClassNotCarried, CodeNoInternetMapping, CodeRTFCarriedAsTextRTF, CodeRTFRedundant,
-		CodeRTFUndecodable, CodeTextFromRTF, CodeTNEFPlainTextNotRendered, CodeTNEFWriterLimit,
+		CodeRTFUndecodable, CodeTextFromRTF, CodeTNEFPlainTextNotRendered, tnef.CodeWriterLimit,
 		CodeAddressSpellingFromTransportHeader, CodeAddressUnresolved, CodeBccNotWritten, CodeDateFromDeliveryTime,
 		CodeDateSubSecondDropped, CodeDefaultValueNotWritten, CodeExchangeAddressWrittenAsSMTP, CodeKeywordSplit,
 		CodeReplyToUnresolved, CodeSubjectPrefixMarkerRemoved, CodeTransportHeaderLineSkipped,
@@ -111,13 +112,13 @@ var (
 		CodeDateOnlyZone, CodeEndZoneIgnored, CodeFloatingTime, CodeMemberName, CodeMemberNotCarried,
 		CodeMessageClassNotCarried, CodeMissingTime, CodeOrganizerWithoutSMTPAddress, CodeRecurrenceKind,
 		CodeRelativeRecurrence, CodeUIDSynthesized, CodeUnmapped, CodeValueOutOfRange}
-	codesMSG = []item.Code{msg.FindingTooManyProperties, msg.FindingTooManyRecipients,
-		msg.FindingTooManyAttachments, msg.FindingTooManyNamed, msg.FindingTooManyValues, msg.FindingTooManyEntries,
-		msg.FindingValueTooLarge, msg.FindingTotalTooLarge, msg.FindingEmbeddingTooDeep,
-		msg.FindingUnsupportedCodePage, msg.FindingDuplicateProperty, msg.FindingEmptyStringDropped,
-		msg.FindingStringConverted, msg.FindingStringNotRepresentable, msg.FindingPropertyAdjusted,
-		msg.FindingNamedUnmapped, msg.FindingFixedValueResized, msg.FindingOddStringLength,
-		msg.FindingAttachmentDataDropped, msg.FindingStorageEntryDropped}
+	codesMSG = []item.Code{msg.CodeTooManyProperties, msg.CodeTooManyRecipients,
+		msg.CodeTooManyAttachments, msg.CodeTooManyNamed, msg.CodeTooManyValues, msg.CodeTooManyEntries,
+		msg.CodeValueTooLarge, msg.CodeTotalTooLarge, msg.CodeEmbeddingTooDeep,
+		msg.CodeUnsupportedCodePage, msg.CodeDuplicateProperty, msg.CodeEmptyStringDropped,
+		msg.CodeStringConverted, msg.CodeStringNotRepresentable, msg.CodePropertyAdjusted,
+		msg.CodeNamedUnmapped, msg.CodeFixedValueResized, msg.CodeOddStringLength,
+		msg.CodeAttachmentDataDropped, msg.CodeStorageEntryDropped}
 	formCodes = []item.Code{cl.LossFolding, cl.LossNameCase, cl.LossItemOrder, cl.LossLineNotCarried, cl.LossRedundantValueParameter, cl.LossDuplicateParameterMerged, cl.LossCharsetRemoved, cl.LossTransferEncodingRemoved, cl.LossBareParameterAsType, cl.LossInlineBinaryAsDataURI, cl.LossValueNotRepresentable, cl.LossStructuredPadded, cl.LossExtraComponentsDropped, cl.LossVersionNotCarried, cl.LossGroupNotCarried, cl.LossComponentNotCarried, cl.LossPropertyNotCarried, cl.LossParameterNotCarried, cl.LossTypeNameNotCarried, cl.LossInvalidXMLCharacter, cl.LossVersionSpecificForm, cl.LossAmbiguousValueType}
 	codesPST  = []item.Code{pst.DefectPropertyAdded, pst.DefectPropertyAdjusted, pst.DefectDuplicateProperty,
 		pst.DefectNamedPropertyUnmapped, pst.DefectNamedPropertyLimit, pst.DefectUnsupportedType,
@@ -126,8 +127,8 @@ var (
 
 // Fidelity says what survives when items of a family are written to a target.
 // ok is false for a family or target that does not exist.
-func Fidelity(source SourceFamily, to Target) (cell FidelityCell, ok bool) {
-	if !slices.Contains(Targets(), to) {
+func Fidelity(source SourceFamily, to item.Format) (cell FidelityCell, ok bool) {
+	if !slices.Contains(targets, to) {
 		return cell, false
 	}
 	cell = FidelityCell{Source: source, Target: to}
@@ -165,13 +166,13 @@ func Fidelity(source SourceFamily, to Target) (cell FidelityCell, ok bool) {
 	switch {
 	case class == classOther:
 		return skip(SkipNotMail, "categories and the like are not mail")
-	case to.calendar() && class != classCalendar:
+	case calendarForm(to) && class != classCalendar:
 		return skip(SkipNotCalendarItem, "the target holds appointments and tasks")
-	case to.card() && class != classContact:
+	case cardForm(to) && class != classContact:
 		return skip(SkipNotContactItem, "the target holds contacts")
-	case !to.mailStore() && !to.calendar() && !to.card() && file:
+	case !mailStore(to) && !calendarForm(to) && !cardForm(to) && file:
 		return skip(SkipNotMail, "a calendar or card file is not an Outlook item here; convert it with FromICalendar or FromVCard")
-	case !to.mailStore() && !to.calendar() && !to.card() && olm && (class != classMessage || to == TargetTNEF):
+	case !mailStore(to) && !calendarForm(to) && !cardForm(to) && olm && (class != classMessage || to == item.FormatTNEF):
 		return skip(SkipNotMAPIConvertible, "the record has no Outlook form here")
 	}
 	properties := FidelityNone
@@ -192,26 +193,26 @@ func Fidelity(source SourceFamily, to Target) (cell FidelityCell, ok bool) {
 			add(codesToVCard)
 		case olm:
 			add(codesFromOLM)
-		case to.mailStore() || to == TargetICS || to == TargetVCard:
+		case mailStore(to) || to == item.FormatICS || to == item.FormatVCard:
 			content, note = FidelityExact, "the file's own bytes"
 		}
-		if to == TargetJCal || to == TargetJCard || to == TargetXCal || to == TargetXCard {
+		if to == item.FormatJCal || to == item.FormatJCard || to == item.FormatXCal || to == item.FormatXCard {
 			content = FidelityApproximated
 			add(formCodes)
 		}
 		switch {
-		case to == TargetMSG || to == TargetPST || to == TargetTNEF:
+		case to == item.FormatMSG || to == item.FormatPST || to == item.FormatTNEF:
 			properties, content, note = FidelityNone, FidelityExact, "every property as it is"
 			if outlook {
 				properties = FidelityExact
 			}
 			codes = []item.Code{CodeFolderNameChanged, CodeLimitExceeded}
-			add(codesMSG, codesPST, []item.Code{CodeTNEFWriterLimit})
+			add(codesMSG, codesPST, []item.Code{tnef.CodeWriterLimit})
 			set(content, properties, FidelityExact, folderLevel(to), note)
 		default:
 			set(content, properties, FidelityNone, FidelityDerived, note)
 		}
-	case to.mailStore():
+	case mailStore(to):
 		content, note := FidelityExact, "the message's own bytes"
 		switch {
 		case outlook:
@@ -223,18 +224,18 @@ func Fidelity(source SourceFamily, to Target) (cell FidelityCell, ok bool) {
 		}
 		flags := FidelityDerived
 		switch to {
-		case TargetEML:
+		case item.FormatEML:
 			flags = FidelityLost
 			add([]item.Code{CodeFlagsNotCarried, CodeKeywordsNotCarried})
-		case TargetMbox:
+		case item.FormatMbox:
 			add([]item.Code{CodeFlagsWrittenAsHeader, CodeFlagsNotCarried, CodeKeywordsNormalized, CodeFolderFlattened,
 				CodeEnvelopeDateUnknown, CodeFinalLineEndingAdded})
-		case TargetMaildir:
+		case item.FormatMaildir:
 			if !outlook {
 				flags = FidelityExact
 			}
 			add([]item.Code{CodeKeywordsNormalized, CodeKeywordsNotCarried})
-		case TargetAppleMail:
+		case item.FormatEMLX:
 			add([]item.Code{CodeKeywordsNotCarried})
 		}
 		set(content, properties, flags, FidelityDerived, note)
@@ -243,10 +244,10 @@ func Fidelity(source SourceFamily, to Target) (cell FidelityCell, ok bool) {
 		content, note := FidelityApproximated, "converted to an Outlook item by the rules of MS-OXCMAIL"
 		add(codesMSG)
 		switch to {
-		case TargetPST:
+		case item.FormatPST:
 			add(codesPST)
-		case TargetTNEF:
-			add([]item.Code{CodeTNEFWriterLimit})
+		case item.FormatTNEF:
+			add([]item.Code{tnef.CodeWriterLimit})
 		}
 		if outlook {
 			content, properties, flags, note = FidelityExact, FidelityExact, FidelityExact, "every property as it is"
@@ -263,8 +264,8 @@ func Fidelity(source SourceFamily, to Target) (cell FidelityCell, ok bool) {
 	return cell, true
 }
 
-func folderLevel(to Target) FidelityLevel {
-	if to == TargetPST {
+func folderLevel(to item.Format) FidelityLevel {
+	if to == item.FormatPST {
 		return FidelityExact
 	}
 	return FidelityDerived

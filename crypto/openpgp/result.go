@@ -282,7 +282,9 @@ func (r *Result) Opened() bool {
 }
 
 // Authenticated reports that the message is opened and has a valid signature by
-// a certificate the caller gave over what the content says: a signature made
+// a certificate the caller gave over what the content says. Unlike smime's
+// SignersTrusted, which asks it of every signer, any one such signature will
+// do. A signature made
 // over encrypted data does not show that its signer could read it, and does not
 // count. It does not say who the sender is.
 func (r *Result) Authenticated() bool {
@@ -310,9 +312,6 @@ func (r *Result) markOverEncrypted() {
 		inside = inside || l.Protection != pgp.NotEncrypted
 	}
 }
-
-// SenderAuthenticated reports that [Result.Verify] succeeds.
-func (r *Result) SenderAuthenticated() bool { return r.Verify() == nil }
 
 // HeadersProtected reports that the message is authenticated and its signed
 // content repeats header fields, which [Result.Message] then shows.

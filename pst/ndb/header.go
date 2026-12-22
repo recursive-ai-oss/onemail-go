@@ -2,15 +2,15 @@ package ndb
 
 import (
 	"encoding/binary"
-	"errors"
 
+	"recursiveai.org/go/onemail/internal/formaterr"
 	"recursiveai.org/go/onemail/item"
 )
 
 var le = binary.LittleEndian
 
 // ErrFormat is returned for input that has no usable PST or OST header.
-var ErrFormat = errors.New("pst: not a PST or OST file")
+var ErrFormat = formaterr.New("pst: not a PST or OST file")
 
 // Client magic values: what kind of store a file is.
 const (

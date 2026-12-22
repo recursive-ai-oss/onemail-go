@@ -20,8 +20,8 @@ const (
 	// TLS encrypts from the first byte (RFC 8314). Port 465.
 	TLS
 	// StartTLSIfOffered uses STARTTLS when the server announces it and goes on
-	// unencrypted when not. Someone on the path can remove the announcement:
-	// use it on trusted networks only. Port 587.
+	// unencrypted when not. Whoever controls the network can switch it off, by
+	// removing the announcement: use it on trusted networks only. Port 587.
 	StartTLSIfOffered
 	// NoTLS never encrypts. Port 25.
 	NoTLS
@@ -30,12 +30,17 @@ const (
 // Limits bounds what a server can make the client read. A zero field keeps the
 // default; a negative one removes the limit.
 type Limits struct {
-	// Line is the longest reply line, without its line end. Default 1 MiB.
-	Line int
-	// Response is the largest reply in bytes. Default 64 MiB.
-	Response int
-	// ReplyLines is the most lines of one reply. Default 1,000.
-	ReplyLines int
+	// MaxLine is the longest reply line, without its line end. Default 1 MiB.
+	MaxLine int
+	// MaxResponse is the largest reply in bytes. Default 64 MiB.
+	MaxResponse int
+	// MaxReplyLines is the most lines of one reply. Default 1,000.
+	MaxReplyLines int
+}
+
+// DefaultLimits returns the limits used when none are given.
+func DefaultLimits() Limits {
+	return Limits{MaxLine: 1 << 20, MaxResponse: DefaultMaxResponse, MaxReplyLines: 1000}
 }
 
 // What applies when no option or [Limits] field says otherwise.
@@ -46,7 +51,7 @@ const (
 	DefaultReadTimeout = wire.DefaultReadTimeout // 2 minutes
 	// DefaultWriteTimeout bounds each write; see [WithWriteTimeout].
 	DefaultWriteTimeout = wire.DefaultWriteTimeout // 2 minutes
-	// DefaultMaxResponse is [Limits.Response].
+	// DefaultMaxResponse is [Limits.MaxResponse].
 	DefaultMaxResponse = wire.DefaultMaxResponse // 64 MiB
 )
 
@@ -70,7 +75,7 @@ type config struct {
 
 // Option configures a Conn or a Client. Options about sending and
 // authentication do not affect a Conn's own commands, except
-// [WithAllowInsecureAuth].
+// [AllowInsecureAuth].
 type Option func(*config)
 
 func newConfig(opts []Option) *config {
@@ -128,7 +133,7 @@ func TextTrace(w io.Writer, maxLine int) func(sent bool, data []byte) {
 // WithLimits sets the reading limits.
 func WithLimits(l Limits) Option {
 	return func(c *config) {
-		c.wire.Limits = wire.Limits{Line: l.Line, Response: l.Response, ReplyLines: l.ReplyLines}
+		c.wire.Limits = wire.Limits{Line: l.MaxLine, Response: l.MaxResponse, ReplyLines: l.MaxReplyLines}
 	}
 }
 
@@ -145,9 +150,9 @@ func WithCredentials(cred sasl.Credentials) Option {
 // to connections made at the same time.
 func WithMechanisms(m ...sasl.Mechanism) Option { return func(c *config) { c.mechanisms = m } }
 
-// WithAllowInsecureAuth lets passwords and tokens go over an unencrypted
+// AllowInsecureAuth lets passwords and tokens go over an unencrypted
 // connection.
-func WithAllowInsecureAuth() Option { return func(c *config) { c.allowInsecure = true } }
+func AllowInsecureAuth() Option { return func(c *config) { c.allowInsecure = true } }
 
 // WithLocalName sets the name a Client gives in EHLO. The default is
 // "localhost"; give the machine's public name to servers that check it.

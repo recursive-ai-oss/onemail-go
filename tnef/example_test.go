@@ -64,15 +64,15 @@ func ExampleWrite() {
 	}
 	fmt.Println(tnef.Detect(b.Bytes()))
 	for _, l := range losses {
-		fmt.Println(l)
+		fmt.Printf("%s: %s\n", l.Name, l.Reason)
 	}
 	// Output:
 	// true
 	// 0x6037: TNEF cannot carry the type server-id
 }
 
-func ExampleReadDocument() {
-	d, err := tnef.ReadDocument(sample())
+func ExampleParseDocument() {
+	d, err := tnef.ParseDocument(sample())
 	if err != nil {
 		log.Fatal(err)
 	}

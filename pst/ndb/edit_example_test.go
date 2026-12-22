@@ -12,7 +12,7 @@ func ExampleOpenEditor() {
 	dir, _ := os.MkdirTemp("", "ndb")
 	defer os.RemoveAll(dir)
 	name := filepath.Join(dir, "a.pst")
-	w, err := ndb.CreateFile(name)
+	w, err := ndb.Create(name)
 	if err != nil {
 		fmt.Println(err)
 		return

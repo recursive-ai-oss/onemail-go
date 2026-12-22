@@ -27,6 +27,9 @@ type Writer struct {
 	closed bool
 	stack  []*openEntity
 	err    error
+
+	// binary and unbroken configure [NewEncoder] only.
+	binary, unbroken bool
 }
 
 // openEntity is an entity started by BeginEntity.
@@ -53,9 +56,11 @@ func WithBoundaries(next func() string) WriterOption {
 }
 
 // WithNewLine sets the line ending of the header blocks, boundary lines and
-// encoded content the Writer generates: "\r\n", the default, or "\n".
+// encoded content the Writer generates: "\r\n", the default, or "\n". For
+// [NewEncoder] "" asks for unbroken base64; a Writer ignores it.
 func WithNewLine(eol string) WriterOption {
 	return func(w *Writer) {
+		w.unbroken = eol == ""
 		if eol == "\n" || eol == "\r\n" {
 			w.eol = eol
 		}

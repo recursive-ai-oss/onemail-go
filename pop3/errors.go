@@ -36,6 +36,9 @@ var (
 	ErrUnsupported = errors.New("pop3: the server lacks a required feature")
 )
 
+// TLSError reports a failed TLS handshake, certificate verification included.
+type TLSError = wire.TLSError
+
 // ResponseError is a refusal by the server.
 type ResponseError struct {
 	// Kind is ErrGreeting, ErrAuth, ErrCommand or ErrTLSRequired.
@@ -61,8 +64,14 @@ type FeatureError struct {
 	Feature string
 }
 
-// Error names the feature.
-func (e *FeatureError) Error() string { return "pop3: the server does not offer " + e.Feature }
+// Error names the feature; for STLS it names the option that allows an
+// unencrypted session.
+func (e *FeatureError) Error() string {
+	if e.Feature == "STLS" {
+		return "pop3: server offers no encryption (use WithSecurity(pop3.StartTLSIfOffered) to allow that)"
+	}
+	return "pop3: the server does not offer " + e.Feature
+}
 
 // Is matches ErrUnsupported, and ErrTLSRequired for STLS.
 func (e *FeatureError) Is(target error) bool {

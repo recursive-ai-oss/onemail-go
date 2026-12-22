@@ -77,7 +77,7 @@ func TestStringToKeySHA1(t *testing.T) {
 		}
 		want(t, "PBKDF2", p, c.pbkdf)
 		for typ, hexWant := range map[EncryptionType]string{AES128SHA1: c.key128, AES256SHA1: c.key256} {
-			k, err := StringToKey(typ, c.password, c.salt, c.iterations)
+			k, err := stringToKey(typ, c.password, c.salt, c.iterations)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -142,7 +142,7 @@ func TestRFC8009(t *testing.T) {
 				{"B80D3251C1F6471494256FFE712D0B9A", "4ED7B37C2BCAC8F74F23C1CF07E62BC7B75FB3F637B9F559C7F664F69EAB7B6092237526EA0D1F61CB20D69D10F2"},
 			}},
 	} {
-		k, err := StringToKey(c.typ, "password", salt, 0)
+		k, err := stringToKey(c.typ, "password", salt, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -157,7 +157,7 @@ func TestRFC8009(t *testing.T) {
 			want(t, "derived key", derived, hexWant)
 		}
 		text := unhex("000102030405060708090A0B0C0D0E0F1011121314")
-		sum, err := base.Checksum(2, text)
+		sum, err := base.checksum(2, text)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -171,7 +171,7 @@ func TestRFC8009(t *testing.T) {
 				t.Fatal(err)
 			}
 			want(t, "ciphertext", sealed, c.sealed[i][1])
-			plain, err := base.Decrypt(2, unhex(c.sealed[i][1]))
+			plain, err := base.decrypt(2, unhex(c.sealed[i][1]))
 			if err != nil || !bytes.Equal(plain, text[:n]) {
 				t.Errorf("decrypt = %x, %v", plain, err)
 			}
@@ -186,26 +186,26 @@ func TestDecryptRefuses(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sealed, err := k.Encrypt(5, []byte("a message longer than one block"))
+		sealed, err := k.encryptRandom(5, []byte("a message longer than one block"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		for i := range sealed {
 			altered := bytes.Clone(sealed)
 			altered[i] ^= 1
-			if _, err := k.Decrypt(5, altered); !errors.Is(err, ErrIntegrity) {
+			if _, err := k.decrypt(5, altered); !errors.Is(err, ErrIntegrity) {
 				t.Fatalf("%s: byte %d altered: %v", typ, i, err)
 			}
 		}
 		other, _ := randomKey(typ)
-		for _, err := range []error{second(k.Decrypt(6, sealed)), second(other.Decrypt(5, sealed)), second(k.Decrypt(5, sealed[:20]))} {
+		for _, err := range []error{second(k.decrypt(6, sealed)), second(other.decrypt(5, sealed)), second(k.decrypt(5, sealed[:20]))} {
 			if !errors.Is(err, ErrIntegrity) {
 				t.Errorf("%s: %v", typ, err)
 			}
 		}
 	}
 	for _, typ := range []EncryptionType{1, 3, 16, 23} {
-		if _, err := StringToKey(typ, "p", "s", 0); !errors.Is(err, ErrEncryptionType) || !strings.Contains(err.Error(), typ.String()) {
+		if _, err := stringToKey(typ, "p", "s", 0); !errors.Is(err, ErrEncryptionType) || !strings.Contains(err.Error(), typ.String()) {
 			t.Errorf("type %d: %v", typ, err)
 		}
 	}

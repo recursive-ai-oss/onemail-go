@@ -56,9 +56,9 @@ func TestTLSState(t *testing.T) {
 				io.Copy(io.Discard, c)
 			}
 		}()
-		opts := []imap.Option{imap.WithStartTLS(imap.StartTLSDisabled)}
+		opts := []imap.Option{imap.WithSecurity(imap.NoTLS)}
 		if encrypted {
-			opts = []imap.Option{imap.WithImplicitTLS(), imap.WithTLSConfig(&tls.Config{RootCAs: roots, ServerName: "localhost"})}
+			opts = []imap.Option{imap.WithSecurity(imap.TLS), imap.WithTLSConfig(&tls.Config{RootCAs: roots, ServerName: "localhost"})}
 		}
 		c, err := imap.Dial(context.Background(), l.Addr().String(), opts...)
 		if err != nil {

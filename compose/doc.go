@@ -2,8 +2,8 @@
 // any [item.Item]: a MIME message, an Outlook message or a stored record.
 //
 // [Reply], [ReplyAll] and [Forward] return a new [eml.Message]. Nothing is sent
-// and the original is not changed. [New] builds a new message from the plain
-// fields of an [eml.Draft].
+// and the original is not changed. A new message is made with the Message
+// method of an [eml.Draft].
 //
 // Attachments of the original are not copied: the new message reads them from
 // the original when it is written, so write it while the original's source is

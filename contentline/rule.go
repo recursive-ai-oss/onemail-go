@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"recursiveai.org/go/onemail/internal/ascii"
 )
 
 // Frequency is the FREQ part of a recurrence rule, from the finest.
@@ -33,8 +35,8 @@ func (f Frequency) String() string {
 
 var dayNames = [...]string{"SU", "MO", "TU", "WE", "TH", "FR", "SA"}
 
-// DayName returns the two-letter name a rule uses for a weekday.
-func DayName(d time.Weekday) string { return dayNames[((int(d)%7)+7)%7] }
+// dayName returns the two-letter name a rule uses for a weekday.
+func dayName(d time.Weekday) string { return dayNames[((int(d)%7)+7)%7] }
 
 func parseDay(s string) (time.Weekday, bool) {
 	for i, n := range dayNames {
@@ -121,10 +123,10 @@ func ParseRule(text, tzid string) (Rule, bool) {
 		if !ok {
 			return Rule{}, false
 		}
-		key := UpperASCII(name)
+		key := ascii.UpperASCII(name)
 		switch key {
 		case "FREQ":
-			i := slices.Index(frequencyNames[:], UpperASCII(value))
+			i := slices.Index(frequencyNames[:], ascii.UpperASCII(value))
 			ok = i > 0
 			r.Freq = Frequency(max(i, 0))
 		case "INTERVAL", "COUNT":
@@ -229,7 +231,7 @@ func (r Rule) String() string {
 		if d.Ordinal != 0 {
 			b.WriteString(strconv.Itoa(d.Ordinal))
 		}
-		b.WriteString(DayName(d.Day))
+		b.WriteString(dayName(d.Day))
 	}
 	list("BYMONTHDAY", r.ByMonthDay)
 	list("BYYEARDAY", r.ByYearDay)
@@ -237,7 +239,7 @@ func (r Rule) String() string {
 	list("BYMONTH", r.ByMonth)
 	list("BYSETPOS", r.BySetPos)
 	if r.HasWeekStart {
-		b.WriteString(";WKST=" + DayName(r.WeekStart))
+		b.WriteString(";WKST=" + dayName(r.WeekStart))
 	}
 	if r.Skip != "" {
 		b.WriteString(";SKIP=" + r.Skip)

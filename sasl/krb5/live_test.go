@@ -94,12 +94,12 @@ func signIn(t *testing.T, client *krb5.Client, enctype krb5.EncryptionType) {
 					if env == "SMTPS" {
 						security = smtp.TLS
 					}
-					c, err := smtp.Connect(ctx, address, smtp.WithSecurity(security), smtp.WithDialer(dial), smtp.WithTLSConfig(livetest.TLS(t)))
+					c, err := smtp.Dial(ctx, address, smtp.WithSecurity(security), smtp.WithDialer(dial), smtp.WithTLSConfig(livetest.TLS(t)))
 					if err != nil {
 						t.Fatal(err)
 					}
 					defer c.Close()
-					if _, err := c.Conn().Auth(ctx, use("smtp", c.Capabilities().Auth())); err != nil {
+					if _, err := c.Conn().Authenticate(ctx, use("smtp", c.Capabilities().Mechanisms())); err != nil {
 						t.Fatal(err)
 					}
 					id := livetest.ID()
@@ -107,9 +107,9 @@ func signIn(t *testing.T, client *krb5.Client, enctype krb5.EncryptionType) {
 						t.Fatalf("send: %v", err)
 					}
 				case "IMAP", "IMAPS":
-					mode := imap.WithStartTLS(imap.StartTLSRequired)
+					mode := imap.WithSecurity(imap.StartTLS)
 					if env == "IMAPS" {
-						mode = imap.WithImplicitTLS()
+						mode = imap.WithSecurity(imap.TLS)
 					}
 					c, err := imap.Dial(ctx, address, mode, imap.WithDialer(dial), imap.WithTLSConfig(livetest.TLS(t)))
 					if err != nil {
@@ -127,12 +127,12 @@ func signIn(t *testing.T, client *krb5.Client, enctype krb5.EncryptionType) {
 					if env == "POP3S" {
 						security = pop3.TLS
 					}
-					c, err := pop3.Connect(ctx, address, pop3.WithSecurity(security), pop3.WithDialer(dial), pop3.WithTLSConfig(livetest.TLS(t)))
+					c, err := pop3.Dial(ctx, address, pop3.WithSecurity(security), pop3.WithDialer(dial), pop3.WithTLSConfig(livetest.TLS(t)))
 					if err != nil {
 						t.Fatal(err)
 					}
 					defer c.Close()
-					if err := c.Authenticate(ctx, use("pop", c.Capabilities().SASL())); err != nil {
+					if err := c.Authenticate(ctx, use("pop", c.Capabilities().Mechanisms())); err != nil {
 						t.Fatal(err)
 					}
 					if _, _, err := c.Stat(ctx); err != nil {

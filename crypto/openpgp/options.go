@@ -38,6 +38,13 @@ type Limits struct {
 	MaxPacketBytes int
 }
 
+// DefaultLimits returns the limits used when none are given.
+func DefaultLimits() Limits {
+	return Limits{MaxDepth: defaultDepth, MaxContentBytes: defaultContent, MaxInlineBytes: defaultInline,
+		MaxArmoredBytes: defaultContent, MaxSigners: 64, MaxRecipients: 1024, MaxPackets: 1 << 20,
+		MaxPacketBytes: 16 << 20}
+}
+
 const (
 	defaultDepth   = 8
 	hardDepth      = 64

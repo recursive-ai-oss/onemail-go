@@ -206,7 +206,7 @@ func cfbOptions(ctx context.Context, c config) []cfb.ReaderOption {
 		cfb.WithMaxDirectoryEntries(1 << 21),
 	}
 	if c.recovery {
-		opts = append(opts, cfb.WithRecovery(), cfb.WithMaxRecoveryBytes(c.maxRecovery))
+		opts = append(opts, cfb.WithRecovery(), cfb.WithMaxRecoveryBytes(c.limits.MaxRecoveryBytes))
 	}
 	return opts
 }

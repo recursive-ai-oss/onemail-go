@@ -239,9 +239,9 @@ func FuzzFile(f *testing.F) {
 		if !bytes.Equal(copied.Bytes(), data) {
 			t.Fatalf("copy: %q of %q", copied.Bytes(), data)
 		}
-		if _, err := mbox.Detect(bytes.NewReader(data), int64(len(data))); err != nil {
+		if _, err := mbox.DetectVariant(bytes.NewReader(data), int64(len(data))); err != nil {
 			t.Fatal(err)
 		}
-		mbox.Sniff(data)
+		mbox.Detect(data)
 	})
 }

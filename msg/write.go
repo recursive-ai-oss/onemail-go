@@ -25,12 +25,12 @@ import (
 // The findings say what was changed or left out. A model that cannot be
 // written gives a [*WriteError] before the first byte; other errors are those
 // of reading m or writing to w.
-func Write(w io.Writer, m *mapi.Message, opts ...WriteOption) ([]Finding, error) {
+func Write(w io.Writer, m *mapi.Message, opts ...WriteOption) (item.LossReport, error) {
 	return WriteContext(context.Background(), w, m, opts...)
 }
 
 // WriteContext is [Write], stopping with the error of ctx when ctx is done.
-func WriteContext(ctx context.Context, w io.Writer, m *mapi.Message, opts ...WriteOption) ([]Finding, error) {
+func WriteContext(ctx context.Context, w io.Writer, m *mapi.Message, opts ...WriteOption) (item.LossReport, error) {
 	p, err := plan(ctx, w, m, newWriteConfig(opts))
 	if err != nil {
 		return p.findings, err
@@ -40,7 +40,7 @@ func WriteContext(ctx context.Context, w io.Writer, m *mapi.Message, opts ...Wri
 
 // Check does everything [Write] does short of writing: it returns the same
 // findings and refusals.
-func Check(m *mapi.Message, opts ...WriteOption) ([]Finding, error) {
+func Check(m *mapi.Message, opts ...WriteOption) (item.LossReport, error) {
 	p, err := plan(context.Background(), io.Discard, m, newWriteConfig(opts))
 	return p.findings, err
 }
@@ -48,7 +48,7 @@ func Check(m *mapi.Message, opts ...WriteOption) ([]Finding, error) {
 // WriteFile writes m to path. The file is made under another name beside it and
 // moved into place when complete, so a refusal or a failure leaves path as it
 // was.
-func WriteFile(path string, m *mapi.Message, opts ...WriteOption) ([]Finding, error) {
+func WriteFile(path string, m *mapi.Message, opts ...WriteOption) (item.LossReport, error) {
 	f, err := os.CreateTemp(filepath.Dir(path), ".msg-*")
 	if err != nil {
 		return nil, err
@@ -79,8 +79,8 @@ type planner struct {
 	writeConfig
 	ctx      context.Context
 	out      *cfb.Writer
-	findings []Finding
-	refusal  *Finding
+	findings item.LossReport
+	refusal  *item.Loss
 	names    map[mapi.PropertyName]int
 	order    []mapi.PropertyName
 	total    int64
@@ -102,7 +102,7 @@ var (
 func (p *planner) stored() bool { return p.emit != nil }
 
 func (p *planner) find(code item.Code, location, property string) {
-	f := Finding{code, location, property}
+	f := loss(code, location, property)
 	if refuses(code) && p.refusal == nil {
 		p.refusal = &f
 	}
@@ -114,7 +114,7 @@ func (p *planner) find(code item.Code, location, property string) {
 // count charges entries of the file, and stops planning past the most.
 func (p *planner) count(n int) error {
 	if p.entries += n; p.entries > maxEntries {
-		p.find(FindingTooManyEntries, "", "")
+		p.find(CodeTooManyEntries, "", "")
 		return errStop
 	}
 	return p.ctx.Err()
@@ -123,12 +123,12 @@ func (p *planner) count(n int) error {
 // size charges the bytes of one value.
 func (p *planner) size(n int64, location, property string) {
 	if n > p.limits.MaxValueBytes {
-		p.find(FindingValueTooLarge, location, property)
+		p.find(CodeValueTooLarge, location, property)
 	}
 	before := p.total
 	p.total += n
 	if before <= p.limits.MaxTotalBytes && p.total > p.limits.MaxTotalBytes {
-		p.find(FindingTotalTooLarge, location, property)
+		p.find(CodeTotalTooLarge, location, property)
 	}
 }
 
@@ -187,7 +187,7 @@ func plan(ctx context.Context, w io.Writer, m *mapi.Message, c writeConfig) (*pl
 	if c.strings == StringsANSI {
 		e, ok := codePage(c.codePage)
 		if !ok {
-			p.find(FindingUnsupportedCodePage, "", "")
+			p.find(CodeUnsupportedCodePage, "", "")
 			return p, p.refused()
 		}
 		p.encoder = e
@@ -247,7 +247,7 @@ func (p *planner) refused() error {
 	if p.refusal == nil {
 		return nil
 	}
-	return &WriteError{Findings: p.findings, cause: *p.refusal}
+	return &WriteError{Losses: p.findings, cause: *p.refusal}
 }
 
 // messages writes a message and, without recursion, those embedded in it.
@@ -277,11 +277,11 @@ func (p *planner) message(at pending) (inner []pending, err error) {
 		return nil, err
 	}
 	if len(recipients) > p.limits.MaxRecipients {
-		p.find(FindingTooManyRecipients, at.location, "")
+		p.find(CodeTooManyRecipients, at.location, "")
 		recipients = nil
 	}
 	if len(attachments) > p.limits.MaxAttachments {
-		p.find(FindingTooManyAttachments, at.location, "")
+		p.find(CodeTooManyAttachments, at.location, "")
 		attachments = nil
 	}
 	kind, header := embeddedKind, make([]byte, embeddedHeader)
@@ -322,7 +322,7 @@ func (p *planner) message(at pending) (inner []pending, err error) {
 		}
 		switch {
 		case embedded != nil && at.depth >= p.limits.MaxDepth:
-			p.find(FindingEmbeddingTooDeep, where, "")
+			p.find(CodeEmbeddingTooDeep, where, "")
 		case embedded != nil:
 			child, err := p.storage(t, valueName(objectTag), mapi.GUID{})
 			if err != nil {
@@ -364,7 +364,7 @@ func (p *planner) attached(in target, s *mapi.Storage, where string) error {
 			continue
 		}
 		if len(e.Path) > maxWriteDepth {
-			p.find(FindingStorageEntryDropped, where, "")
+			p.find(CodeStorageEntryDropped, where, "")
 			continue
 		}
 		if err := p.count(1); err != nil {
@@ -389,7 +389,7 @@ func (p *planner) attached(in target, s *mapi.Storage, where string) error {
 				}
 			}
 			if errors.Is(err, fs.ErrInvalid) || errors.Is(err, fs.ErrExist) {
-				p.find(FindingStorageEntryDropped, where, "")
+				p.find(CodeStorageEntryDropped, where, "")
 				err = nil
 			}
 			if err != nil {

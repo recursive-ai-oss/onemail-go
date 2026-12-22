@@ -3,7 +3,7 @@ package calendar
 import (
 	"slices"
 
-	cl "recursiveai.org/go/onemail/contentline"
+	"recursiveai.org/go/onemail/internal/ascii"
 )
 
 // Method is an iTIP method (RFC 5546).
@@ -25,7 +25,7 @@ var methods = []Method{Publish, Request, Reply, Add, Cancel, Refresh, Counter, D
 
 // ParseMethod returns the method named, in any letter case, or "".
 func ParseMethod(s string) Method {
-	m := Method(cl.UpperASCII(s))
+	m := Method(ascii.UpperASCII(s))
 	if !slices.Contains(methods, m) {
 		return ""
 	}

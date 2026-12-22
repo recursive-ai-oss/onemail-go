@@ -3,7 +3,6 @@ package compose_test
 import (
 	"fmt"
 	"log"
-	"time"
 
 	"recursiveai.org/go/onemail/compose"
 	"recursiveai.org/go/onemail/eml"
@@ -55,21 +54,6 @@ func ExampleForward() {
 	}
 	fmt.Println(res.Subject, attached[0].FileName, attached[0].ContentType)
 	// Output: Fwd: Lunch Lunch.eml message/rfc822
-}
-
-func ExampleNew() {
-	m, err := compose.New(eml.Draft{
-		From:    []eml.Address{{Addr: "me@y.example"}},
-		To:      []eml.Address{{Name: "Ann", Addr: "ann@x.example"}},
-		Subject: "Lunch",
-		Text:    "Noon?",
-		Date:    time.Date(2024, 3, 4, 9, 0, 0, 0, time.UTC),
-	})
-	if err != nil {
-		log.Fatal(err)
-	}
-	fmt.Println(m.Root.Header.Get("To"))
-	// Output: Ann <ann@x.example>
 }
 
 func ExampleStripPrefixes() {

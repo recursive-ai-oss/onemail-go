@@ -12,7 +12,9 @@
 //
 // What a server sends is not trusted. Damaged responses are read as far as
 // possible and carry defects; Limits bounds lines, literals, response size,
-// nesting and item counts. Passwords are not sent without TLS, and anything a
+// nesting and item counts. STARTTLS is required unless [WithSecurity] says
+// otherwise, also of a session without a password. Passwords are not sent
+// without TLS, and anything a
 // server sends after accepting STARTTLS and before the handshake ends the
 // connection.
 //

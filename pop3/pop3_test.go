@@ -130,7 +130,9 @@ func certificate(t *testing.T) (*tls.Config, *tls.Config) {
 
 func connect(t *testing.T, s *server, opts ...pop3.Option) (*pop3.Client, error) {
 	t.Helper()
-	c, err := pop3.Connect(ctx, s.start(t), opts...)
+	// The scripted server has no TLS unless a test asks for it.
+	opts = append([]pop3.Option{pop3.WithSecurity(pop3.StartTLSIfOffered)}, opts...)
+	c, err := pop3.Dial(ctx, s.start(t), opts...)
 	if err == nil {
 		t.Cleanup(func() { c.Close() })
 	}
@@ -138,6 +140,20 @@ func connect(t *testing.T, s *server, opts ...pop3.Option) (*pop3.Client, error)
 }
 
 var cred = sasl.Credentials{Username: "alice", Password: "hunter2"}
+
+// By default a session is encrypted or does not happen, also without a
+// password, and the error names the option that allows the other.
+func TestEncryptionRequiredByDefault(t *testing.T) {
+	s := &server{replies: map[string][]string{"CAPA": capa("USER")}}
+	_, err := pop3.Dial(ctx, s.start(t))
+	want := "pop3: server offers no encryption (use WithSecurity(pop3.StartTLSIfOffered) to allow that)"
+	if !errors.Is(err, pop3.ErrTLSRequired) || err.Error() != want {
+		t.Fatal(err)
+	}
+	if got := s.sent(); got != "CAPA" {
+		t.Errorf("sent %q", got)
+	}
+}
 
 func TestRequiredEncryption(t *testing.T) {
 	serverTLS, clientTLS := certificate(t)
@@ -156,7 +172,7 @@ func TestRequiredEncryption(t *testing.T) {
 	} {
 		s := &server{tls: serverTLS, replies: map[string][]string{"CAPA": capa(tc.capa), "STLS": {tc.stls}}}
 		_, err := connect(t, s, pop3.WithSecurity(pop3.StartTLS), pop3.WithTLSConfig(tc.trust), pop3.WithCredentials(cred),
-			pop3.WithAllowInsecureAuth())
+			pop3.AllowInsecureAuth())
 		if !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v, want %v", name, err, tc.want)
 		}
@@ -218,7 +234,7 @@ func second[T any](_ T, err error) error { return err }
 func TestSecretsNotTraced(t *testing.T) {
 	var trace bytes.Buffer
 	s := &server{}
-	c, err := connect(t, s, pop3.WithAllowInsecureAuth(), pop3.WithTrace(pop3.TextTrace(&trace, 0)))
+	c, err := connect(t, s, pop3.AllowInsecureAuth(), pop3.WithTrace(pop3.TextTrace(&trace, 0)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +248,7 @@ func TestSecretsNotTraced(t *testing.T) {
 
 func TestArgumentsCannotStartCommands(t *testing.T) {
 	s := &server{}
-	c, err := connect(t, s, pop3.WithAllowInsecureAuth())
+	c, err := connect(t, s, pop3.AllowInsecureAuth())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +366,7 @@ func TestQuitUnanswered(t *testing.T) {
 		r.ReadString('\n')
 		b.Close()
 	}()
-	c, err := pop3.NewClient(ctx, a, "")
+	c, err := pop3.NewClient(ctx, a, "", pop3.WithSecurity(pop3.NoTLS))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,16 +383,16 @@ func TestLimits(t *testing.T) {
 		reply  string
 		call   func(*pop3.Client) error
 	}{
-		"status line": {pop3.Limits{Line: 50}, "+OK " + long, func(c *pop3.Client) error { return c.Noop(ctx) }},
-		"body line": {pop3.Limits{Line: 50}, "+OK\r\n" + long + "\r\n.",
+		"status line": {pop3.Limits{MaxLine: 50}, "+OK " + long, func(c *pop3.Client) error { return c.Noop(ctx) }},
+		"body line": {pop3.Limits{MaxLine: 50}, "+OK\r\n" + long + "\r\n.",
 			func(c *pop3.Client) error { return second(c.Retrieve(ctx, 1, io.Discard)) }},
-		"message": {pop3.Limits{Response: 50}, "+OK\r\n" + long + "\r\n.",
+		"message": {pop3.Limits{MaxResponse: 50}, "+OK\r\n" + long + "\r\n.",
 			func(c *pop3.Client) error { return second(c.Message(ctx, 1)) }},
-		"listing size": {pop3.Limits{Response: 50}, "+OK\r\n" + strings.Repeat("1 100000000\r\n", 10) + ".",
+		"listing size": {pop3.Limits{MaxResponse: 50}, "+OK\r\n" + strings.Repeat("1 100000000\r\n", 10) + ".",
 			func(c *pop3.Client) error { return second(c.List(ctx)) }},
-		"entries": {pop3.Limits{Entries: 5}, "+OK\r\n" + strings.Repeat("1 a\r\n", 10) + ".",
+		"entries": {pop3.Limits{MaxEntries: 5}, "+OK\r\n" + strings.Repeat("1 a\r\n", 10) + ".",
 			func(c *pop3.Client) error { return second(c.UIDL(ctx)) }},
-		"reply lines": {pop3.Limits{ReplyLines: 5}, "+OK\r\n" + strings.Repeat("en x\r\n", 10) + ".",
+		"reply lines": {pop3.Limits{MaxReplyLines: 5}, "+OK\r\n" + strings.Repeat("en x\r\n", 10) + ".",
 			func(c *pop3.Client) error { return second(c.Languages(ctx)) }},
 	} {
 		s := &server{replies: map[string][]string{"CAPA": {"-ERR"}, "NOOP": {tc.reply}, "RETR": {tc.reply},
@@ -447,13 +463,13 @@ func FuzzResponse(f *testing.F) {
 			b.Write(data)
 			b.Close()
 		}()
-		c := pop3.NewConn(a, "", pop3.WithLimits(pop3.Limits{Line: 200, Response: 2000, ReplyLines: 20, Entries: 20}))
+		c := pop3.NewConn(a, "", pop3.WithLimits(pop3.Limits{MaxLine: 200, MaxResponse: 2000, MaxReplyLines: 20, MaxEntries: 20}))
 		defer c.Close()
 		c.Greeting(ctx)
 		for c.Err() == nil {
 			if caps, err := c.Capa(ctx); err == nil {
 				caps.Keywords()
-				caps.SASL()
+				caps.Mechanisms()
 			}
 			c.Stat(ctx)
 			c.List(ctx)

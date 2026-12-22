@@ -37,6 +37,10 @@ type Limits struct {
 	MaxInlineTotal int
 }
 
+// DefaultLimits returns the limits [Sanitize] and [Render] use when none are
+// given.
+func DefaultLimits() Limits { return Limits{}.withDefaults() }
+
 func (l Limits) withDefaults() Limits {
 	set := func(v *int, def int) {
 		switch {

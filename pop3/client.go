@@ -24,11 +24,11 @@ type Client struct {
 	busy          bool // inside Messages, with responses outstanding
 }
 
-// Connect connects to a server, given as "host" or "host:port" (the port
+// Dial connects to a server, given as "host" or "host:port" (the port
 // follows [Security]), reads the greeting, asks for the capabilities, encrypts
 // as [WithSecurity] says and authenticates when [WithCredentials] or
 // [WithMechanisms] is given.
-func Connect(ctx context.Context, address string, opts ...Option) (*Client, error) {
+func Dial(ctx context.Context, address string, opts ...Option) (*Client, error) {
 	conn, err := dial(ctx, address, newConfig(opts))
 	if err != nil {
 		return nil, err
@@ -36,7 +36,7 @@ func Connect(ctx context.Context, address string, opts ...Option) (*Client, erro
 	return start(ctx, conn)
 }
 
-// NewClient is [Connect] over a connection the caller has opened, which is
+// NewClient is [Dial] over a connection the caller has opened, which is
 // closed when it fails. host is the server's name. With [TLS] security a
 // connection that is not a *tls.Conn is encrypted first.
 func NewClient(ctx context.Context, nc net.Conn, host string, opts ...Option) (*Client, error) {
@@ -119,7 +119,7 @@ func (c *Client) credentials(ctx context.Context, cred sasl.Credentials) error {
 			target.Host = state.ServerName
 		}
 	}
-	mechanisms, err := sasl.Select(conn.caps.SASL(), cred, target)
+	mechanisms, err := sasl.Select(conn.caps.Mechanisms(), cred, target)
 	if err == nil {
 		return c.authenticate(ctx, mechanisms)
 	}
@@ -138,10 +138,10 @@ func (c *Client) credentials(ctx context.Context, cred sasl.Credentials) error {
 func (c *Client) authenticate(ctx context.Context, mechanisms []sasl.Mechanism) error {
 	var last error
 	for _, m := range mechanisms {
-		_, err := c.conn.Auth(ctx, m)
+		_, err := c.conn.Authenticate(ctx, m)
 		if errors.Is(err, ErrAuth) {
 			if other, ok := sasl.Rebind(m); ok {
-				_, err = c.conn.Auth(ctx, other)
+				_, err = c.conn.Authenticate(ctx, other)
 			}
 		}
 		if err == nil {
@@ -181,7 +181,7 @@ func (c *Client) ready() error {
 
 // Login authenticates with a user name and password: with SASL PLAIN when the
 // server lists it, else with USER and PASS. Without TLS it needs
-// [WithAllowInsecureAuth].
+// [AllowInsecureAuth].
 func (c *Client) Login(ctx context.Context, user, password string) error {
 	if err := c.ready(); err != nil {
 		return err
@@ -189,7 +189,7 @@ func (c *Client) Login(ctx context.Context, user, password string) error {
 	if err := checkAll(user, password); err != nil {
 		return err
 	}
-	for _, m := range c.conn.caps.SASL() {
+	for _, m := range c.conn.caps.Mechanisms() {
 		if m == "PLAIN" {
 			return c.authenticate(ctx, []sasl.Mechanism{sasl.Plain("", user, password)})
 		}
@@ -200,7 +200,7 @@ func (c *Client) Login(ctx context.Context, user, password string) error {
 	return c.entered(ctx)
 }
 
-// Authenticate runs a SASL mechanism (AUTH, RFC 5034); see [Conn.Auth].
+// Authenticate runs a SASL mechanism (AUTH, RFC 5034); see [Conn.Authenticate].
 func (c *Client) Authenticate(ctx context.Context, m sasl.Mechanism) error {
 	if err := c.ready(); err != nil {
 		return err

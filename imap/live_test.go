@@ -19,7 +19,7 @@ import (
 var liveModes = []struct {
 	name, env string
 	option    imap.Option
-}{{"starttls", "IMAP", imap.WithStartTLS(imap.StartTLSRequired)}, {"implicit-tls", "IMAPS", imap.WithImplicitTLS()}}
+}{{"starttls", "IMAP", imap.WithSecurity(imap.StartTLS)}, {"implicit-tls", "IMAPS", imap.WithSecurity(imap.TLS)}}
 
 func liveDial(t *testing.T, env string, mode imap.Option, opts ...imap.Option) *imap.Client {
 	t.Helper()
@@ -34,7 +34,7 @@ func liveDial(t *testing.T, env string, mode imap.Option, opts ...imap.Option) *
 
 func TestLiveRefusesPlaintext(t *testing.T) {
 	var sent bytes.Buffer
-	c := liveDial(t, "IMAP", imap.WithStartTLS(imap.StartTLSDisabled), imap.WithTrace(func(out bool, data []byte) {
+	c := liveDial(t, "IMAP", imap.WithSecurity(imap.NoTLS), imap.WithTrace(func(out bool, data []byte) {
 		if out {
 			sent.Write(data)
 		}
@@ -221,9 +221,9 @@ func liveMail(t *testing.T, env string, mode imap.Option) {
 		if m.Envelope == nil || m.Structure == nil || len(m.Defects) != 0 {
 			t.Errorf("envelope %v structure %v defects %v", m.Envelope, m.Structure, m.Defects)
 		}
-		parsed, err := c.ReadMessage(livetest.Context(t), uid)
+		parsed, err := c.Message(livetest.Context(t), uid)
 		if err != nil || len(parsed.From()) != 1 {
-			t.Errorf("ReadMessage: %v", err)
+			t.Errorf("Message: %v", err)
 		}
 	})
 	t.Run("MULTIAPPEND-or-one-by-one", func(t *testing.T) {
@@ -413,7 +413,7 @@ func liveMail(t *testing.T, env string, mode imap.Option) {
 		ctx := livetest.Context(t)
 		short, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
-		for _, err := range c.Idle(short, imap.IdleRenewal(200*time.Millisecond)) {
+		for _, err := range c.Idle(short, imap.WithIdleRenewal(200*time.Millisecond)) {
 			if err != nil {
 				t.Fatalf("idle: %v", err)
 			}

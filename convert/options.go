@@ -65,7 +65,9 @@ type config struct {
 	partHandler func(*eml.Entity, *mapi.Message) (bool, error)
 
 	tnefMessage, noTransport, bcc bool
-	boundaries                    func() string
+	// template makes a message file an Outlook template.
+	template   bool
+	boundaries func() string
 
 	vcardVersion           contact.Version
 	noPhoto, groupsAsLists bool

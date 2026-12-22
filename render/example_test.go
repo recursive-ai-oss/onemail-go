@@ -44,8 +44,8 @@ func ExamplePNG() {
 	// 1
 }
 
-func ExampleDocument() {
-	html, _, err := render.Document(example())
+func ExampleHTML() {
+	html, _, err := render.HTML(example())
 	if err != nil {
 		log.Fatal(err)
 	}

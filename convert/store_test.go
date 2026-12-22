@@ -89,7 +89,7 @@ func mailbox(t testing.TB) string {
 func subjects(t *testing.T, source string) map[string][]string {
 	t.Helper()
 	s := &look{found: map[string][]string{}, flags: map[string]item.Flags{}}
-	if _, err := convert.StoreTo(context.Background(), source, s, convert.TargetEML); err != nil {
+	if _, err := convert.StoreTo(context.Background(), source, s, item.FormatEML); err != nil {
 		t.Fatal(err)
 	}
 	return s.found
@@ -117,23 +117,23 @@ func (s *look) Close() error  { return nil }
 func TestStoreRoundTrips(t *testing.T) {
 	source := mailbox(t)
 	want := "map[:[New one Read one] Work/Plans:[Flagged one]]"
-	for _, to := range []convert.Target{convert.TargetEML, convert.TargetMbox, convert.TargetMaildir,
-		convert.TargetAppleMail, convert.TargetMSG, convert.TargetPST, convert.TargetTNEF} {
+	for _, to := range []item.Format{item.FormatEML, item.FormatMbox, item.FormatMaildir,
+		item.FormatEMLX, item.FormatMSG, item.FormatPST, item.FormatTNEF} {
 		t.Run(string(to), func(t *testing.T) {
 			dst := filepath.Join(t.TempDir(), "out")
 			report, err := convert.Store(context.Background(), source, dst, to)
 			if err != nil || !report.Complete || report.Read != 3 || report.Written != 3 {
 				t.Fatalf("%+v, %v", report, err)
 			}
-			if to == convert.TargetTNEF {
+			if to == item.FormatTNEF {
 				return
 			}
 			s := &look{found: map[string][]string{}, flags: map[string]item.Flags{}}
-			if _, err := convert.StoreTo(context.Background(), dst, s, convert.TargetEML); err != nil {
+			if _, err := convert.StoreTo(context.Background(), dst, s, item.FormatEML); err != nil {
 				t.Fatal(err)
 			}
 			got := s.found
-			if to == convert.TargetPST {
+			if to == item.FormatPST {
 				// A PST's folders are below its subtree of user folders.
 				got = map[string][]string{}
 				for k, v := range s.found {
@@ -146,7 +146,7 @@ func TestStoreRoundTrips(t *testing.T) {
 			}
 			// MSG files have no place for what a new PST keeps in the same
 			// properties, and EML files none at all.
-			if to != convert.TargetEML {
+			if to != item.FormatEML {
 				if f := s.flags["Flagged one"]; f != item.FlagSeen|item.FlagAnswered|item.FlagFlagged {
 					t.Errorf("flags %v", f)
 				}
@@ -158,7 +158,7 @@ func TestStoreRoundTrips(t *testing.T) {
 // What was put aside comes back from the same folders.
 func TestStoreReadsItsSideItems(t *testing.T) {
 	source := tree(t, map[string]string{"Work/a.eml": stored("Mail"), "Work/e.ics": event})
-	for _, to := range []convert.Target{convert.TargetEML, convert.TargetMaildir, convert.TargetMbox, convert.TargetAppleMail} {
+	for _, to := range []item.Format{item.FormatEML, item.FormatMaildir, item.FormatMbox, item.FormatEMLX} {
 		dst := filepath.Join(t.TempDir(), "out")
 		if _, err := convert.Store(context.Background(), source, dst, to); err != nil {
 			t.Fatal(err)
@@ -171,7 +171,7 @@ func TestStoreReadsItsSideItems(t *testing.T) {
 
 func TestStoreNeverOverwrites(t *testing.T) {
 	source := mailbox(t)
-	for _, to := range convert.Targets() {
+	for _, to := range everyTarget {
 		dir := tree(t, map[string]string{"out/old": "old", "file": "old"})
 		for _, dst := range []string{"out", "file"} {
 			_, err := convert.Store(context.Background(), source, filepath.Join(dir, dst), to)
@@ -183,7 +183,7 @@ func TestStoreNeverOverwrites(t *testing.T) {
 			t.Errorf("%s: %v", to, got)
 		}
 	}
-	_, err := convert.Store(context.Background(), source, filepath.Join(source, "out"), convert.TargetEML)
+	_, err := convert.Store(context.Background(), source, filepath.Join(source, "out"), item.FormatEML)
 	if !errors.Is(err, convert.ErrDestination) {
 		t.Errorf("into the source: %v", err)
 	}
@@ -192,10 +192,10 @@ func TestStoreNeverOverwrites(t *testing.T) {
 func TestStoreCancelled(t *testing.T) {
 	source := mailbox(t)
 	for _, c := range []struct {
-		to   convert.Target
+		to   item.Format
 		name string
 		left int
-	}{{convert.TargetPST, "out.pst", 0}, {convert.TargetMbox, "out.mbox", 0}, {convert.TargetEML, "out", 2}} {
+	}{{item.FormatPST, "out.pst", 0}, {item.FormatMbox, "out.mbox", 0}, {item.FormatEML, "out", 2}} {
 		ctx, cancel := context.WithCancel(context.Background())
 		dir := t.TempDir()
 		report, err := convert.Store(ctx, source, filepath.Join(dir, c.name), c.to,
@@ -219,7 +219,7 @@ func TestStoreCountsEveryItem(t *testing.T) {
 		"e.pst": "!BDNjunk", "People/ann.vcf": card, "Events/e.ics": event, "f.eml": stored("Unwanted"),
 	})
 	s := &look{found: map[string][]string{}, flags: map[string]item.Flags{}, skip: "Unwanted"}
-	report, err := convert.StoreTo(context.Background(), source, s, convert.TargetEML, convert.WithMaxErrors(2))
+	report, err := convert.StoreTo(context.Background(), source, s, item.FormatEML, convert.WithMaxErrors(2))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +229,7 @@ func TestStoreCountsEveryItem(t *testing.T) {
 	}
 
 	dst := filepath.Join(t.TempDir(), "out")
-	report, err = convert.Store(context.Background(), source, dst, convert.TargetVCard)
+	report, err = convert.Store(context.Background(), source, dst, item.FormatVCard)
 	if err != nil || report.Written != 1 || report.SkippedBy[convert.SkipNotContactItem] != 3 {
 		t.Errorf("%+v, %v", report, err)
 	}
@@ -269,8 +269,8 @@ func hostile(t *testing.T) (string, []string) {
 
 func TestStoreHostileNames(t *testing.T) {
 	source, names := hostile(t)
-	for _, to := range []convert.Target{convert.TargetEML, convert.TargetMbox, convert.TargetMaildir,
-		convert.TargetAppleMail, convert.TargetMSG} {
+	for _, to := range []item.Format{item.FormatEML, item.FormatMbox, item.FormatMaildir,
+		item.FormatEMLX, item.FormatMSG} {
 		base := t.TempDir()
 		dst := filepath.Join(base, "a", "b", "out")
 		report, err := convert.Store(context.Background(), source, dst, to)
@@ -307,7 +307,7 @@ func TestCompactPST(t *testing.T) {
 
 func TestStoreDates(t *testing.T) {
 	source := tree(t, map[string]string{"a.eml": stored("In"), "b.eml": "Subject: undated\r\n\r\n"})
-	report, err := convert.Store(context.Background(), source, filepath.Join(t.TempDir(), "o"), convert.TargetEML,
+	report, err := convert.Store(context.Background(), source, filepath.Join(t.TempDir(), "o"), item.FormatEML,
 		convert.WithDateRange(time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), time.Time{}))
 	if err != nil || report.Written != 1 || report.SkippedBy[convert.SkipOutsideDates] != 1 {
 		t.Errorf("%+v, %v", report, err)
@@ -316,11 +316,11 @@ func TestStoreDates(t *testing.T) {
 
 // Every loss a conversion reports is one its fidelity cell lists.
 func TestFidelityListsWhatIsLost(t *testing.T) {
-	if n := len(convert.FidelityMatrix()); n != 10*len(convert.Targets()) {
+	if n := len(convert.FidelityMatrix()); n != 10*len(everyTarget) {
 		t.Fatalf("%d cells", n)
 	}
 	source := mailbox(t)
-	for _, to := range convert.Targets() {
+	for _, to := range everyTarget {
 		cell, _ := convert.Fidelity(convert.SourceMIME, to)
 		convert.Store(context.Background(), source, filepath.Join(t.TempDir(), "o"), to,
 			convert.WithProgress(func(r convert.StoreResult) {
@@ -343,7 +343,7 @@ func FuzzStore(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
 		source := filepath.Join(tree(t, map[string]string{"x": string(data)}))
-		for _, to := range []convert.Target{convert.TargetMbox, convert.TargetPST, convert.TargetVCard} {
+		for _, to := range []item.Format{item.FormatMbox, item.FormatPST, item.FormatVCard} {
 			report, err := convert.Store(context.Background(), source, filepath.Join(t.TempDir(), "o"), to)
 			if err == nil && report.Read != report.Written+report.Skipped {
 				t.Fatalf("%+v", report)
@@ -364,7 +364,7 @@ func ExampleStore() {
 		panic(err)
 	}
 
-	report, err := convert.Store(context.Background(), mbox, filepath.Join(dir, "mail.pst"), convert.TargetPST)
+	report, err := convert.Store(context.Background(), mbox, filepath.Join(dir, "mail.pst"), item.FormatPST)
 	if err != nil {
 		panic(err)
 	}
@@ -375,14 +375,14 @@ func ExampleStore() {
 func TestStoreAddsToExisting(t *testing.T) {
 	dir := t.TempDir()
 	dst := filepath.Join(dir, "mail.pst")
-	if _, err := convert.Store(context.Background(), mailbox(t), dst, convert.TargetPST); err != nil {
+	if _, err := convert.Store(context.Background(), mailbox(t), dst, item.FormatPST); err != nil {
 		t.Fatal(err)
 	}
 	before := files(t, dir)
 	more := tree(t, map[string]string{"work/plans/d.eml": stored("Added"), "e.eml": stored("Also added")})
 
 	ctx, cancel := context.WithCancel(context.Background())
-	_, err := convert.Store(ctx, more, dst, convert.TargetPST, convert.WithAddToExisting(),
+	_, err := convert.Store(ctx, more, dst, item.FormatPST, convert.WithAddToExisting(),
 		convert.WithProgress(func(convert.StoreResult) { cancel() }))
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
@@ -391,7 +391,7 @@ func TestStoreAddsToExisting(t *testing.T) {
 		t.Fatalf("a cancelled run changed the store or left %d files", len(got))
 	}
 
-	report, err := convert.Store(context.Background(), more, dst, convert.TargetPST, convert.WithAddToExisting())
+	report, err := convert.Store(context.Background(), more, dst, item.FormatPST, convert.WithAddToExisting())
 	if err != nil || report.Written != 2 {
 		t.Fatalf("%+v, %v", report, err)
 	}
@@ -401,7 +401,7 @@ func TestStoreAddsToExisting(t *testing.T) {
 	}
 
 	for _, bad := range []string{filepath.Join(dir, "none.pst"), filepath.Join(more, "e.eml")} {
-		if _, err := convert.Store(context.Background(), mailbox(t), bad, convert.TargetPST, convert.WithAddToExisting()); err == nil {
+		if _, err := convert.Store(context.Background(), mailbox(t), bad, item.FormatPST, convert.WithAddToExisting()); err == nil {
 			t.Errorf("added to %s", bad)
 		}
 	}
@@ -414,10 +414,15 @@ func TestStoreReportsWhatLimitsCut(t *testing.T) {
 	source := tree(t, map[string]string{"a.eml": stored(strings.Repeat("long ", 50))})
 	limits := meml.DefaultLimits()
 	limits.MaxTotalBytes = 400
-	report, err := convert.Store(context.Background(), source, filepath.Join(t.TempDir(), "o.pst"), convert.TargetPST,
+	report, err := convert.Store(context.Background(), source, filepath.Join(t.TempDir(), "o.pst"), item.FormatPST,
 		convert.WithMIMEOptions(meml.WithLimits(limits)))
 	if err != nil || report.WithContentLoss != 1 ||
 		!slices.ContainsFunc(report.Losses, func(l convert.LossTotal) bool { return l.Code == convert.CodeLimitExceeded }) {
 		t.Errorf("%+v, %v", report, err)
 	}
 }
+
+// everyTarget is every format a store conversion writes.
+var everyTarget = []item.Format{item.FormatEML, item.FormatMbox, item.FormatMaildir, item.FormatEMLX,
+	item.FormatICS, item.FormatVCard, item.FormatJCal, item.FormatJCard, item.FormatXCal, item.FormatXCard,
+	item.FormatTNEF, item.FormatMSG, item.FormatPST}

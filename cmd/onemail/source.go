@@ -129,12 +129,12 @@ func openFile(f *os.File, size int64, path string) (*source, error) {
 	case item.FormatMbox:
 		return openMbox(mbox.NewFile(f, size)), nil
 	case item.FormatEMLX:
-		m, err := emlx.NewMessage(f, size)
+		m, err := emlx.NewFile(f, size)
 		if err != nil {
 			return nil, err
 		}
 		return single("emlx", emlxEntry(m, nil)), nil
-	case item.FormatICS, item.FormatVCard, sniff.JCal, sniff.JCard, sniff.XCal, sniff.XCard:
+	case item.FormatICS, item.FormatVCard, item.FormatJCal, item.FormatJCard, item.FormatXCal, item.FormatXCard:
 		return openContent(f, size, format)
 	case item.FormatEML, item.FormatMHTML:
 		m, err := eml.ParseReaderAt(f, size, mimeOptions()...)
@@ -166,9 +166,9 @@ func openContent(f *os.File, size int64, format item.Format) (*source, error) {
 	var doc *contentline.Document
 	var err error
 	switch format {
-	case sniff.JCal, sniff.JCard:
+	case item.FormatJCal, item.FormatJCard:
 		doc, err = contentline.FromJSON(data)
-	case sniff.XCal, sniff.XCard:
+	case item.FormatXCal, item.FormatXCard:
 		doc, err = contentline.FromXML(data)
 	default:
 		doc, err = contentline.Parse(data)
@@ -256,7 +256,7 @@ func dbxEntry(m *dbx.Message) *entry {
 
 func openOLM(a *olm.Archive) *source {
 	return &source{format: "olm", store: true, walk: func(each func(*entry) error) error {
-		for it, err := range a.Items() {
+		for it, err := range a.Messages() {
 			if err != nil {
 				return err
 			}
@@ -315,7 +315,7 @@ func openDirectory(path string) (*source, error) {
 	}
 	switch format {
 	case sniff.AppleMailBundle:
-		b, err := emlx.OpenBundle(path)
+		b, err := emlx.OpenStore(path)
 		if err != nil {
 			return nil, err
 		}

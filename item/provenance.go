@@ -34,6 +34,14 @@ const (
 	FormatVCard Format = "vcard"
 	// FormatMHTML is a web page saved as a MIME message (RFC 2557).
 	FormatMHTML Format = "mhtml"
+	// FormatJCal is iCalendar as JSON (RFC 7265).
+	FormatJCal Format = "jcal"
+	// FormatJCard is vCard as JSON (RFC 7095).
+	FormatJCard Format = "jcard"
+	// FormatXCal is iCalendar as XML (RFC 6321).
+	FormatXCal Format = "xcal"
+	// FormatXCard is vCard as XML (RFC 6351).
+	FormatXCard Format = "xcard"
 )
 
 // Provenance says where an item was read from. Numbers that do not apply are

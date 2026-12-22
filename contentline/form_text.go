@@ -4,12 +4,13 @@ import (
 	"slices"
 	"strings"
 
+	"recursiveai.org/go/onemail/internal/ascii"
 	"recursiveai.org/go/onemail/item"
 )
 
 // formWriter turns a document into the model, noting what is lost.
 type formWriter struct {
-	losses []Loss
+	losses item.LossReport
 	index  map[item.Code]int
 }
 
@@ -22,11 +23,24 @@ func (w *formWriter) lose(code item.Code, path string) {
 		w.index = map[item.Code]int{}
 	}
 	w.index[code] = len(w.losses)
-	w.losses = append(w.losses, Loss{Code: code, Property: path, Count: 1})
+	w.losses = append(w.losses, item.Loss{Name: path, Kind: item.LossApproximated, Code: code,
+		Reason: "the form cannot carry it as it was", Count: 1})
+}
+
+// report gives the losses, the family being that of the document written.
+func (w *formWriter) report(card bool) item.LossReport {
+	family := item.FamilyICalendar
+	if card {
+		family = item.FamilyVCard
+	}
+	for i := range w.losses {
+		w.losses[i].Family = family
+	}
+	return w.losses
 }
 
 func (w *formWriter) name(s, path string) string {
-	if s != UpperASCII(s) {
+	if s != ascii.UpperASCII(s) {
 		w.lose(LossNameCase, path)
 	}
 	return strings.ToLower(s)
@@ -123,7 +137,7 @@ func (w *formWriter) property(p *Property, path string, card bool, version strin
 	seen := map[string]int{}
 	for _, q := range p.params {
 		name := strings.ToLower(q.Name)
-		if UpperASCII(q.Name) != q.Name {
+		if ascii.UpperASCII(q.Name) != q.Name {
 			w.lose(LossNameCase, path)
 		}
 		values := slices.Clone(q.Values)
@@ -256,7 +270,7 @@ func (w *formWriter) property(p *Property, path string, card bool, version strin
 	w.lose(LossValueNotRepresentable, path)
 	out.typ, out.values = "unknown", []fvalue{{s: raw}}
 	if valueParam != "" {
-		out.params = append(out.params, fparam{"value", []string{UpperASCII(valueParam)}})
+		out.params = append(out.params, fparam{"value", []string{ascii.UpperASCII(valueParam)}})
 	}
 	return out
 }
@@ -330,7 +344,7 @@ func document(top []*fcomp) (*Document, int) {
 	var stack []frame
 	broken := 0
 	add := func(parent *Component, in *fcomp) {
-		name := UpperASCII(in.name)
+		name := ascii.UpperASCII(in.name)
 		c := &Component{
 			begin: &Property{kind: LineProperty, name: "BEGIN", value: name, offset: -1},
 			end:   &Property{kind: LineProperty, name: "END", value: name, offset: -1},
@@ -389,7 +403,7 @@ func textValue(v fvalue, typ string, card bool, version string) string {
 			if p.name == "until" {
 				values = basicDateTime(values)
 			}
-			part := UpperASCII(p.name) + "=" + values
+			part := ascii.UpperASCII(p.name) + "=" + values
 			if p.name == "freq" {
 				parts = slices.Insert(parts, 0, part)
 			} else {
@@ -415,7 +429,7 @@ func textValue(v fvalue, typ string, card bool, version string) string {
 		}
 		return EscapeText(v.s)
 	case "boolean":
-		return UpperASCII(v.s)
+		return ascii.UpperASCII(v.s)
 	}
 	return v.s
 }
@@ -423,7 +437,7 @@ func textValue(v fvalue, typ string, card bool, version string) string {
 // textProperty makes the content line of a property, and reports whether a raw
 // line break in its value had to be escaped.
 func textProperty(p *fprop, card bool, version string) (*Property, bool) {
-	name := UpperASCII(p.name)
+	name := ascii.UpperASCII(p.name)
 	if !checkToken(name, ". \"=,") || name == "" || name == "BEGIN" || name == "END" {
 		return nil, false
 	}
@@ -432,7 +446,7 @@ func textProperty(p *fprop, card bool, version string) (*Property, bool) {
 		line.group = p.group
 	}
 	add := func(name string, values ...string) {
-		if q := (Param{Name: UpperASCII(name), Values: values}); checkParam(q) == nil {
+		if q := (Param{Name: ascii.UpperASCII(name), Values: values}); checkParam(q) == nil {
 			line.params = append(line.params, q)
 		}
 	}
@@ -457,7 +471,7 @@ func textProperty(p *fprop, card bool, version string) (*Property, bool) {
 			}
 			_, sub, _ := strings.Cut(head[5:], "/")
 			if p.param("type") == nil && sub != "" && sub != "octet-stream" {
-				add("TYPE", UpperASCII(sub))
+				add("TYPE", ascii.UpperASCII(sub))
 			}
 			value, typ = data, def
 		}
@@ -502,5 +516,5 @@ func valueName(typ string, card bool) string {
 	if card {
 		return typ
 	}
-	return UpperASCII(typ)
+	return ascii.UpperASCII(typ)
 }
