@@ -61,6 +61,11 @@ func NewFile(r io.ReaderAt, size int64, opts ...Option) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	return newStore(f, limits)
+}
+
+// newStore reads a store from its node database.
+func newStore(f *ndb.File, limits Limits) (*Store, error) {
 	s := &Store{f: f, limits: limits, log: defectLog{max: limits.MaxDefects},
 		folderBudget: budget{limits.MaxFolderBytes}}
 	if err := s.readNames(); err != nil {

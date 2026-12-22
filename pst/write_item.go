@@ -153,19 +153,22 @@ func (f field) short() ([]byte, bool, error) {
 type nameTable struct {
 	ids   map[mapi.PropertyName]uint16
 	names []mapi.PropertyName
+	// base is the number of indexes a file being edited already uses; names
+	// holds those given since.
+	base int
 }
 
 func (t *nameTable) id(n mapi.PropertyName, limit int) (uint16, bool) {
 	if id, ok := t.ids[n]; ok {
 		return id, true
 	}
-	if len(t.names) >= limit {
+	if t.base+len(t.names) >= limit {
 		return 0, false
 	}
 	if t.ids == nil {
 		t.ids = map[mapi.PropertyName]uint16{}
 	}
-	id := uint16(0x8000 + len(t.names))
+	id := uint16(0x8000 + t.base + len(t.names))
 	t.ids[n], t.names = id, append(t.names, n)
 	return id, true
 }

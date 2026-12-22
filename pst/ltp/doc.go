@@ -5,7 +5,8 @@
 // type and bytes.
 //
 // [PropertyBuilder], [TableBuilder], [HeapBuilder] and [BTHBuilder] write the
-// same structures as blocks of a Unicode store.
+// same structures as blocks of a Unicode store, and [PropertyEditor] and
+// [TableEditor] write one again with changes.
 //
 // Damage never stops reading: what is wrong is recorded on the [Heap] as an
 // [recursiveai.org/go/onemail/item.Defect], and what is wrong with the blocks

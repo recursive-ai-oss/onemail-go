@@ -176,47 +176,68 @@ func (b *Builder) nameMap() error {
 		b.items.names.id(mapi.PropertyName{Set: mapi.PSPublicStrings, Name: "Keywords"}, maxNames+2)
 	}
 
-	var guids, entries, text []byte
-	var buckets [nameBuckets][]byte
-	index := map[mapi.GUID]int{{}: guidNone, mapi.PSMapi: guidMAPI, mapi.PSPublicStrings: guidPublicStrings}
+	m := newNameStreams()
 	for i, n := range b.items.names.names {
-		g, ok := index[n.Set]
-		if !ok {
-			g = guidListed + len(guids)/16
-			index[n.Set] = g
-			guids = append(guids, n.Set[:]...)
+		if err := m.add(i, n); err != nil {
+			return err
 		}
-		if g > 0x7fff {
-			return fmt.Errorf("%w: too many property sets", ndb.ErrInvalid)
-		}
-		value, hash, kind := n.LID, n.LID, uint16(g<<1)
-		if n.Name != "" {
-			// The entry points into the string stream; the bucket holds the
-			// checksum of the name.
-			var s []byte
-			for _, u := range utf16.Encode([]rune(n.Name)) {
-				s = le.AppendUint16(s, u)
-			}
-			value, hash, kind = uint32(len(text)), ndb.CRC(0, s), kind|1
-			text = append(le.AppendUint32(text, uint32(len(s))), s...)
-			for len(text)%4 != 0 {
-				text = append(text, 0)
-			}
-		}
-		entries = le.AppendUint16(le.AppendUint16(le.AppendUint32(entries, value), kind), uint16(i))
-		at := (hash ^ uint32(kind)) % nameBuckets
-		buckets[at] = le.AppendUint16(le.AppendUint16(le.AppendUint32(buckets[at], hash), kind), uint16(i))
 	}
 	list := []field{
 		int32Field(0x0001, nameBuckets),
-		bytesField(nameGUIDs, mapi.TypeBinary, guids),
-		bytesField(nameEntries, mapi.TypeBinary, entries),
-		bytesField(nameStrings, mapi.TypeBinary, text),
+		bytesField(nameGUIDs, mapi.TypeBinary, m.guids),
+		bytesField(nameEntries, mapi.TypeBinary, m.entries),
+		bytesField(nameStrings, mapi.TypeBinary, m.text),
 	}
-	for i, records := range buckets {
+	for i, records := range m.buckets {
 		if len(records) > 0 {
 			list = append(list, bytesField(uint16(0x1000+i), mapi.TypeBinary, records))
 		}
 	}
 	return b.propertyNode(ndb.NIDNameToIDMap, 0, list...)
+}
+
+// nameStreams builds the streams and hash buckets of a name map.
+type nameStreams struct {
+	guids, entries, text []byte
+	index                map[mapi.GUID]int
+	buckets              [][]byte
+}
+
+func newNameStreams() *nameStreams {
+	return &nameStreams{index: map[mapi.GUID]int{{}: guidNone, mapi.PSMapi: guidMAPI, mapi.PSPublicStrings: guidPublicStrings},
+		buckets: make([][]byte, nameBuckets)}
+}
+
+// add appends the name with property index i.
+func (m *nameStreams) add(i int, n mapi.PropertyName) error {
+	g, ok := m.index[n.Set]
+	if !ok {
+		g = guidListed + len(m.guids)/16
+		m.index[n.Set] = g
+		m.guids = append(m.guids, n.Set[:]...)
+	}
+	if g > 0x7fff {
+		return fmt.Errorf("%w: too many property sets", ndb.ErrInvalid)
+	}
+	value, hash, kind := n.LID, n.LID, uint16(g<<1)
+	if n.Name != "" {
+		// The entry points into the string stream; the bucket holds the
+		// checksum of the name.
+		var s []byte
+		for _, u := range utf16.Encode([]rune(n.Name)) {
+			s = le.AppendUint16(s, u)
+		}
+		for len(m.text)%4 != 0 {
+			m.text = append(m.text, 0)
+		}
+		value, hash, kind = uint32(len(m.text)), ndb.CRC(0, s), kind|1
+		m.text = append(le.AppendUint32(m.text, uint32(len(s))), s...)
+		for len(m.text)%4 != 0 {
+			m.text = append(m.text, 0)
+		}
+	}
+	m.entries = le.AppendUint16(le.AppendUint16(le.AppendUint32(m.entries, value), kind), uint16(i))
+	at := (hash ^ uint32(kind)) % uint32(len(m.buckets))
+	m.buckets[at] = le.AppendUint16(le.AppendUint16(le.AppendUint32(m.buckets[at], hash), kind), uint16(i))
+	return nil
 }

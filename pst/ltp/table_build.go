@@ -213,7 +213,7 @@ func (p *PropertyBuilder) Finish() (Node, error) {
 		if err != nil {
 			return Node{}, err
 		}
-		size = info.Length
+		size = info.Length + p.length
 		total := min(p.sizeBelow+size, 1<<31-1)
 		p.props[p.sizeAt].hnid = uint32(total)
 	}
