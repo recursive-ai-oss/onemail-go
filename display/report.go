@@ -88,7 +88,8 @@ var (
 )
 
 // Rewrite keeps the reference with another URL, such as one of a proxy. A URL
-// that is not acceptable (see [WebURLsOnly]) blocks.
+// that is not acceptable (see [WebURLsOnly] and
+// [AllowSchemes]) blocks.
 func Rewrite(url string) Decision { return Decision{allow: true, to: url} }
 
 // Reference is what a resolver is asked for.
