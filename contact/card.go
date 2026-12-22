@@ -7,6 +7,7 @@ import (
 	"time"
 
 	cl "recursiveai.org/go/onemail/contentline"
+	"recursiveai.org/go/onemail/internal/memo"
 )
 
 // Version is a vCard version.
@@ -420,13 +421,24 @@ func (c *Card) Groups() []string {
 	return out
 }
 
-// Group returns the properties of a group.
+// Group returns the properties of a group, compared without letter case.
 func (c *Card) Group(name string) []*cl.Property {
-	var out []*cl.Property
-	for _, p := range c.Properties("") {
-		if p.Group() != "" && strings.EqualFold(p.Group(), name) {
-			out = append(out, p)
+	// The callers of Group mostly ask for every group in turn, so the groups
+	// are indexed once and not searched for each time.
+	slot := memo.Of(c.Component)
+	var index map[string][]*cl.Property
+	if kept := slot.Load(); kept != nil {
+		index = (*kept).(map[string][]*cl.Property)
+	} else {
+		index = map[string][]*cl.Property{}
+		for _, p := range c.Properties("") {
+			if g := p.Group(); g != "" {
+				g = cl.UpperASCII(g)
+				index[g] = append(index[g], p)
+			}
 		}
+		v := any(index)
+		slot.Store(&v)
 	}
-	return out
+	return slices.Clone(index[cl.UpperASCII(name)])
 }

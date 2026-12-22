@@ -3,9 +3,11 @@ package contentline
 import (
 	"errors"
 	"slices"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"recursiveai.org/go/onemail/charset"
+	"recursiveai.org/go/onemail/internal/memo"
 	"recursiveai.org/go/onemail/item"
 )
 
@@ -189,6 +191,9 @@ func checkToken(s, extra string) bool {
 }
 
 func (p *Property) change() {
+	if p.parent != nil {
+		p.parent.memo.Store(nil)
+	}
 	p.raw = nil
 	if p.kind != LineProperty {
 		p.kind = LineProperty
@@ -292,6 +297,11 @@ type Component struct {
 	begin, end *Property // end is nil when the component was not closed
 	items      []Item
 	root       bool
+	memo       atomic.Pointer[any] // derived from the lines, see internal/memo
+}
+
+func init() {
+	memo.Of = func(c any) *atomic.Pointer[any] { return &c.(*Component).memo }
 }
 
 func (c *Component) owner() *Component     { return c.parent }
@@ -400,6 +410,7 @@ func (c *Component) Add(it Item) error { return c.Insert(len(c.items), it) }
 
 // Insert places an item before the item at index i.
 func (c *Component) Insert(i int, it Item) error {
+	c.memo.Store(nil)
 	if it == nil || it.owner() != nil || i < 0 || i > len(c.items) {
 		return ErrInvalid
 	}
@@ -420,6 +431,7 @@ func (c *Component) Insert(i int, it Item) error {
 
 // Remove removes the item at index i.
 func (c *Component) Remove(i int) error {
+	c.memo.Store(nil)
 	if i < 0 || i >= len(c.items) {
 		return ErrInvalid
 	}
@@ -430,6 +442,7 @@ func (c *Component) Remove(i int) error {
 
 // RemoveProperties removes every property of this name.
 func (c *Component) RemoveProperties(name string) {
+	c.memo.Store(nil)
 	c.items = slices.DeleteFunc(c.items, func(it Item) bool {
 		p, ok := it.(*Property)
 		if ok && p.Is(name) {
@@ -597,6 +610,7 @@ func Parse(data []byte, opts ...Option) (*Document, error) {
 }
 
 func (c *Component) append(it Item) {
+	c.memo.Store(nil)
 	it.setOwner(c)
 	c.items = append(c.items, it)
 }
