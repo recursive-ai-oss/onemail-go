@@ -95,3 +95,9 @@ authorization of the copyright holder.
 
 SPDX-License-Identifier: Unicode-3.0
 ```
+## MS-OXPROPS property names
+
+`mapi/names_table.go` lists the property names, identifiers, property sets and
+types of Microsoft's [MS-OXPROPS] Exchange Server Protocols Master Property
+List. The Open Specifications documentation permits distributing portions of it
+in implementations of the technologies it describes.
