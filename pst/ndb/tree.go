@@ -131,6 +131,9 @@ func (f *File) Data(id BID) (*Data, error) {
 				return nil, err
 			}
 			if !ok {
+				if f.index != nil {
+					break
+				}
 				continue
 			}
 			if x.Level != 1 {
