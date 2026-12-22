@@ -43,7 +43,9 @@ type Target struct {
 // server offers (compared without regard to ASCII case) and what the caller
 // holds:
 //
-//  1. SCRAM-SHA-256-PLUS, SCRAM-SHA-1-PLUS (a password and a TLS session)
+//  1. SCRAM-SHA-256-PLUS, SCRAM-SHA-1-PLUS (a password and a TLS session),
+//     bound with tls-server-end-point; see [Rebind] for a server that wants
+//     tls-exporter
 //  2. OAUTHBEARER, XOAUTH2 (a user name and a token)
 //  3. SCRAM-SHA-256, SCRAM-SHA-1
 //  4. GSSAPI, GSS-SPNEGO (a GSS source)
@@ -73,8 +75,11 @@ func Select(offered []string, cred Credentials, target Target) ([]Mechanism, err
 		plain = append(plain, WithBindingNotOffered())
 	}
 	if password && bound {
-		add(SCRAMSHA256(cred.AuthzID, user, pass, WithChannelBinding(binding)),
-			SCRAMSHA1(cred.AuthzID, user, pass, WithChannelBinding(binding)))
+		bound := []SCRAMOption{WithChannelBinding(binding)}
+		if exported, ok := TLSExporter(target.TLS); ok {
+			bound = append(bound, withOtherBinding(exported))
+		}
+		add(SCRAMSHA256(cred.AuthzID, user, pass, bound...), SCRAMSHA1(cred.AuthzID, user, pass, bound...))
 	}
 	if user != "" && cred.Token != "" {
 		add(OAuthBearer(user, cred.Token, target.Host, target.Port), XOAuth2(user, cred.Token))

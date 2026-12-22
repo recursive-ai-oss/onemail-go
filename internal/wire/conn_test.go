@@ -14,6 +14,7 @@ import (
 	"math/big"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -357,4 +358,42 @@ func FuzzReader(f *testing.F) {
 			t.Fatal("read more than was sent")
 		}
 	})
+}
+
+type countingConn struct {
+	net.Conn
+	writes int
+}
+
+func (c *countingConn) Write(p []byte) (int, error) {
+	c.writes++
+	return c.Conn.Write(p)
+}
+
+// The compressor gives its output out in small pieces; a flush must put it on
+// the network in one, or a server can act on part of a command.
+func TestCompressFlushesInOneWrite(t *testing.T) {
+	nc, err := net.Dial("tcp", serve(t, drain))
+	if err != nil {
+		t.Fatal(err)
+	}
+	counter := &countingConn{Conn: nc}
+	c := New(counter, "", Config{})
+	defer c.Close()
+	if err := c.Compress(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var line strings.Builder
+	for i := range 500 {
+		line.WriteString(strconv.Itoa(i*7919) + " ")
+	}
+	if err := c.WriteLine(ctx, line.String()); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if counter.writes != 1 {
+		t.Errorf("a flush took %d writes", counter.writes)
+	}
 }

@@ -37,7 +37,8 @@ func GSSAPI(source GSSSource, service, host, authzid string) Mechanism {
 }
 
 // GSSSPNEGO returns the GSS-SPNEGO mechanism, which carries the context's
-// negotiation tokens unchanged.
+// negotiation tokens unchanged. When the server then offers security layers, as
+// GSSAPI servers do, none is chosen.
 func GSSSPNEGO(source GSSSource, service, host string) Mechanism {
 	return &gss{name: "GSS-SPNEGO", source: source, target: GSSTarget{Service: service, Host: host, SPNEGO: true}}
 }
@@ -93,9 +94,10 @@ func (m *gss) Next(challenge []byte) ([]byte, error) {
 	if !m.complete {
 		return m.step(challenge)
 	}
-	if m.target.SPNEGO {
-		return nil, exchangeError(m.name, "challenge after the context was established")
-	}
+	// GSS-SPNEGO has no registered specification: some servers report success
+	// once the context is established, others go on with the security layer
+	// exchange of GSSAPI. Only an offer that passes the context's integrity
+	// check is answered.
 	offer, err := m.context.Unwrap(bytes.Clone(challenge))
 	if err == nil && len(offer) == 4 {
 		// RFC 4752 section 3.1: the first octet lists the layers offered,
@@ -109,6 +111,9 @@ func (m *gss) Next(challenge []byte) ([]byte, error) {
 		}
 		m.layered = true
 		return reply, nil
+	}
+	if m.target.SPNEGO {
+		return nil, exchangeError(m.name, "challenge after the context was established")
 	}
 	// A server's last context token can follow the client's completion; it
 	// is answered with nothing.

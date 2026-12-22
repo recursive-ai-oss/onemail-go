@@ -13,7 +13,6 @@ import (
 	"recursiveai.org/go/onemail/smtp"
 )
 
-// outlook returns the Outlook model of an item that has one.
 // Convert writes one item to w in another format and reports what that did not
 // carry:
 //
@@ -92,7 +91,7 @@ func Reply(original item.Item, opts ...compose.Option) (*compose.Result, error) 
 // ReplyAll makes a reply to the sender and the other recipients of original, as
 // [compose.ReplyAll] does.
 func ReplyAll(original item.Item, opts ...compose.Option) (*compose.Result, error) {
-	return compose.ReplyAll(original, append([]compose.Option{compose.WithExporter(export)}, opts...)...)
+	return compose.ReplyAll(original, opts...)
 }
 
 // Forward makes a forward of original, as [compose.Forward] does, with an

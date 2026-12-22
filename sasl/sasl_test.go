@@ -229,6 +229,30 @@ func TestGSSAPI(t *testing.T) {
 	}
 }
 
+// Some servers follow GSS-SPNEGO with the security layer exchange of GSSAPI,
+// once the context is established; others report success at once.
+func TestSPNEGOSecurityLayer(t *testing.T) {
+	m := sasl.GSSSPNEGO(&fake{done: true}, "imap", "mail.example.test")
+	if _, err := m.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Done(); err != nil {
+		t.Errorf("success without a security layer: %v", err)
+	}
+	if got, err := m.Next([]byte("w:\x07\x00\xff\xff")); err != nil || string(got) != "w:\x01\x00\x00\x00" {
+		t.Fatalf("%q, %v", got, err)
+	}
+	if err := m.Done(); err != nil {
+		t.Error(err)
+	}
+	for _, challenge := range []string{"w:\x04\x00\xff\xff", "w:\x01", "not wrapped"} {
+		m.Start()
+		if _, err := m.Next([]byte(challenge)); !errors.Is(err, sasl.ErrExchange) {
+			t.Errorf("%q: %v", challenge, err)
+		}
+	}
+}
+
 // FuzzChallenge feeds a server's messages to every mechanism.
 func FuzzChallenge(f *testing.F) {
 	f.Add([]byte(scramFirst), []byte(scramFinal))

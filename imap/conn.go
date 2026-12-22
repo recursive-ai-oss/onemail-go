@@ -2,6 +2,7 @@ package imap
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"io"
 	"net"
@@ -106,6 +107,11 @@ func (c *Conn) Greeting() *Response { return c.greeting }
 
 // Close closes the connection without LOGOUT.
 func (c *Conn) Close() error { return c.w.Close() }
+
+// TLSState returns the state of the TLS session, and false on an unencrypted
+// connection. A [sasl.Target] takes it, so that [sasl.Select] can bind the
+// authentication to the session.
+func (c *Conn) TLSState() (tls.ConnectionState, bool) { return c.w.TLSState() }
 
 // Encrypted reports whether TLS is in use.
 func (c *Conn) Encrypted() bool { return c.w.Secure() }

@@ -28,6 +28,25 @@ func WithChannelBinding(b ChannelBinding) SCRAMOption {
 	return func(m *scram) { m.binding = &b }
 }
 
+// Rebind returns the mechanism to try once more after a server refused a -PLUS
+// one before answering its first message, which is how a server that does not
+// take the type of channel binding answers. Nothing derived from the password
+// has been sent at that point. Only mechanisms from [Select] on a session that
+// can export keying material have another binding to offer: they start with
+// tls-server-end-point, and the result here uses tls-exporter (RFC 9266). The
+// protocol clients call it themselves.
+func Rebind(m Mechanism) (Mechanism, bool) {
+	s, ok := m.(*scram)
+	if !ok || s.other == nil || s.step != 0 {
+		return nil, false
+	}
+	next := *s
+	next.binding, next.other = s.other, nil
+	return &next, true
+}
+
+func withOtherBinding(b ChannelBinding) SCRAMOption { return func(m *scram) { m.other = &b } }
+
 // WithBindingNotOffered tells the server that the client could have bound the
 // exchange to the TLS session but saw no -PLUS mechanism offered, so that a
 // server can tell when someone removed the offer (RFC 5802 section 6).
@@ -76,7 +95,7 @@ type scram struct {
 	hash                        crypto.Hash
 	newHash                     func() hash.Hash
 	authzid, username, password string
-	binding                     *ChannelBinding
+	binding, other              *ChannelBinding
 	unused                      bool
 	fixedNonce                  string
 	maxIterations               int

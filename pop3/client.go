@@ -139,6 +139,11 @@ func (c *Client) authenticate(ctx context.Context, mechanisms []sasl.Mechanism) 
 	var last error
 	for _, m := range mechanisms {
 		_, err := c.conn.Auth(ctx, m)
+		if errors.Is(err, ErrAuth) {
+			if other, ok := sasl.Rebind(m); ok {
+				_, err = c.conn.Auth(ctx, other)
+			}
+		}
 		if err == nil {
 			return c.entered(ctx)
 		}

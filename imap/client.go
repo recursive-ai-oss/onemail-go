@@ -251,7 +251,15 @@ func (c *Client) Authenticate(ctx context.Context, mechanisms ...sasl.Mechanism)
 		return sasl.ErrNoMechanism
 	}
 	res, err := c.c.Authenticate(ctx, mechanisms[0])
-	if err := c.done("AUTHENTICATE", res, err); err != nil {
+	err = c.done("AUTHENTICATE", res, err)
+	var refused *CommandError
+	if errors.As(err, &refused) {
+		if other, ok := sasl.Rebind(mechanisms[0]); ok {
+			res, err = c.c.Authenticate(ctx, other)
+			err = c.done("AUTHENTICATE", res, err)
+		}
+	}
+	if err != nil {
 		return err
 	}
 	return c.authenticatedNow(ctx)

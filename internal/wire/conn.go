@@ -41,6 +41,7 @@ type Conn struct {
 	r, w   int
 	out    []byte
 	zw     *flate.Writer
+	zout   []byte // compressed bytes not yet written
 	secure bool
 	wctx   context.Context // of the write in progress
 
@@ -219,7 +220,7 @@ func (c *Conn) Compress(ctx context.Context) error {
 	if err := c.Flush(ctx); err != nil {
 		return err
 	}
-	zw, err := flate.NewWriter(deadlineWriter{c}, flate.DefaultCompression)
+	zw, err := flate.NewWriter(compressedWriter{c}, flate.DefaultCompression)
 	if err != nil {
 		return err
 	}
@@ -535,6 +536,9 @@ func (c *Conn) Flush(ctx context.Context) error {
 		if err := c.zw.Flush(); err != nil {
 			return c.ioError(ctx, err)
 		}
+		if err := c.sendCompressed(); err != nil {
+			return c.ioError(ctx, err)
+		}
 	}
 	return nil
 }
@@ -562,6 +566,31 @@ func (c *Conn) send(ctx context.Context, p []byte) error {
 		p = p[k:]
 	}
 	return nil
+}
+
+// compressedWriter gathers what the compressor gives out, which comes in small
+// pieces, so that a flush reaches the network in one write. A server may take a
+// command for finished while the rest of its compressed bytes are still on the
+// way, and then wait on them instead of doing its work.
+type compressedWriter struct{ c *Conn }
+
+func (w compressedWriter) Write(p []byte) (int, error) {
+	w.c.zout = append(w.c.zout, p...)
+	if len(w.c.zout) >= writeChunk {
+		if err := w.c.sendCompressed(); err != nil {
+			return 0, err
+		}
+	}
+	return len(p), nil
+}
+
+func (c *Conn) sendCompressed() error {
+	if len(c.zout) == 0 {
+		return nil
+	}
+	_, err := deadlineWriter{c}.Write(c.zout)
+	c.zout = c.zout[:0]
+	return err
 }
 
 // deadlineWriter gives each write its own deadline.
