@@ -1,0 +1,107 @@
+package item
+
+import (
+	"bytes"
+	"io"
+	"os"
+)
+
+// Content is a run of bytes that is read when wanted: a body, an attachment,
+// or what a caller attaches to a new message. It lets large data stay in its
+// file or store.
+type Content interface {
+	// Open returns a reader of the bytes from the start. It may be called any
+	// number of times. Errors reading the source, and limits on expanding it,
+	// are returned here or by the reader.
+	Open() (io.ReadCloser, error)
+	// Size returns the number of bytes Open's reader yields. Where the source
+	// does not record it, finding it means reading the content once.
+	Size() (int64, error)
+}
+
+// Bytes returns Content over b, which is retained and must not be modified
+// while the Content is in use.
+func Bytes(b []byte) Content { return byteContent(b) }
+
+type byteContent []byte
+
+func (b byteContent) Open() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(b)), nil }
+func (b byteContent) Size() (int64, error)         { return int64(len(b)), nil }
+
+// File returns Content read from the named file each time it is opened. The
+// file is not touched until then, so a missing file is reported by Open or
+// Size.
+func File(name string) Content { return fileContent(name) }
+
+type fileContent string
+
+func (f fileContent) Open() (io.ReadCloser, error) { return os.Open(string(f)) }
+
+func (f fileContent) Size() (int64, error) {
+	info, err := os.Stat(string(f))
+	if err != nil {
+		return 0, err
+	}
+	return info.Size(), nil
+}
+
+// Body is one stored body of an item.
+type Body struct {
+	// ContentType is the media type in lower case, such as "text/html".
+	ContentType string
+	// Charset is the charset as the item states it, or "".
+	Charset string
+	// Content is the stored bytes with any transfer encoding or compression
+	// removed, still in their charset.
+	Content Content
+	// Decode turns the stored bytes into text by the rules of the format they
+	// came from, including what to do with a missing or unknown charset. When
+	// nil the bytes are taken as UTF-8.
+	Decode func([]byte) string
+}
+
+// Text reads the body and decodes it. Line endings are left as stored. The
+// whole body is held in memory; use Content to stream a large one.
+func (b *Body) Text() (string, error) {
+	r, err := b.Content.Open()
+	if err != nil {
+		return "", err
+	}
+	defer r.Close()
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return "", err
+	}
+	if b.Decode == nil {
+		return string(data), nil
+	}
+	return b.Decode(data), nil
+}
+
+// Attachment is one thing attached to an item. It is either bytes (Content), or
+// another item (Embedded), or both when the embedded item also has a byte form,
+// as a message attached to a MIME message does.
+type Attachment struct {
+	// FileName is the decoded file name as the item gives it, or "". It is
+	// untrusted: it may hold path separators, control characters or a reserved
+	// device name, so do not use it as a path as it is.
+	FileName string
+	// ContentType is the media type in lower case.
+	ContentType string
+	// ContentTypeInferred reports that the item stored no specific type and
+	// ContentType was chosen from the file name's extension.
+	ContentTypeInferred bool
+	// ContentID is the identifier a "cid:" reference uses, without angle
+	// brackets, or "".
+	ContentID string
+	// ContentLocation is the other name HTML can use for the attachment
+	// (RFC 2557), or "".
+	ContentLocation string
+	// Inline reports that the attachment is meant to be shown within a body.
+	Inline bool
+	// Content is the attached bytes, decoded; nil for an embedded item that
+	// has no byte form.
+	Content Content
+	// Embedded opens the attached item; nil when the attachment is not an item.
+	Embedded func() (Item, error)
+}
