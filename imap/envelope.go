@@ -16,14 +16,21 @@ type Envelope struct {
 	Date, Subject                      string
 	From, Sender, ReplyTo, To, Cc, Bcc []Address
 	InReplyTo, MessageID               string
+	// Fields is the list as sent, which tells NIL from an empty string.
+	Fields []Value
 }
 
+// envelopeFields is the number of fields RFC 9051 gives an envelope.
+const envelopeFields = 10
+
+// parseEnvelope reads what there is of an envelope; nil when v is not a list.
 func parseEnvelope(v Value) *Envelope {
-	f := v.List
-	if v.Kind != KindList || len(f) < 10 {
+	if v.Kind != KindList {
 		return nil
 	}
-	return &Envelope{
+	var f [envelopeFields]Value
+	copy(f[:], v.List)
+	return &Envelope{Fields: v.List,
 		Date: f[0].Text(), Subject: f[1].Text(),
 		From: parseAddressList(f[2]), Sender: parseAddressList(f[3]), ReplyTo: parseAddressList(f[4]),
 		To: parseAddressList(f[5]), Cc: parseAddressList(f[6]), Bcc: parseAddressList(f[7]),

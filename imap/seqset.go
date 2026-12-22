@@ -14,6 +14,7 @@ import (
 type SeqSet struct {
 	ranges []seqRange
 	bad    bool // built from the number 0
+	uid    bool
 }
 
 // seqRange is one element of a set; 0 stands for "*".
@@ -33,6 +34,19 @@ func appendSeq(b []byte, n uint32) []byte {
 	}
 	return strconv.AppendUint(b, uint64(n), 10)
 }
+
+// UID returns the set marked as holding unique identifiers, so that a Client
+// uses the UID form of a command for it.
+func (s SeqSet) UID() SeqSet {
+	s.uid = true
+	return s
+}
+
+// IsUID reports whether the set holds unique identifiers.
+func (s SeqSet) IsUID() bool { return s.uid }
+
+// UIDs is the set of the given unique identifiers.
+func UIDs(uids ...uint32) SeqSet { return SeqNums(uids...).UID() }
 
 // SeqAll is "1:*", every message.
 func SeqAll() SeqSet { return SeqSet{ranges: []seqRange{{1, 0}}} }

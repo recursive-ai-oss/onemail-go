@@ -301,7 +301,7 @@ func (r *Response) Fetch() (*FetchData, bool) {
 		case "THREADID":
 			d.ThreadID = single(v).Text()
 		case "ENVELOPE":
-			if d.Envelope = parseEnvelope(v); d.Envelope == nil {
+			if d.Envelope = parseEnvelope(v); d.Envelope == nil || len(v.List) < envelopeFields {
 				bad()
 			}
 		case "BODYSTRUCTURE", "BODY":

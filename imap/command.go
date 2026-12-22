@@ -56,6 +56,7 @@ type part struct {
 // is written.
 type Command struct {
 	name  string
+	tag   string
 	parts []part
 	err   error
 }
@@ -69,6 +70,16 @@ func NewCommand(name string) *Command {
 			c.fail("not a command name")
 		}
 	}
+	return c
+}
+
+// SetTag gives the command a tag of the caller's own. By default the
+// connection numbers its commands.
+func (c *Command) SetTag(tag string) *Command {
+	if !isWord(tag) || strings.ContainsRune(tag, '+') || tag == "*" {
+		return c.fail("not a tag")
+	}
+	c.tag = tag
 	return c
 }
 
