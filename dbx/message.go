@@ -194,21 +194,27 @@ func (m *Message) Size() (int64, error) {
 // Damage that cuts the text is not an error: see the File's or Store's Defects,
 // or Measure for those of this message.
 func (m *Message) Raw() ([]byte, error) {
+	data, _, err := m.raw()
+	return data, err
+}
+
+// raw reads the message and says what is wrong with its text.
+func (m *Message) raw() ([]byte, Chain, error) {
 	r, err := m.reader()
 	if err != nil {
-		return nil, err
+		return nil, Chain{}, err
 	}
 	defer r.Close()
 	walk := newChain(r.chain.src, m.TextOffset, int64(m.DeclaredLength), m.Record.Offset)
 	c, err := walk.measure()
 	if err != nil {
-		return nil, err
+		return nil, c, err
 	}
 	data := make([]byte, c.Length)
 	if _, err := io.ReadFull(r, data); err != nil {
-		return nil, err
+		return nil, c, err
 	}
-	return data, nil
+	return data, c, nil
 }
 
 // Item parses the message. Its provenance names the folder and the message's
@@ -216,10 +222,10 @@ func (m *Message) Raw() ([]byte, error) {
 // Received, Sent and Saved. opts are passed to [eml.Parse]. A message without
 // text parses as an empty message.
 //
-// The parsed message's Defects are those of parsing its bytes. What is wrong
-// with the record is in Defects, and with the text in Measure's result.
+// The parsed message's Defects begin with what is wrong with the record and
+// with the text, so that a damaged message does not look complete.
 func (m *Message) Item(opts ...eml.Option) (*eml.Message, error) {
-	data, err := m.Raw()
+	data, chain, err := m.raw()
 	if err != nil {
 		return nil, err
 	}
@@ -238,8 +244,7 @@ func (m *Message) Item(opts ...eml.Option) (*eml.Message, error) {
 			all = append(all, eml.WithDate(d.source, item.Date{Time: d.time, ZoneKnown: true}))
 		}
 	}
-	// The defects of the record and of the text belong here too, once the
-	// parser can take them from its container.
+	all = append(all, eml.WithDefects(m.Defects...), eml.WithDefects(chain.Defects...))
 	return eml.Parse(data, append(all, opts...)...)
 }
 

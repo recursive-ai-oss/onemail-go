@@ -13,4 +13,8 @@
 // to 998 of them; a line with more is body text.
 //
 // A *Message is an [item.Item].
+//
+// Delivery status, disposition and feedback reports are read with [FindReport]
+// and written with [ReportDraft]. Web pages saved as messages are read with
+// [FindMHTML] and written with [MHTMLDraft].
 package eml
