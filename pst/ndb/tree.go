@@ -207,6 +207,15 @@ func (d *Data) BlockSize(i int) int {
 	return int(d.blocks[i].end - d.blocks[i-1].end)
 }
 
+// BlockID returns the identifier of data block i; ok is false when i is out of
+// range or the block is missing.
+func (d *Data) BlockID(i int) (id BID, ok bool) {
+	if i < 0 || i >= len(d.blocks) || d.blocks[i].id == 0 {
+		return 0, false
+	}
+	return d.blocks[i].id, true
+}
+
 // Block returns data block i, or nil when it is out of range or cannot be read.
 // The caller must not modify the result.
 func (d *Data) Block(i int) ([]byte, error) {
