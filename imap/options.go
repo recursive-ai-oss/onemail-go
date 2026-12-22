@@ -34,6 +34,7 @@ type config struct {
 	utf8          bool
 	clientID      map[string]string
 	events        func(Event)
+	noGreeting    bool
 }
 
 // Option configures a connection.
@@ -104,6 +105,11 @@ func WithClientID(fields map[string]string) Option {
 	fields = maps.Clone(fields)
 	return func(o *config) { o.clientID = fields }
 }
+
+// WithoutGreeting makes DialConn and NewConn return without reading anything,
+// for a stream whose greeting has been read already or that is not yet
+// speaking IMAP. It does not apply to Dial and NewClient.
+func WithoutGreeting() Option { return func(c *config) { c.noGreeting = true } }
 
 // WithEventHandler calls f for every change a Client hears of, on the
 // goroutine that reads it. f must not call the client.

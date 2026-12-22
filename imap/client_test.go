@@ -182,3 +182,26 @@ func TestManyResponsesAreBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRawLinesWithoutGreeting(t *testing.T) {
+	s := newFakeServer("not IMAP yet", nil)
+	defer s.close()
+	ctx := context.Background()
+	c, err := imap.DialConn(ctx, s.address, imap.WithoutGreeting())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if line, bare, err := c.ReadLine(ctx); err != nil || bare || string(line) != "not IMAP yet" {
+		t.Fatal(string(line), bare, err)
+	}
+	if err := c.WriteLine(ctx, "a\r\nb"); !errors.Is(err, imap.ErrArgument) {
+		t.Error(err)
+	}
+	if err := c.WriteLine(ctx, "x NOOP"); err != nil {
+		t.Fatal(err)
+	}
+	if line, _, err := c.ReadLine(ctx); err != nil || string(line) != "x OK done" {
+		t.Fatal(string(line), err)
+	}
+}

@@ -83,6 +83,9 @@ func NewConn(ctx context.Context, nc net.Conn, opts ...Option) (*Conn, error) {
 func open(ctx context.Context, w *wire.Conn, cfg *config) (*Conn, error) {
 	c := &Conn{w: w, cfg: cfg, src: &wireSource{w: w}}
 	c.r = newReader(c.src, cfg.limits)
+	if cfg.noGreeting {
+		return c, nil
+	}
 	g, err := c.ReadResponse(ctx)
 	switch {
 	case err != nil:
@@ -98,7 +101,7 @@ func open(ctx context.Context, w *wire.Conn, cfg *config) (*Conn, error) {
 	return nil, err
 }
 
-// Greeting returns the server's first response.
+// Greeting returns the server's first response, or nil with WithoutGreeting.
 func (c *Conn) Greeting() *Response { return c.greeting }
 
 // Close closes the connection without LOGOUT.
@@ -188,6 +191,27 @@ func (c *Conn) receive(ctx context.Context) (*Response, error) {
 	}
 	return res, nil
 }
+
+// ReadLine returns the next line as it is, without its line end, and whether
+// it ended in a bare LF. It is for syntax ReadResponse does not know.
+func (c *Conn) ReadLine(ctx context.Context) (line []byte, bareLF bool, err error) {
+	line, bareLF, err = c.w.ReadLine(ctx)
+	return slices.Clone(line), bareLF, err
+}
+
+// WriteLine sends line and CRLF at once. A line holding CR, LF or NUL is
+// refused.
+func (c *Conn) WriteLine(ctx context.Context, line string) error {
+	if err := c.w.WriteLine(ctx, line); err != nil {
+		return err
+	}
+	return c.w.Flush(ctx)
+}
+
+// StartCompression compresses both directions from here on, for a caller that
+// has sent COMPRESS and read the OK itself; Compress does all of it. It fails
+// with ErrViolation when input is already waiting, which was not compressed.
+func (c *Conn) StartCompression(ctx context.Context) error { return c.w.Compress(ctx) }
 
 // NextTag returns a tag not used before on this connection.
 func (c *Conn) NextTag() string {

@@ -54,6 +54,10 @@ func NewClient(ctx context.Context, nc net.Conn, opts ...Option) (*Client, error
 }
 
 func start(ctx context.Context, conn *Conn) (*Client, error) {
+	if conn.greeting == nil {
+		conn.Close()
+		return nil, argumentError("a client needs the greeting")
+	}
 	c := &Client{c: conn}
 	conn.observe = c.observe
 	if err := c.connect(ctx); err != nil {
