@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -20,6 +21,10 @@ import (
 func TestOpenFile(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, content string) string {
+		// Windows has no colon in file names: a Maildir there has ";" instead.
+		if runtime.GOOS == "windows" {
+			name = strings.ReplaceAll(name, ":2,", ";2,")
+		}
 		p := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)

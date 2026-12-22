@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -16,6 +17,10 @@ const message = "From: ann@example.org\r\nTo: bob@example.org\r\nSubject: Figure
 
 func write(t *testing.T, path, content string) {
 	t.Helper()
+	// Windows has no colon in file names: a Maildir there has ";" instead.
+	if runtime.GOOS == "windows" {
+		path = strings.ReplaceAll(path, ":2,", ";2,")
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +103,9 @@ func TestHostileNames(t *testing.T) {
 		write(t, filepath.Join("store", "cur", string(rune('1'+i))+".a:2,S"),
 			strings.Replace(message, "Figures", subject, 1))
 	}
-	write(t, "store/.../cur/9.a:2,S", message)
+	if runtime.GOOS != "windows" { // which has no folder of dots
+		write(t, "store/.../cur/9.a:2,S", message)
+	}
 	write(t, "store/.CON.LPT1/cur/9.a:2,S", message)
 	for _, format := range []string{"eml", "mbox", "maildir"} {
 		if code, out := tool("export", "--format", format, "store", "w/x/"+format); code != 0 {
