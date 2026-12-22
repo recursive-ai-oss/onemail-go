@@ -6,9 +6,10 @@ import "strings"
 // "mapi". Each package that reads a format declares its family.
 type Family string
 
-// Code names one kind of defect, in lower case with hyphens, such as
-// "missing-final-boundary". Each package that reads a format declares its
-// codes. A code keeps its meaning across releases; new ones may be added.
+// Code names one kind of defect, or the rule behind a [Loss], in lower case with
+// hyphens, such as "missing-final-boundary". Each package that raises one
+// declares its codes. A code keeps its meaning across releases; new ones may be
+// added.
 type Code string
 
 // Ambiguous reports whether the code marks a choice between readings that mail

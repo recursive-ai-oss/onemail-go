@@ -92,6 +92,7 @@ type cardOptions struct {
 	maxAttendees   int
 	maxField       int
 	maxCards       int
+	calendarOf     func(item.Item) (*calendar.Calendar, error)
 }
 
 // CardOption sets how cards are made.
@@ -123,6 +124,17 @@ func CardMaxAttendees(n int) CardOption { return func(o *cardOptions) { o.maxAtt
 // CardMaxField sets the longest one-line field in characters (default 200).
 func CardMaxField(n int) CardOption { return func(o *cardOptions) { o.maxField = n } }
 
+// CardCalendar tells [Cards] how to get the calendar of an item that holds
+// none itself, such as an Outlook appointment. of returns nil for an item that
+// is not a calendar item. convert.CalendarOf is such a function:
+//
+//	cards, err := display.Cards(appointment, display.CardCalendar(convert.CalendarOf))
+//
+// It is not asked about MIME messages or calendar components.
+func CardCalendar(of func(item.Item) (*calendar.Calendar, error)) CardOption {
+	return func(o *cardOptions) { o.calendarOf = of }
+}
+
 // CardMaxCards sets how many cards one calendar gives (default 20).
 func CardMaxCards(n int) CardOption { return func(o *cardOptions) { o.maxCards = n } }
 
@@ -145,7 +157,8 @@ func newCardOptions(opts []CardOption) cardOptions {
 
 // Cards returns the calendar cards of an item: those of the calendar parts of
 // a MIME message, or of a calendar component. Other items, Outlook ones
-// included, give none. The errors are those of reading the item.
+// included, give none unless [CardCalendar] says how to read them. The errors
+// are those of reading the item.
 func Cards(it item.Item, opts ...CardOption) ([]Card, error) {
 	switch x := it.(type) {
 	case *calendar.Component:
@@ -176,6 +189,13 @@ func Cards(it item.Item, opts ...CardOption) ([]Card, error) {
 			}
 		}
 		return cards, nil
+	}
+	if of := newCardOptions(opts).calendarOf; of != nil {
+		c, err := of(it)
+		if c == nil || err != nil {
+			return nil, err
+		}
+		return CalendarCards(c, opts...), nil
 	}
 	return nil, nil
 }
