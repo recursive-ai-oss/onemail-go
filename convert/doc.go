@@ -1,5 +1,5 @@
 // Package convert turns an item of one model into an item of another: Outlook
-// items (package mapi) to and from iCalendar, vCard and MIME.
+// items (package mapi) to and from mail messages, iCalendar and vCard.
 //
 // Nothing converts behind the caller's back, and nothing is lost silently.
 // Each conversion returns its result together with a [item.LossReport] that names what
@@ -14,6 +14,7 @@
 // Where a format needs a time or an identifier that the source lacks, it is
 // taken or derived from the source, never from the clock.
 //
-// The mapping of Outlook calendar and task items follows MS-OXCICAL, MS-OXOCAL
+// The mapping between messages follows MS-OXCMAIL and MS-OXOSMIME, and that
+// of Outlook calendar and task items follows MS-OXCICAL, MS-OXOCAL
 // and MS-OXOTASK.
 package convert
