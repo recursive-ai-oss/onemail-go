@@ -119,7 +119,8 @@ func (e *Entity) Content() item.Content { return nil }
 func (e *Entity) Decode(w io.Writer) ([]item.Defect, error) { return nil, errNotImplemented }
 
 // Text returns a leaf's content decoded from the charset of its Content-Type,
-// by the rules of [DecodeCharset]. Line endings are left as they are. The
+// as package charset decodes it; a missing or unknown charset is read as
+// charset.DecodeUnknown does. Line endings are left as they are. The
 // content is held in memory.
 func (e *Entity) Text() (string, error) { return "", errNotImplemented }
 
