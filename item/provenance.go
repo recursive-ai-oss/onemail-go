@@ -39,7 +39,9 @@ const (
 // Provenance says where an item was read from. Numbers that do not apply are
 // -1.
 type Provenance struct {
-	// Format is the format of the container the item was read from.
+	// Format is the format of the file the item was read from. In a directory
+	// store it is that of the messages, such as FormatMaildir or FormatEMLX;
+	// what kind of directory it was is told by the Format of the source.
 	Format Format
 	// Folder is the path of the folder within a store: the folder names from
 	// the root down, each as stored, since a name may itself contain "/". It
@@ -49,6 +51,7 @@ type Provenance struct {
 	// when the item is not a byte range, as in a PST.
 	Offset, Length int64
 	// Index is the item's position in the order its container lists it, from 0:
-	// its folder, where the store has folders. It is -1 for a single item.
+	// its folder, where the store has folders. It is -1 for a single item,
+	// such as a message file, which is in no list.
 	Index int64
 }

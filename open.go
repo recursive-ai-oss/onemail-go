@@ -125,7 +125,10 @@ type Source struct {
 	closer  io.Closer
 }
 
-// Format says what was recognised.
+// Format says what was recognised. For a directory it names the layout:
+// [sniff.MaildirFolder], [sniff.MaildirRoot], [sniff.AppleMailBundle] or
+// [sniff.DBXStore]. The Provenance of each item in it names the format of the
+// messages instead: maildir, emlx or dbx.
 func (s *Source) Format() item.Format { return s.format }
 
 // IsStore reports a source that can hold any number of items, as a mailbox
@@ -135,7 +138,9 @@ func (s *Source) IsStore() bool { return s.store }
 // Items lists what the source holds, folder by folder in the format's order;
 // each item's Provenance says where it is. Search folders and associated
 // messages of a PST are passed over. An error ends the sequence. Items are read
-// as they are asked for and are usable until [Source.Close].
+// as they are asked for and are usable until [Source.Close]. After that, what an
+// item had already read into memory may still be answered and the rest fails, so
+// copy what is needed before closing.
 func (s *Source) Items() iter.Seq2[item.Item, error] { return s.items }
 
 // Defects returns what was repaired or left out of the store itself; an item
