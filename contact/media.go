@@ -1,7 +1,7 @@
 package contact
 
 import (
-	"net/url"
+	"strconv"
 	"strings"
 
 	cl "recursiveai.org/go/onemail/contentline"
@@ -45,6 +45,28 @@ func mediaType(prop, t string) string {
 	return "image/" + t
 }
 
+// percentDecode resolves the "%XX" escapes of a data URI (RFC 3986 section
+// 2.1).
+func percentDecode(s string) ([]byte, bool) {
+	out := make([]byte, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] != '%' {
+			out = append(out, s[i])
+			continue
+		}
+		if i+2 >= len(s) {
+			return nil, false
+		}
+		n, err := strconv.ParseUint(s[i+1:i+3], 16, 8)
+		if err != nil {
+			return nil, false
+		}
+		out = append(out, byte(n))
+		i += 2
+	}
+	return out, true
+}
+
 func (c *Card) media(name string) []Media {
 	var out []Media
 	for _, p := range c.Properties(name) {
@@ -83,8 +105,8 @@ func (c *Card) media(name string) []Media {
 				if data, ok := cl.DecodeBase64(cl.UnescapeText(body)); ok {
 					m.Data = data
 				}
-			} else if s, err := url.PathUnescape(body); err == nil {
-				m.Data = []byte(s)
+			} else if data, ok := percentDecode(body); ok {
+				m.Data = data
 			}
 		default:
 			m.URI = c.Text(p)

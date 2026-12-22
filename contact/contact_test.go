@@ -18,3 +18,11 @@ func TestItemView(t *testing.T) {
 		t.Errorf("unexpected view: %v %q %q %v", it.Kind(), subject, text, a)
 	}
 }
+
+func TestDataURI(t *testing.T) {
+	f, _ := contact.Parse([]byte("BEGIN:VCARD\r\nVERSION:4.0\r\nPHOTO:data:text/plain,a%20b\r\nPHOTO:data:,%2\r\nEND:VCARD\r\n"))
+	p := f.Cards()[0].Photos()
+	if string(p[0].Data) != "a b" || p[0].MediaType != "text/plain" || p[1].Data != nil {
+		t.Errorf("%q %q %q", p[0].Data, p[0].MediaType, p[1].Data)
+	}
+}
