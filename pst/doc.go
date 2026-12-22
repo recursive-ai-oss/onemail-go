@@ -39,6 +39,12 @@
 // ndb.ErrLocked. The lock is enforced by Windows; elsewhere it is advisory and
 // holds only against programs that take it.
 //
+// Recover opens a store that is damaged, or has had items deleted, and lists
+// what it still holds, each item with a status, the bytes it came from and what
+// is missing. Only blocks that pass their checks are read, so bytes written
+// over an item never come back as its content. Recovery.RepairTo writes the
+// result into a new store. The source is never written to.
+//
 // The layers below are public: recursiveai.org/go/onemail/pst/ltp (heaps,
 // tables and properties) and recursiveai.org/go/onemail/pst/ndb (nodes and
 // blocks).

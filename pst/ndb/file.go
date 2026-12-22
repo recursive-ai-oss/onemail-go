@@ -22,6 +22,8 @@ type File struct {
 
 	// live is the editor whose changes this view shows, or nil.
 	live *Editor
+	// index, when not nil, takes the place of the B-trees.
+	index *index
 
 	mu    sync.Mutex
 	pages map[pageKey]*BTreePage
@@ -317,6 +319,10 @@ func (f *File) walk(typ PageType, from uint64, yield func(*BTreePage, int) bool)
 
 // Node looks up a node. ok is false when the node B-tree does not list it.
 func (f *File) Node(id NID) (n Node, ok bool, err error) {
+	if f.index != nil {
+		n, ok = f.index.nodes[id]
+		return n, ok, nil
+	}
 	if f.live != nil {
 		v, ok, err := f.live.nbt.get(uint64(id))
 		return v.node, ok, err
@@ -330,6 +336,10 @@ func (f *File) Node(id NID) (n Node, ok bool, err error) {
 
 // Block looks up a block. ok is false when the block B-tree does not list it.
 func (f *File) Block(id BID) (b Block, ok bool, err error) {
+	if f.index != nil {
+		b, ok = f.index.blocks[id.key()]
+		return b, ok, nil
+	}
 	if f.live != nil {
 		v, ok, err := f.live.bbt.get(id.key())
 		return v.block, ok, err
@@ -345,6 +355,15 @@ func (f *File) Block(id BID) (b Block, ok bool, err error) {
 // I/O failure and ends the sequence.
 func (f *File) Nodes(from NID) iter.Seq2[Node, error] {
 	return func(yield func(Node, error) bool) {
+		if ix := f.index; ix != nil {
+			i, _ := slices.BinarySearch(ix.sorted, from)
+			for _, id := range ix.sorted[i:] {
+				if !yield(ix.nodes[id], nil) {
+					return
+				}
+			}
+			return
+		}
 		if f.live != nil {
 			if err := f.live.nbt.walk(uint64(from), func(v leafEntry) bool { return yield(v.node, nil) }); err != nil {
 				yield(Node{}, err)
@@ -364,6 +383,15 @@ func (f *File) Nodes(from NID) iter.Seq2[Node, error] {
 // an I/O failure and ends the sequence.
 func (f *File) Blocks(from BID) iter.Seq2[Block, error] {
 	return func(yield func(Block, error) bool) {
+		if ix := f.index; ix != nil {
+			i, _ := slices.BinarySearch(ix.bids, from.key())
+			for _, id := range ix.bids[i:] {
+				if !yield(ix.blocks[id], nil) {
+					return
+				}
+			}
+			return
+		}
 		if f.live != nil {
 			if err := f.live.bbt.walk(from.key(), func(v leafEntry) bool { return yield(v.block, nil) }); err != nil {
 				yield(Block{}, err)
