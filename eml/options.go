@@ -57,6 +57,7 @@ type config struct {
 	noEmbedded bool
 	provenance item.Provenance
 	dates      map[item.DateSource]item.Date
+	defects    []item.Defect
 }
 
 // WithLimits sets resource limits.
@@ -87,4 +88,11 @@ func WithDate(source item.DateSource, d item.Date) Option {
 		}
 		c.dates[source] = d
 	}
+}
+
+// WithDefects records defects that a container found in the message's bytes,
+// such as a text cut short, so that [Message.Defects] lists them first. Without
+// them a damaged message would look complete. It has no effect on a [Reader].
+func WithDefects(defects ...item.Defect) Option {
+	return func(c *config) { c.defects = append(c.defects, defects...) }
 }
