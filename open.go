@@ -7,6 +7,7 @@ import (
 	"iter"
 	"os"
 
+	"recursiveai.org/go/onemail/convert"
 	"recursiveai.org/go/onemail/dbx"
 	"recursiveai.org/go/onemail/eml"
 	"recursiveai.org/go/onemail/emlx"
@@ -50,7 +51,8 @@ type openConfig struct {
 type OpenOption func(*openConfig)
 
 // WithMIMEOptions passes options to the MIME reader, for messages read from
-// EML, mbox, Maildir, Apple Mail and Outlook Express.
+// EML, mbox, Maildir, Apple Mail and Outlook Express. eml.WithUnpacker(nil)
+// shows TNEF parts as the files they are.
 func WithMIMEOptions(opts ...eml.Option) OpenOption {
 	return func(c *openConfig) { c.mime = append(c.mime, opts...) }
 }
@@ -65,13 +67,16 @@ func WithMboxOptions(opts ...mbox.Option) OpenOption {
 // recognised format are read as a MIME message. The item reads from data, which
 // must not change while it is in use.
 //
+// Here and in [Open] and [OpenFile], a TNEF part of a MIME message is shown by
+// what it holds (see [convert.UnpackTNEF]); the message itself is unchanged.
+//
 // A store, such as an mbox or a PST, gives a [*FormatError]: use [Open].
 func Parse(data []byte) (item.Item, error) {
 	switch f := sniff.Bytes(data); f {
 	case item.FormatEML, sniff.Unknown:
-		return asItem(eml.Parse(data))
+		return asItem(eml.Parse(data, config(nil).mime...))
 	case item.FormatMSG, item.FormatTNEF, item.FormatEMLX:
-		return single(f, bytes.NewReader(data), int64(len(data)), openConfig{})
+		return single(f, bytes.NewReader(data), int64(len(data)), config(nil))
 	default:
 		return nil, &FormatError{f}
 	}
@@ -196,8 +201,10 @@ func Open(r io.ReaderAt, size int64, opts ...OpenOption) (*Source, error) {
 	return open(format, r, size, config(opts))
 }
 
+// config is the readers' options: a TNEF part is shown by what it holds,
+// unless the caller says otherwise.
 func config(opts []OpenOption) openConfig {
-	var c openConfig
+	c := openConfig{mime: []eml.Option{eml.WithUnpacker(convert.UnpackTNEF)}}
 	for _, o := range opts {
 		o(&c)
 	}

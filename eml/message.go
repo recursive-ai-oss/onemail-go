@@ -34,6 +34,9 @@ type Message struct {
 	found      []item.Defect
 	maxDefects int
 	truncated  bool
+
+	unpacker Unpacker
+	unpacked map[*Entity]*Unpacked
 }
 
 var _ item.Item = (*Message)(nil)
@@ -74,7 +77,7 @@ func parse(s *scanner, src *source, size int64) (*Message, error) {
 		return nil, err
 	}
 	m := &Message{Root: root, maxDefects: s.cfg.limits.MaxDefects, truncated: s.truncated,
-		dates: s.cfg.dates, found: s.cfg.defects, provenance: s.cfg.provenance}
+		dates: s.cfg.dates, found: s.cfg.defects, provenance: s.cfg.provenance, unpacker: s.cfg.unpacker}
 	if m.provenance.Format == "" {
 		m.provenance = item.Provenance{Format: item.FormatEML, Length: size, Index: -1}
 	}
@@ -177,7 +180,9 @@ func (m *Message) TextBody() (*item.Body, error) { return m.body("text/plain") }
 func (m *Message) HTMLBody() (*item.Body, error) { return m.body("text/html") }
 
 // RTFBody returns nil: MIME messages carry no rich text body of their own.
-func (m *Message) RTFBody() (*item.Body, error) { return nil, nil }
+func (m *Message) RTFBody() (*item.Body, error) {
+	return m.unpackedBody(func(u *Unpacked) *item.Body { return u.RTF }), nil
+}
 
 // Attachments returns the attachments. An attached message has an Embedded
 // item, which is a *Message.
@@ -246,6 +251,9 @@ func (m *Message) defects() []item.Defect {
 			}
 		}
 	}
+	for _, u := range m.allUnpacked() {
+		list = append(list, u.Defects...)
+	}
 	if n := m.maxDefects; n > 0 && len(list) > n {
 		list = list[:n+1]
 		list[n].Code, list[n].Family = item.DefectLimitExceeded, Family
@@ -291,7 +299,12 @@ func (m *Message) body(want string) (*item.Body, error) {
 	if e := m.bodyEntity(want); e != nil {
 		return e.textBody()
 	}
-	return nil, nil
+	return m.unpackedBody(func(u *Unpacked) *item.Body {
+		if want == "text/html" {
+			return u.HTML
+		}
+		return u.Text
+	}), nil
 }
 
 func (m *Message) attachments() []item.Attachment {
@@ -314,6 +327,10 @@ func (m *Message) attachments() []item.Attachment {
 			continue
 		}
 		if e == text || e == html {
+			continue
+		}
+		if u := m.unpack(e); u != nil {
+			list = append(list, u.Attachments...)
 			continue
 		}
 		disposition, _ := e.Disposition()
@@ -348,7 +365,7 @@ func (m *Message) attachment(e *Entity, disposition string) item.Attachment {
 			if start < 0 {
 				p.Length = -1
 			}
-			return &Message{Root: inner, maxDefects: maxDefects, provenance: p}, nil
+			return &Message{Root: inner, maxDefects: maxDefects, provenance: p, unpacker: m.unpacker}, nil
 		}
 	}
 	return a

@@ -2,6 +2,7 @@ package onemail
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"io"
 	"os"
@@ -10,8 +11,10 @@ import (
 	"testing"
 
 	"recursiveai.org/go/onemail/item"
+	"recursiveai.org/go/onemail/mapi"
 	"recursiveai.org/go/onemail/pst"
 	"recursiveai.org/go/onemail/sniff"
+	"recursiveai.org/go/onemail/tnef"
 )
 
 func TestOpenFile(t *testing.T) {
@@ -111,5 +114,32 @@ func TestRefusals(t *testing.T) {
 	}
 	if it, err := Parse([]byte("\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1junk")); it != nil || err == nil {
 		t.Errorf("%v %v", it, err)
+	}
+}
+
+func TestTNEFShownByWhatItHolds(t *testing.T) {
+	inner := mapi.NewMessage()
+	inner.Props.Set(mapi.String(mapi.PidTagBody, "from the stream"))
+	var stream bytes.Buffer
+	if _, err := tnef.Write(&stream, inner); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		data     []byte
+		attached int
+	}{{append(stream.Bytes(), "\r\n"...), 0}, {stream.Bytes()[:20], 1}} {
+		it, err := Parse([]byte("Content-Type: application/ms-tnef\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+			base64.StdEncoding.EncodeToString(c.data) + "\r\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		attached, err := it.Attachments()
+		if err != nil || len(attached) != c.attached {
+			t.Fatalf("%d attachments, %v", len(attached), err)
+		}
+		body, err := it.TextBody()
+		if err != nil || (body != nil) != (c.attached == 0) {
+			t.Fatalf("body %v, %v", body, err)
+		}
 	}
 }

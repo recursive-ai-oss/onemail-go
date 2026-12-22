@@ -43,6 +43,43 @@ func isTNEF(p part) (bool, error) {
 	return bytes.Equal(head, tnefSignature), err
 }
 
+// DefectTNEFTrailingCRLF, of the TNEF family, reports a stream followed by a
+// line break, which was passed over.
+const DefectTNEFTrailingCRLF item.Code = "ambiguous-tnef-trailing-cr-lf"
+
+// UnpackTNEF, given to [eml.WithUnpacker], shows a message's TNEF part as
+// Outlook does: what the stream holds takes the part's place. A part that
+// [FromMIME] would not unpack, because it is damaged or belongs to another
+// message (MS-OXCMAIL section 2.2.3.8), stays an attachment.
+func UnpackTNEF(header *eml.Header, e *eml.Entity) *eml.Unpacked {
+	kind, _ := e.ContentType()
+	im := &importer{c: newConfig(nil)}
+	// A part that cannot be read is left as it is, for whoever reads it to see
+	// the error.
+	t, _, err := im.tnef(part{e: e, kind: kind}, header)
+	if err != nil || t == nil {
+		return nil
+	}
+	m := t.file.Message()
+	u := &eml.Unpacked{}
+	if u.Attachments, err = m.Attachments(); err != nil {
+		return nil
+	}
+	if u.Text, err = m.TextBody(); err != nil {
+		return nil
+	}
+	if u.HTML, err = m.HTMLBody(); err != nil {
+		return nil
+	}
+	if u.RTF, err = m.RTFBody(); err != nil {
+		return nil
+	}
+	if t.trailingCRLF {
+		u.Defects = []item.Defect{{Family: tnef.Family, Code: DefectTNEFTrailingCRLF, Offset: -1}}
+	}
+	return u
+}
+
 // tnef reads a part as TNEF. It returns nil for a part that is not TNEF, and
 // nil with a reason for one that is but must not be unpacked (MS-OXCMAIL
 // section 2.2.3.8).
