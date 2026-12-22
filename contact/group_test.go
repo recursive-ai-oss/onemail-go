@@ -63,3 +63,22 @@ func TestGroupSeesChanges(t *testing.T) {
 	card.RemoveProperties("TITLE")
 	count("b", 1)
 }
+
+// Every value asks for the version, so it is read from the card once.
+func TestVersionIsNotSearchedForEachValue(t *testing.T) {
+	f, err := Parse([]byte("BEGIN:VCARD\r\nVERSION:4.0\r\nTEL:1\r\nEND:VCARD\r\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := f.Cards()[0]
+	card.derived().version = "2.1"
+	if got := card.Version(); got != Version21 {
+		t.Errorf("version %q was searched for again", got)
+	}
+	if err := card.Property("VERSION").SetValue("3.0"); err != nil {
+		t.Fatal(err)
+	}
+	if got := card.Version(); got != Version30 {
+		t.Errorf("version %q after a change", got)
+	}
+}

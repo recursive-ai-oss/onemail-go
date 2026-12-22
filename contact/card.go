@@ -37,11 +37,36 @@ func (c *Card) Version() Version {
 }
 
 // VersionText returns VERSION as written.
-func (c *Card) VersionText() string {
-	if p := c.Property("VERSION"); p != nil {
-		return p.Value()
+func (c *Card) VersionText() string { return c.derived().version }
+
+// derived is what is read from the whole card. Every value asks for the
+// version and callers ask for every group in turn, so neither is searched for
+// each time.
+type derived struct {
+	version string
+	groups  map[string][]*cl.Property
+}
+
+func (c *Card) derived() *derived {
+	slot := memo.Of(c.Component)
+	if kept := slot.Load(); kept != nil {
+		if d, ok := (*kept).(*derived); ok {
+			return d
+		}
 	}
-	return ""
+	d := &derived{groups: map[string][]*cl.Property{}}
+	if p := c.Property("VERSION"); p != nil {
+		d.version = p.Value()
+	}
+	for _, p := range c.Properties("") {
+		if g := p.Group(); g != "" {
+			g = cl.UpperASCII(g)
+			d.groups[g] = append(d.groups[g], p)
+		}
+	}
+	v := any(d)
+	slot.Store(&v)
+	return d
 }
 
 func (c *Card) unescape(s string) string {
@@ -423,22 +448,5 @@ func (c *Card) Groups() []string {
 
 // Group returns the properties of a group, compared without letter case.
 func (c *Card) Group(name string) []*cl.Property {
-	// The callers of Group mostly ask for every group in turn, so the groups
-	// are indexed once and not searched for each time.
-	slot := memo.Of(c.Component)
-	var index map[string][]*cl.Property
-	if kept := slot.Load(); kept != nil {
-		index = (*kept).(map[string][]*cl.Property)
-	} else {
-		index = map[string][]*cl.Property{}
-		for _, p := range c.Properties("") {
-			if g := p.Group(); g != "" {
-				g = cl.UpperASCII(g)
-				index[g] = append(index[g], p)
-			}
-		}
-		v := any(index)
-		slot.Store(&v)
-	}
-	return slices.Clone(index[cl.UpperASCII(name)])
+	return slices.Clone(c.derived().groups[cl.UpperASCII(name)])
 }
