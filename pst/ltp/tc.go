@@ -20,6 +20,7 @@ type TableContext struct {
 
 	// The row matrix is one heap allocation or the data of a subnode, in
 	// which no row straddles a block.
+	matrixID       HNID
 	matrix         []byte
 	data           *ndb.Data
 	perBlock, rows int
@@ -98,7 +99,8 @@ func (h *Heap) TableContext() (*TableContext, error) {
 		h.report(DefectTCRowIndexShape, h.offset(h.root.Block()), 0)
 		t.index = nil
 	}
-	return t, t.openMatrix(HNID(le.Uint32(info[14:])))
+	t.matrixID = HNID(le.Uint32(info[14:]))
+	return t, t.openMatrix(t.matrixID)
 }
 
 // typeSize returns the size of a fixed-size property type, 0 for another.
