@@ -71,6 +71,10 @@ func TestHostileRulesEnd(t *testing.T) {
 			time.Date(9000, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(9001, 1, 1, 0, 0, 0, 0, time.UTC)))
 		expand(t, "DTSTART:20260101T000000\r\n"+event)
 	}
+	// An exclusion rule far denser than its series, and rules whose first
+	// period is almost wholly before the start.
+	expand(t, "DTSTART:20260101T000000\r\nRRULE:FREQ=YEARLY\r\nEXRULE:FREQ=SECONDLY;BYSECOND=30\r\n")
+	expand(t, "DTSTART:20261231T235959\r\n"+many("FREQ=YEARLY;BYDAY=MO,TU,WE,TH,FR,SA,SU;BYHOUR="+all(0, 23)+";BYMINUTE="+all(0, 59)+";BYSECOND="+all(0, 59)))
 	// A VTIMEZONE whose rules never produce a change.
 	zone := "BEGIN:VTIMEZONE\r\nTZID:Z\r\nBEGIN:STANDARD\r\nDTSTART:19700101T000000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0100\r\n" +
 		many("FREQ=SECONDLY;BYMONTH=2;BYMONTHDAY=30") + "END:STANDARD\r\nEND:VTIMEZONE\r\n"

@@ -233,6 +233,7 @@ type series struct {
 
 // ruleSet is an EXRULE, generated as far as it has been needed.
 type ruleSet struct {
+	run   *run
 	gen   ruleGen
 	left  int
 	until int64
@@ -241,7 +242,9 @@ type ruleSet struct {
 }
 
 func (x *ruleSet) has(wall int64) bool {
-	for !x.done && (len(x.walls) == 0 || x.walls[len(x.walls)-1] < wall) {
+	for !x.done && !x.run.stopped && (len(x.walls) == 0 || x.walls[len(x.walls)-1] < wall) {
+		// Catching up with the series is work that yields nothing.
+		x.run.scanned()
 		w, ok := x.gen.next()
 		if !ok || w > x.until || x.left == 0 {
 			x.done = true
@@ -411,7 +414,7 @@ func (s *series) prepare() {
 		s.addSource(r.next)
 	}
 	for _, rule := range s.rules("EXRULE", false) {
-		x := &ruleSet{gen: newGen(rule), left: -1, until: maxSecond}
+		x := &ruleSet{run: s.run, gen: newGen(rule), left: -1, until: maxSecond}
 		if rule.Count > 0 {
 			x.left = rule.Count
 		}

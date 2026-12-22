@@ -3,6 +3,7 @@ package calendar
 import (
 	"cmp"
 	"slices"
+	"sort"
 	"time"
 
 	cl "recursiveai.org/go/onemail/contentline"
@@ -33,7 +34,6 @@ type ruleGen struct {
 	limited         bool // ended by maxEmpty
 	exhausted       bool // ended by the budget
 	done            bool
-	ordinalIgnored  bool
 }
 
 func sorted(v []int) []int {
@@ -124,15 +124,14 @@ func ignoresOrdinals(r cl.Rule) bool {
 func (g *ruleGen) next() (int64, bool) {
 	for !g.done {
 		for g.i < g.n {
-			i := g.i
-			g.i++
-			if g.pick != nil {
-				i = g.pick[i]
-			}
-			w := g.at(i)
+			w := g.nth(g.i)
 			if w < g.start {
+				// Instances are in order: find the first at or after the start
+				// without walking to it.
+				g.i += sort.Search(g.n-g.i, func(j int) bool { return g.nth(g.i+j) >= g.start })
 				continue
 			}
+			g.i++
 			if w > maxSecond {
 				g.done = true
 				return 0, false
@@ -161,7 +160,11 @@ func (g *ruleGen) next() (int64, bool) {
 	return 0, false
 }
 
-func (g *ruleGen) at(i int) int64 {
+// nth returns the i-th instance of the loaded period.
+func (g *ruleGen) nth(i int) int64 {
+	if g.pick != nil {
+		i = g.pick[i]
+	}
 	nm, ns := len(g.ms), len(g.ss)
 	per := len(g.hs) * nm * ns
 	rest := i % per

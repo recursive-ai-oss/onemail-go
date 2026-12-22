@@ -204,14 +204,15 @@ func (r *Reader) Next() (Line, bool) {
 	orphan := isWSP(r.data[start])
 	g := logical{max: r.cfg.limits.MaxLineBytes}
 	g.add(r.data[start:end])
-	qp := false
+	qp, looked := false, 0
 	for next < len(r.data) {
 		// vCard 2.1 ends a quoted-printable line with "=" to continue it, on a
 		// line whose leading space, if any, is part of the value.
 		if !orphan && !r.cfg.noQP && !g.cut && g.n > 0 && g.bytes()[g.n-1] == '=' {
 			// The parameters are early in the line; looking no further keeps
 			// this linear.
-			if !qp && g.n < 4096 {
+			if !qp && g.n != looked && g.n < 4096 {
+				looked = g.n
 				head := scanLine(g.bytes())
 				qp = head.colon >= 0 && g.n > head.colon+1 && encodingOf(head.params) == encQP
 			}
