@@ -4,9 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"os"
 	"path/filepath"
 
+	"recursiveai.org/go/onemail/dbx"
 	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/msg"
 	"recursiveai.org/go/onemail/olm"
@@ -43,8 +45,7 @@ type outcome struct {
 	items, failed int
 }
 
-// recovererFor tells the input's kind. PST, OST and DBX recovery are added
-// here.
+// recovererFor tells the input's kind.
 var recovererFor = func(input string, o recoverOptions) (recoverer, error) {
 	// A destroyed header leaves nothing to tell the format by.
 	if o.header {
@@ -66,7 +67,7 @@ var recovererFor = func(input string, o recoverOptions) (recoverer, error) {
 	case "pst", "ost":
 		return recoverPST, nil
 	case "dbx":
-		return nil, fmt.Errorf("recovering a %s store is not supported yet", s.format)
+		return recoverDBX, nil
 	}
 	return nil, fmt.Errorf("%s: recovery reads PST, OST, DBX and OLM, not %s", input, s.format)
 }
@@ -150,16 +151,9 @@ func recoverOLM(input, output string, o recoverOptions) (*outcome, error) {
 				err = createFile(path, write)
 			}
 		}
-		if err != nil {
-			report.Counts["failed"]++
-			continue
-		}
-		r.File, err = filepath.Rel(output, path)
-		if err != nil {
+		if err := report.add(r, output, path, err); err != nil {
 			return nil, err
 		}
-		report.Counts[r.Status]++
-		report.Items = append(report.Items, r)
 	}
 	for _, d := range a.Damage() {
 		report.Damage = append(report.Damage, fmt.Sprintf("%v at %d, %d bytes", d.Kind, d.Offset, d.Length))
@@ -176,6 +170,93 @@ func writeMSG(path string, e *entry) error {
 		_, err := msg.Write(w, m)
 		return err
 	})
+}
+
+// recoverDBX writes the messages an Outlook Express database, or the store
+// directory of them, no longer lists. Listed messages are not among them: a
+// plain conversion reads those.
+func recoverDBX(input, output string, o recoverOptions) (*outcome, error) {
+	var opts []dbx.RecoveryOption
+	if o.duplicates {
+		opts = append(opts, dbx.WithDuplicates())
+	}
+	info, err := os.Stat(input)
+	if err != nil {
+		return nil, err
+	}
+	var sources []iter.Seq2[*dbx.Recovered, error]
+	var damage func() []item.Defect
+	if info.IsDir() {
+		s, err := dbx.OpenStore(input)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range s.Folders() {
+			sources = append(sources, f.Recover(opts...))
+		}
+		damage = s.Defects
+	} else {
+		f, err := dbx.Open(input)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		sources, damage = append(sources, f.Recover(opts...)), f.Defects
+	}
+	report := &recoveryReport{Input: input, Format: "dbx", Items: []recovered{}, Counts: map[string]int{}}
+	out := newLayout(output)
+	for _, messages := range sources {
+		for m, err := range messages {
+			if err != nil {
+				return nil, err
+			}
+			r := recovered{Status: string(m.Status)}
+			if len(m.Segments) > 0 {
+				r.Source = fmt.Sprintf("offset %d", m.Segments[0])
+			}
+			for _, d := range m.Defects {
+				r.Defects = append(r.Defects, string(d.Code))
+			}
+			// Text that does not parse is still written, as it was read.
+			parsed, parseErr := m.Item(mimeOptions()...)
+			subject := ""
+			if parseErr == nil {
+				subject, _ = parsed.Subject()
+			}
+			path := out.file(m.Folder, subject, "."+o.format)
+			if o.format == "msg" {
+				if err = parseErr; err == nil {
+					err = writeMSG(path, &entry{item: parsed, raw: m.Open})
+				}
+			} else {
+				var write func(io.Writer) error
+				if write, err = mimeOf(&entry{raw: m.Open}); err == nil {
+					err = createFile(path, write)
+				}
+			}
+			if err := report.add(r, output, path, err); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for _, d := range damage() {
+		report.Damage = append(report.Damage, string(d.Code))
+	}
+	return &outcome{report, len(report.Items), report.Counts["failed"]}, nil
+}
+
+// add counts an item: as failed when writing it gave err.
+func (report *recoveryReport) add(r recovered, output, path string, err error) error {
+	if err != nil {
+		report.Counts["failed"]++
+		return nil
+	}
+	if r.File, err = filepath.Rel(output, path); err != nil {
+		return err
+	}
+	report.Counts[r.Status]++
+	report.Items = append(report.Items, r)
+	return nil
 }
 
 // recoverPST repairs a PST or OST into a new store, recovered.pst, which holds

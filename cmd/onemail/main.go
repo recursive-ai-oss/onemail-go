@@ -2,7 +2,8 @@
 // and recovers deleted or damaged items.
 //
 //	onemail inspect [--json] [--sizes] [--defects] <file-or-directory>...
-//	onemail convert [--to format] [--json] <input> <output>
+//	onemail convert [--to format] [--folder path] [--since date] [--before date] [--no-other-items]
+//	                [--add-to-existing] [--mbox-variant name] [--progress] [--json] <input> <output>
 //	onemail export  [--format eml|mbox|maildir|ics|vcf] [--folder path] [--no-other-items] [--json] <input> <directory>
 //	onemail recover [--format eml|msg] <input> <directory>
 //	onemail --version
@@ -10,11 +11,12 @@
 // No command replaces or removes a file that was there before it ran: an
 // output file must not exist, and an output directory must be absent or empty.
 //
-// The exit status is 0 on success, 1 when the run or an item of it failed and
-// 2 for a usage error.
+// The exit status is 0 on success, 1 when the run or an item of it failed, 2
+// for a usage error and 130 when a store conversion is interrupted.
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -27,16 +29,28 @@ func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 const usage = `usage:
   onemail inspect [--json] [--sizes] [--defects] <file-or-directory>...
-  onemail convert [--to format] [--json] <input> <output>
+  onemail convert [--to format] [--folder path] [--since date] [--before date] [--no-other-items]
+                  [--add-to-existing] [--mbox-variant name] [--progress] [--json] <input> <output>
   onemail export  [--format eml|mbox|maildir|ics|vcf] [--folder path] [--no-other-items] [--json] <input> <directory>
   onemail recover [--format eml|msg] <input> <directory>
   onemail --version
 
-convert writes one item. Its format follows the output name (.eml .mbox .msg
-.pst .ics .vcf .jcal .jcard .xcal .xcard .tnef) or --to, which maildir and emlx
-need. export writes a file or folder for every item of a store.
+convert writes an item, or a whole store. The format follows the output name
+(.eml .mbox .msg .pst .ics .vcf .jcal .jcard .xcal .xcard .tnef) or --to, which
+maildir and emlx need. A store goes into a PST, into one mbox file (an output
+name with an extension) or into a directory, its folders kept.
+  --folder path        only that folder and those below it
+  --since, --before    only items that arrived in the range: 2024-01-31 or
+                       2024-01-31T15:04:05Z, --before not included
+  --no-other-items     leave out appointments, tasks and contacts, which a mail
+                       store otherwise gets as files under _items
+  --add-to-existing    add to the PST at the output instead of making one
+  --mbox-variant name  mboxrd (the default), mboxo, mboxcl or mboxcl2
+  --progress           a line for each item on standard error
+export writes a file or folder for every item of a store.
 
-No command replaces a file that exists, and an output directory must be empty.
+No command replaces a file that exists, and an output directory must be empty;
+--add-to-existing is the exception, and leaves the file as it was on failure.
 `
 
 // usageError is a mistake in the command line: exit status 2.
@@ -50,7 +64,7 @@ func usagef(format string, a ...any) error { return usageError(fmt.Sprintf(forma
 var errItems = errors.New("some items could not be processed")
 
 func run(args []string, stdout, stderr io.Writer) int {
-	err := dispatch(args, stdout)
+	err := dispatch(args, stdout, stderr)
 	var u usageError
 	switch {
 	case err == nil:
@@ -58,13 +72,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case errors.As(err, &u):
 		fmt.Fprintf(stderr, "onemail: %s\n%s", clean(u.Error()), usage)
 		return 2
+	case errors.Is(err, context.Canceled):
+		fmt.Fprintln(stderr, "onemail: interrupted")
+		return 130
 	default:
 		fmt.Fprintf(stderr, "onemail: %s\n", clean(err.Error()))
 		return 1
 	}
 }
 
-func dispatch(args []string, stdout io.Writer) error {
+func dispatch(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		return usagef("no command")
 	}
@@ -78,7 +95,7 @@ func dispatch(args []string, stdout io.Writer) error {
 	case "inspect":
 		return inspectCommand(args[1:], stdout)
 	case "convert":
-		return convertCommand(args[1:], stdout)
+		return convertCommand(args[1:], stdout, stderr)
 	case "export":
 		return exportCommand(args[1:], stdout)
 	case "recover":

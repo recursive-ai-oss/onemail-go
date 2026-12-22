@@ -160,3 +160,46 @@ func mustParse(t *testing.T, s string) *eml.Message {
 	}
 	return m
 }
+
+// TestConvertStore converts stores with the options that only they take.
+func TestConvertStore(t *testing.T) {
+	t.Chdir(t.TempDir())
+	dated := func(subject, envelope, date string) string {
+		return "From ann@example.org " + envelope + "\nSubject: " + subject + "\nDate: " + date + "\n\nHello\n\n"
+	}
+	write(t, "in.mbox", dated("early", "Mon Jan  1 10:00:00 2024", "Mon, 1 Jan 2024 10:00:00 +0000")+dated("late", "Fri Mar  1 10:00:00 2024", "Fri, 1 Mar 2024 10:00:00 +0000"))
+	must := func(want int, args ...string) string {
+		t.Helper()
+		code, out := tool(args...)
+		if code != want {
+			t.Fatalf("%v: exit %d: %s", args, code, out)
+		}
+		return out
+	}
+	out := must(0, "convert", "--json", "--progress", "in.mbox", "all.pst")
+	for _, want := range []string{`"read":2,"written":2,"skipped":0`, `"subject":"late","outcome":"written"`, "2 written [] late"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %s in %s", want, out)
+		}
+	}
+	if out = must(0, "convert", "--since", "2024-02-01", "--mbox-variant", "mboxo", "in.mbox", "new.mbox"); !strings.Contains(out, "read 2, written 1, skipped 1") {
+		t.Error(out)
+	}
+	// A single message joins the store that the first run made.
+	write(t, "one.eml", message)
+	must(0, "convert", "--add-to-existing", "one.eml", "all.pst")
+	if out = must(0, "inspect", "all.pst"); !strings.Contains(out, "Figures") || !strings.Contains(out, "early") {
+		t.Error(out)
+	}
+	must(1, "convert", "in.mbox", "all.pst")
+	must(1, "convert", "--add-to-existing", "in.mbox", "absent.pst")
+	for _, args := range [][]string{
+		{"--add-to-existing", "--to", "eml", "in.mbox", "x"},
+		{"--mbox-variant", "mboxz", "in.mbox", "x.mbox"},
+		{"--mbox-variant", "mboxo", "in.mbox", "x.pst"},
+		{"--since", "yesterday", "in.mbox", "x.pst"},
+		{"--since", "2024-01-01", "one.eml", "x.pst"},
+	} {
+		must(2, append([]string{"convert"}, args...)...)
+	}
+}

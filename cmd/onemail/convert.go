@@ -359,10 +359,13 @@ func deliver(s *maildir.Store, folder string, e *entry, write func(io.Writer) er
 	return err
 }
 
-func convertCommand(args []string, w io.Writer) error {
-	var to, folder string
-	var noOther, asJSON bool
-	rest, err := flags{"--to": &to, "--folder": &folder, "--no-other-items": &noOther, "--json": &asJSON}.parse(args)
+func convertCommand(args []string, w, stderr io.Writer) error {
+	var to string
+	var o storeOptions
+	var asJSON bool
+	rest, err := flags{"--to": &to, "--folder": &o.folder, "--no-other-items": &o.noOther, "--json": &asJSON,
+		"--since": &o.since, "--before": &o.before, "--add-to-existing": &o.add, "--mbox-variant": &o.variant,
+		"--progress": &o.progress}.parse(args)
 	if err != nil {
 		return err
 	}
@@ -379,6 +382,10 @@ func convertCommand(args []string, w io.Writer) error {
 	if !targets[to] {
 		return usagef("unknown format %q", to)
 	}
+	opts, err := o.options(to)
+	if err != nil {
+		return err
+	}
 	report := newReport(w, asJSON)
 	s, err := openTree(input)
 	if errors.Is(err, errUnknown) {
@@ -390,8 +397,15 @@ func convertCommand(args []string, w io.Writer) error {
 	}
 	defer s.shut()
 
+	// Adding to a store, and the variants of mbox, are the store conversion's
+	// work whatever the input holds.
+	asStore := o.add || o.variant != ""
+	if !s.store && !asStore && (o.folder != "" || o.since != "" || o.before != "") {
+		return usagef("--folder, --since and --before choose from a store, and %q is one item", input)
+	}
+
 	// A calendar or a card file is one document, however many items it holds.
-	if doc := s.document; doc != nil {
+	if doc := s.document; doc != nil && !asStore && o.folder == "" && o.since == "" && o.before == "" {
 		isCard := s.format == string(item.FormatVCard) || s.format == string(sniff.JCard) || s.format == string(sniff.XCard)
 		wantCard := to == "vcf" || to == "jcard" || to == "xcard"
 		wantCalendar := to == "ics" || to == "jcal" || to == "xcal"
@@ -405,8 +419,12 @@ func convertCommand(args []string, w io.Writer) error {
 			return report.finish()
 		}
 	}
-	if s.store {
-		return convertStore(s, output, to, storeOptions{folder: folder, noOther: noOther}, report)
+	if s.store || asStore {
+		var progress io.Writer
+		if o.progress {
+			progress = stderr
+		}
+		return convertStore(input, output, to, opts, progress, report)
 	}
 	err = s.walk(func(e *entry) error {
 		if e.err != nil {
@@ -421,15 +439,4 @@ func convertCommand(args []string, w io.Writer) error {
 		return err
 	}
 	return report.finish()
-}
-
-type storeOptions struct {
-	folder  string
-	noOther bool
-}
-
-// convertStore converts a whole store into one target. It is not built yet;
-// export writes a store's items as files.
-var convertStore = func(s *source, output, to string, o storeOptions, r *report) error {
-	return fmt.Errorf("converting a whole %s store is not supported yet; use export", s.format)
 }

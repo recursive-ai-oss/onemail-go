@@ -1,12 +1,23 @@
 package display
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"recursiveai.org/go/onemail/eml"
 )
+
+// slowest is the longest a hostile input may take. The bound is there to catch
+// quadratic work, so WebAssembly, several times slower than native code, gets
+// more of it.
+func slowest() time.Duration {
+	if runtime.GOARCH == "wasm" {
+		return 30 * time.Second
+	}
+	return 5 * time.Second
+}
 
 // Each input would cost quadratic time or unbounded output without a limit.
 func TestHostileSize(t *testing.T) {
@@ -34,7 +45,7 @@ func TestHostileSize(t *testing.T) {
 	for name, html := range cases {
 		start := time.Now()
 		r := Sanitize(html, AllowRemoteContent())
-		if d := time.Since(start); d > 5*time.Second {
+		if d := time.Since(start); d > slowest() {
 			t.Errorf("%s: %v", name, d)
 		}
 		if len(r.HTML) > 70<<20 {
@@ -79,7 +90,7 @@ func TestHostileText(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if d := time.Since(start); d > 5*time.Second {
+		if d := time.Since(start); d > slowest() {
 			t.Errorf("%s: %v", name, d)
 		}
 		if testing.Verbose() {
@@ -92,7 +103,7 @@ func TestHostileText(t *testing.T) {
 	}
 	start := time.Now()
 	EncodeFlowed([]Paragraph{{Text: rep("a ", 1_000_000)}}, 0, false)
-	if d := time.Since(start); d > 5*time.Second {
+	if d := time.Since(start); d > slowest() {
 		t.Errorf("flowed: %v", d)
 	}
 }

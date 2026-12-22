@@ -253,7 +253,7 @@ func TestEditEverything(t *testing.T) {
 	inbox := folderByName(t, e, "Inbox")
 	ids := messages(t, e, inbox)
 
-	if _, err := pst.Edit(name); !errors.Is(err, ndb.ErrLocked) {
+	if _, err := pst.Edit(name); !errors.Is(err, ndb.ErrLocked) && runtimeLocks {
 		t.Fatalf("second editor: %v", err)
 	}
 	added, err := e.AddMessage(inbox, sample(20, 30000))

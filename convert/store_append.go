@@ -204,8 +204,13 @@ func (s *appendSink) Commit() error {
 	if err := s.release(); err != nil {
 		return err
 	}
+	beforeReplace()
 	return os.Rename(filepath.Join(s.work, "store.pst"), s.dst)
 }
+
+// beforeReplace lets a test stop between the two steps that complete an
+// addition: the copy is committed, the original is still in place.
+var beforeReplace = func() {}
 
 func (s *appendSink) release() error {
 	if s.lock == nil {

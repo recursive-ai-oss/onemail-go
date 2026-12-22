@@ -30,6 +30,19 @@ type report struct {
 	folders []folderCount
 	index   map[string]int
 	err     error // of writing the report
+
+	// What only a store conversion tells.
+	lossy             int
+	losses            []lossCount
+	defects, problems []string
+}
+
+type lossCount struct {
+	Family  string `json:"family"`
+	Code    string `json:"code"`
+	Kind    string `json:"kind"`
+	Items   int    `json:"items"`
+	Example string `json:"example,omitempty"`
 }
 
 type folderCount struct {
@@ -93,7 +106,12 @@ func (r *report) finish() error {
 			Skipped   int            `json:"skipped"`
 			SkippedBy map[string]int `json:"skippedBy"`
 			Folders   []folderCount  `json:"folders"`
-		}{"summary", r.read, r.done, total, r.skipped, append([]folderCount{}, r.folders...)}))
+			Lossy     int            `json:"withContentLoss,omitempty"`
+			Losses    []lossCount    `json:"losses,omitempty"`
+			Defects   []string       `json:"defects,omitempty"`
+			Errors    []string       `json:"errors,omitempty"`
+		}{"summary", r.read, r.done, total, r.skipped, append([]folderCount{}, r.folders...),
+			r.lossy, r.losses, r.defects, r.problems}))
 	} else {
 		_, err := fmt.Fprintf(r.w, "read %d, written %d, skipped %d\n", r.read, r.done, total)
 		for _, reason := range slices.Sorted(maps.Keys(r.skipped)) {
@@ -103,6 +121,15 @@ func (r *report) finish() error {
 			if f.Name != "" {
 				fmt.Fprintf(r.w, "  %s: %d\n", clean(f.Name), f.Count)
 			}
+		}
+		for _, l := range r.losses {
+			fmt.Fprintf(r.w, "  loss, %s: %d, as %s\n", clean(l.Code), l.Items, clean(l.Example))
+		}
+		for _, d := range r.defects {
+			fmt.Fprintf(r.w, "  defect: %s\n", clean(d))
+		}
+		for _, p := range r.problems {
+			fmt.Fprintf(r.w, "  error: %s\n", clean(p))
 		}
 		r.err = errors.Join(r.err, err)
 	}
