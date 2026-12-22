@@ -85,6 +85,14 @@ func (e *RefusedError) Error() string {
 // Is matches [ErrRefused].
 func (e *RefusedError) Is(target error) bool { return target == ErrRefused }
 
+// ErrCommitted matches the error of a commit that made the changes the state
+// of the file and then failed to finish, as when freed space could not be
+// zeroed. The changes must not be made again.
+var ErrCommitted = errors.New("pst: the changes are committed, but clean-up failed")
+
+// errPanicked stops an editor that a panic left half-way through writing.
+var errPanicked = errors.New("a panic interrupted the writing")
+
 // DefectBlockReferenceCount: a block is named more often than its reference
 // count says. An [Editor] never frees it.
 const DefectBlockReferenceCount item.Code = "block-reference-count"
@@ -133,8 +141,10 @@ func WithReadOptions(opts ...Option) EditOption {
 // torn and that Sync is honoured.
 //
 // What a change frees is not reused before the next commit. An Editor is not
-// safe for concurrent use. After a failed write or commit every later call
-// returns the error, and only Close is left to do.
+// safe for concurrent use. After a failed write or commit, or a panic of the
+// Storage while writing, every later call returns the error, and only Close is
+// left to do. A commit that fails after it has taken effect says so with
+// [ErrCommitted].
 type Editor struct {
 	s      Storage
 	closer io.Closer
@@ -145,6 +155,7 @@ type Editor struct {
 	// header is the committed header as stored, which keeps what this package
 	// does not interpret.
 	header []byte
+	damage int // defects found while opening
 	nbt    editTree
 	bbt    editTree
 
@@ -367,6 +378,7 @@ func (e *Editor) open() error {
 			damage++
 		}
 	}
+	e.damage = damage
 	if damage > e.cfg.threshold {
 		risk(RiskDamage, ReasonDamage)
 	}
@@ -386,6 +398,31 @@ func (e *Editor) open() error {
 	e.blocks = NewBlockBuilder(h.Encryption, e.takeBID, e.place)
 	view.live = e
 	return nil
+}
+
+// CountDamage counts n defects that a layer above found while opening towards
+// the threshold, together with those of the node database. Over it, and without
+// [RiskDamage] allowed, it returns a [*RefusedError].
+func (e *Editor) CountDamage(n int) error {
+	if n > 0 && e.damage+n > e.cfg.threshold && e.cfg.allow&RiskDamage == 0 {
+		return &RefusedError{[]Refusal{{ReasonDamage, true}}}
+	}
+	return nil
+}
+
+// Stop makes the editor refuse further use because of err, which it returns,
+// wrapped. It is for a layer above that can no longer tell what the editor
+// holds.
+func (e *Editor) Stop(err error) error { return e.fail(err) }
+
+// stopOnPanic is deferred around writing: if a panic of the storage unwinds
+// through, it stops the editor, as going on from half a commit could zero what
+// is now in use.
+func (e *Editor) stopOnPanic() {
+	if v := recover(); v != nil {
+		e.fail(errPanicked)
+		panic(v)
+	}
 }
 
 // check walks both trees of a file being opened for editing: that they are
@@ -439,8 +476,12 @@ func (c *check) run() (bool, error) {
 		if id == 0 {
 			return
 		}
+		// A new block must not take an identifier something already names.
+		c.maxBlock = max(c.maxBlock, uint64(id)>>2)
 		if i, ok := slices.BinarySearch(c.bids, id.key()); ok {
 			c.found[i]++
+		} else {
+			c.e.view.report(DefectBlockNotFound, -1)
 		}
 	}
 	for _, n := range c.nodes {

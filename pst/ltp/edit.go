@@ -83,10 +83,51 @@ func EditProperties(h *Heap, b *ndb.BlockBuilder) (*PropertyEditor, error) {
 		}
 		e.records[p.id] = p
 	}
+	if err := e.checkSubnodes(); err != nil {
+		return nil, err
+	}
 	if len(h.Defects()) > 0 {
 		return nil, ErrRewrite
 	}
 	return e, nil
+}
+
+// The subnodes of a message that hold its tables (MS-PST section 2.4.5).
+const (
+	attachmentTable ndb.NID = 0x671
+	recipientTable  ndb.NID = 0x692
+)
+
+// checkSubnodes refuses properties that share a subnode, or that name one a
+// message keeps its recipients or attachments in: rewriting or deleting one of
+// them would take the data from the other.
+func (e *PropertyEditor) checkSubnodes() error {
+	named := map[ndb.NID]bool{}
+	for _, p := range e.records {
+		var n ndb.NID
+		switch {
+		case inlineFixed(p.t):
+			continue
+		case p.hnid != 0:
+			n = ndb.NID(p.hnid)
+		}
+		// An object's value names the subnode that holds it (MS-PST section
+		// 2.3.3.5), or in some files is that identifier alone.
+		if p.t == mapi.TypeObject && len(p.bytes) >= 4 {
+			n = ndb.NID(le.Uint32(p.bytes))
+			if _, ok := e.subs.Find(n); !ok {
+				continue
+			}
+		}
+		if n == 0 {
+			continue
+		}
+		if named[n] || n == attachmentTable || n == recipientTable || n.Type() == ndb.NIDTypeAttachment {
+			return fmt.Errorf("%w: subnode %#x is used twice", ErrRewrite, uint32(n))
+		}
+		named[n] = true
+	}
+	return nil
 }
 
 // Has reports whether there is a property with the identifier.
