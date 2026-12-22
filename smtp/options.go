@@ -38,6 +38,18 @@ type Limits struct {
 	ReplyLines int
 }
 
+// What applies when no option or [Limits] field says otherwise.
+const (
+	// DefaultConnectTimeout bounds connecting; see [WithConnectTimeout].
+	DefaultConnectTimeout = wire.DefaultConnectTimeout // 30 seconds
+	// DefaultReadTimeout bounds each wait; see [WithReadTimeout].
+	DefaultReadTimeout = wire.DefaultReadTimeout // 2 minutes
+	// DefaultWriteTimeout bounds each write; see [WithWriteTimeout].
+	DefaultWriteTimeout = wire.DefaultWriteTimeout // 2 minutes
+	// DefaultMaxResponse is [Limits.Response].
+	DefaultMaxResponse = wire.DefaultMaxResponse // 64 MiB
+)
+
 // DefaultChunkSize is the size of a BDAT chunk unless [WithChunkSize] says
 // otherwise.
 const DefaultChunkSize = 256 << 10

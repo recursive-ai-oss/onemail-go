@@ -2,10 +2,14 @@ package krb5_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
+	"os"
 
 	"recursiveai.org/go/onemail/sasl"
 	"recursiveai.org/go/onemail/sasl/krb5"
+	"recursiveai.org/go/onemail/smtp"
 )
 
 func ExampleNewWithPassword() {
@@ -31,6 +35,31 @@ func ExampleNewWithPassword() {
 	credentials := sasl.Credentials{GSS: client}
 	fmt.Println(client.Principal(), credentials.GSS != nil)
 	// Output: alice@EXAMPLE.COM true
+}
+
+// After kinit, or signing in to a machine in a Kerberos realm, this is all it
+// takes to sign in to a mail server.
+func ExampleNewFromDefaultCache() {
+	// For this example only: make sure nobody is signed in.
+	defer os.Setenv("KRB5CCNAME", os.Getenv("KRB5CCNAME"))
+	os.Setenv("KRB5CCNAME", "FILE:no-such-cache")
+
+	kerberos, err := krb5.NewFromDefaultCache(krb5.WithResolver(net.DefaultResolver))
+	if errors.Is(err, krb5.ErrNoCredential) {
+		fmt.Println("not signed in: run kinit")
+		return
+	} else if err != nil {
+		fmt.Println(err)
+		return
+	}
+	client, err := smtp.Connect(context.Background(), "mail.example.com",
+		smtp.WithCredentials(sasl.Credentials{GSS: kerberos}))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer client.Close()
+	// Output: not signed in: run kinit
 }
 
 func ExampleParsePrincipal() {

@@ -433,3 +433,17 @@ func TestManyMechanisms(t *testing.T) {
 		t.Error(n, took)
 	}
 }
+
+func TestConnReportsTimeouts(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	c := smtp.NewConn(a, "mail.example.com")
+	if c.ReadTimeout() != smtp.DefaultReadTimeout || c.WriteTimeout() != smtp.DefaultWriteTimeout {
+		t.Error("defaults:", c.ReadTimeout(), c.WriteTimeout())
+	}
+	c = smtp.NewConn(a, "mail.example.com", smtp.WithReadTimeout(-1), smtp.WithWriteTimeout(time.Second))
+	if c.ReadTimeout() != 0 || c.WriteTimeout() != time.Second {
+		t.Error("set:", c.ReadTimeout(), c.WriteTimeout())
+	}
+}

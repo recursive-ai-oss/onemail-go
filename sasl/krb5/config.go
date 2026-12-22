@@ -19,6 +19,9 @@ type Config struct {
 	// Realms holds each realm's key distribution centres, as "host" or
 	// "host:port", optionally prefixed with "tcp/" or "udp/".
 	Realms map[string][]string
+	// DefaultCCacheName is default_ccache_name, as written: where
+	// [NewFromDefaultCache] looks when KRB5CCNAME is not set.
+	DefaultCCacheName string
 	// DomainRealm maps a host name, or a domain written with a leading dot,
 	// to its realm.
 	DomainRealm map[string]string
@@ -199,6 +202,8 @@ func (p *configParser) libdefault(key, value string) {
 	switch strings.ToLower(key) {
 	case "default_realm":
 		p.c.DefaultRealm = value
+	case "default_ccache_name":
+		p.c.DefaultCCacheName = value
 	case "dns_lookup_kdc":
 		p.c.NoDNSLookupKDC = !yes()
 	case "canonicalize":

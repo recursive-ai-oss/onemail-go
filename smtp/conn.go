@@ -84,6 +84,12 @@ func (c *Conn) Secure() bool { return c.w.Secure() }
 // TLSState returns the state of the TLS session, and false without one.
 func (c *Conn) TLSState() (tls.ConnectionState, bool) { return c.w.TLSState() }
 
+// ReadTimeout returns the longest wait for the server; zero means none.
+func (c *Conn) ReadTimeout() time.Duration { return c.w.ReadTimeout() }
+
+// WriteTimeout returns the longest time one write may take; zero means none.
+func (c *Conn) WriteTimeout() time.Duration { return c.w.WriteTimeout() }
+
 // SetReadTimeout changes the read timeout; zero or less means none.
 func (c *Conn) SetReadTimeout(d time.Duration) { c.w.SetReadTimeout(d) }
 

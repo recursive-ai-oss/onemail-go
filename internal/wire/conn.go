@@ -57,8 +57,8 @@ type Conn struct {
 // counts as encrypted. New does not read or write, whatever ImplicitTLS says.
 func New(nc net.Conn, host string, cfg Config) *Conn {
 	c := &Conn{nc: nc, cfg: cfg, host: host, lim: cfg.Limits.WithDefaults(), src: nc}
-	c.readTimeout.Store(int64(timeout(cfg.ReadTimeout, 2*time.Minute)))
-	c.writeTimeout = timeout(cfg.WriteTimeout, 2*time.Minute)
+	c.readTimeout.Store(int64(timeout(cfg.ReadTimeout, DefaultReadTimeout)))
+	c.writeTimeout = timeout(cfg.WriteTimeout, DefaultWriteTimeout)
 	_, c.secure = nc.(*tls.Conn)
 	return c
 }
@@ -71,7 +71,7 @@ func Dial(ctx context.Context, address string, cfg Config) (*Conn, error) {
 		return nil, fmt.Errorf("%w: %v", ErrArgument, err)
 	}
 	dctx := ctx
-	if d := timeout(cfg.ConnectTimeout, 30*time.Second); d > 0 {
+	if d := timeout(cfg.ConnectTimeout, DefaultConnectTimeout); d > 0 {
 		var cancel context.CancelFunc
 		dctx, cancel = context.WithTimeout(ctx, d)
 		defer cancel()
@@ -147,6 +147,12 @@ func (c *Conn) Close() error {
 	return c.nc.Close()
 }
 
+// ReadTimeout returns the longest wait for the server; zero means none.
+func (c *Conn) ReadTimeout() time.Duration { return time.Duration(c.readTimeout.Load()) }
+
+// WriteTimeout returns the longest time one write may take; zero means none.
+func (c *Conn) WriteTimeout() time.Duration { return c.writeTimeout }
+
 // SetReadTimeout changes the read timeout; zero or less means none. IDLE needs
 // a long one.
 func (c *Conn) SetReadTimeout(d time.Duration) { c.readTimeout.Store(int64(max(d, 0))) }
@@ -173,7 +179,7 @@ func (c *Conn) StartTLS(ctx context.Context) error {
 		return err
 	}
 	hctx := ctx
-	if d := timeout(c.cfg.ConnectTimeout, 30*time.Second); d > 0 {
+	if d := timeout(c.cfg.ConnectTimeout, DefaultConnectTimeout); d > 0 {
 		var cancel context.CancelFunc
 		hctx, cancel = context.WithTimeout(ctx, d)
 		defer cancel()

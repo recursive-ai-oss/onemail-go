@@ -4,7 +4,7 @@
 //
 // A [Client] starts from a password ([NewWithPassword]), a keytab
 // ([NewWithKeytab]) or a credential cache that another tool filled
-// ([NewFromCCache]). It is a sasl.GSSSource, so it goes straight into
+// ([NewFromCCache]); [NewFromDefaultCache] is the current user's sign-in. It is a sasl.GSSSource, so it goes straight into
 // sasl.Credentials:
 //
 //	client, err := krb5.NewWithPassword("alice@EXAMPLE.COM", password, krb5.WithConfig(config))
@@ -25,7 +25,8 @@
 // The only hosts contacted are the key distribution centres of the
 // configuration, or those found by DNS SRV records when, and only when, the
 // caller supplies a [Resolver]. No file is read unless the caller names it, and
-// no environment variable is consulted.
+// no environment variable is consulted, except by [NewFromDefaultCache] and
+// [LoadDefaultConfig], which look where the system's Kerberos tools do.
 //
 // Delegation of credentials to the server is not offered.
 package krb5

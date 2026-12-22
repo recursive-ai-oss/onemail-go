@@ -43,7 +43,7 @@ func (l Limits) WithDefaults() Limits {
 		}
 	}
 	set(&l.Line, 1<<20)
-	set(&l.Response, 64<<20)
+	set(&l.Response, DefaultMaxResponse)
 	set(&l.ReplyLines, 1000)
 	set(&l.BufferedLiteral, 16<<20)
 	set(&l.Nesting, 64)
@@ -62,6 +62,16 @@ func (l Limits) WithDefaults() Limits {
 // asterisks. data is valid only during the call. It is called from the reading
 // and from the writing goroutine.
 type TraceFunc func(sent bool, data []byte)
+
+// The time limits of a Config that sets none.
+const (
+	DefaultConnectTimeout = 30 * time.Second
+	DefaultReadTimeout    = 2 * time.Minute
+	DefaultWriteTimeout   = 2 * time.Minute
+)
+
+// DefaultMaxResponse is the Response limit of Limits that set none.
+const DefaultMaxResponse = 64 << 20
 
 // Config is how a connection is made and used.
 type Config struct {
