@@ -2,6 +2,7 @@ package imap
 
 import (
 	"context"
+	"fmt"
 	"iter"
 	"sync"
 	"time"
@@ -155,7 +156,7 @@ func (c *Client) idleOnce(ctx context.Context, renew time.Duration, deliver func
 			if !asked {
 				// The server ended IDLE of its own accord; starting again at
 				// once could spin.
-				return &CommandError{"IDLE", res}
+				return fmt.Errorf("%w: the server ended IDLE by itself", ErrViolation)
 			}
 			return nil
 		}

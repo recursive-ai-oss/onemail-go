@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"recursiveai.org/go/onemail/item"
 )
 
 // Criteria is what a message must match in Search, Sort and Thread. Build one
@@ -344,7 +346,7 @@ func (c *Client) Search(ctx context.Context, criteria Criteria, opts ...SearchOp
 		}
 	})
 	if err == nil && tooMany {
-		err = responsesLimit(maxItems)
+		err = &item.LimitError{Limit: "search results", Max: int64(maxItems)}
 	}
 	if err != nil {
 		return nil, err
@@ -420,7 +422,7 @@ func (c *Client) Sort(ctx context.Context, keys []SortKey, criteria Criteria, op
 		}
 	})
 	if err == nil && tooMany {
-		err = responsesLimit(c.c.cfg.limits.MaxItems)
+		err = &item.LimitError{Limit: "sort results", Max: int64(c.c.cfg.limits.MaxItems)}
 	}
 	if err != nil {
 		return nil, err
@@ -458,11 +460,15 @@ func (c *Client) Thread(ctx context.Context, algorithm string, criteria Criteria
 		return nil, err
 	}
 	out := []*ThreadNode{}
+	kept := c.c.budget()
 	_, err := c.run(ctx, cmd, func(r *Response) {
-		if r.data("THREAD") {
+		if r.data("THREAD") && kept.take(r) {
 			out = append(out, threads(r.Data)...)
 		}
 	})
+	if err == nil {
+		err = kept.err()
+	}
 	if err != nil {
 		return nil, err
 	}

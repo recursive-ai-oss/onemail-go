@@ -2,7 +2,6 @@ package imap
 
 import (
 	"context"
-	"math"
 	"slices"
 	"strings"
 )
@@ -79,7 +78,7 @@ func (c *Client) emit(e Event) {
 	if !c.connected {
 		return
 	}
-	if m := c.mailbox; c.resync && m != nil && (e.Kind == EventFetch || e.Kind == EventVanished) && len(m.Resync) < maxPendingEvents {
+	if m := c.mailbox; c.resync && m != nil && (e.Kind == EventFetch || e.Kind == EventVanished) && len(m.Resync) < min(maxPendingEvents, c.c.cfg.limits.MaxItems) {
 		m.Resync = append(m.Resync, e)
 	}
 	if c.capture != nil && len(*c.capture) < maxPendingEvents {
@@ -436,10 +435,9 @@ func (c *Client) List(ctx context.Context, reference, pattern string, opts ...Li
 	}
 	var out []MailboxInfo
 	statuses := map[string]map[string]uint64{}
-	tooMany := false
+	kept := c.c.budget()
 	_, err := c.run(ctx, cmd, func(r *Response) {
-		if len(out) >= c.c.cfg.limits.MaxItems || len(statuses) >= c.c.cfg.limits.MaxItems {
-			tooMany = true
+		if !kept.take(r) {
 			return
 		}
 		if mailbox, items, ok := r.MailboxStatus(); ok {
@@ -456,8 +454,8 @@ func (c *Client) List(ctx context.Context, reference, pattern string, opts ...Li
 			out = append(out, info)
 		}
 	})
-	if err == nil && tooMany {
-		err = responsesLimit(min(c.c.cfg.limits.MaxItems, math.MaxInt))
+	if err == nil {
+		err = kept.err()
 	}
 	if err != nil {
 		return nil, err

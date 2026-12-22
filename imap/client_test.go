@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"recursiveai.org/go/onemail/imap"
+	"recursiveai.org/go/onemail/item"
 )
 
 const preauth = "* PREAUTH [CAPABILITY IMAP4rev1 IDLE] ready"
@@ -31,7 +32,10 @@ func connect(t *testing.T, greeting string, replies map[string]string, opts ...i
 func TestPreauthWithRequiredStartTLSFails(t *testing.T) {
 	s := newFakeServer("* PREAUTH [CAPABILITY IMAP4rev1 STARTTLS] ready", nil)
 	defer s.close()
-	_, err := imap.Dial(context.Background(), s.address, imap.WithStartTLS(imap.StartTLSRequired))
+	c, err := imap.Dial(context.Background(), s.address, imap.WithStartTLS(imap.StartTLSRequired))
+	if err == nil {
+		c.Close()
+	}
 	if !errors.Is(err, imap.ErrTLSRequired) {
 		t.Fatal(err)
 	}
@@ -49,7 +53,10 @@ func TestDataBeforeHandshakeEndsConnection(t *testing.T) {
 	s.replies = map[string]string{"STARTTLS": ""}
 	s.injectAfterOK = "* CAPABILITY IMAP4rev1 AUTH=PLAIN\r\n"
 	defer s.close()
-	_, err := imap.Dial(context.Background(), s.address)
+	c, err := imap.Dial(context.Background(), s.address)
+	if err == nil {
+		c.Close()
+	}
 	if !errors.Is(err, imap.ErrViolation) {
 		t.Fatal(err)
 	}
@@ -164,5 +171,14 @@ func TestIdle(t *testing.T) {
 			t.Fatalf("%d goroutines, %d before", runtime.NumGoroutine(), before)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// Each response is within the limits, but not all of them together.
+func TestManyResponsesAreBounded(t *testing.T) {
+	line := "* LIST () \"/\" \"" + strings.Repeat("x", 100) + "\"\r\n"
+	c, _ := connect(t, preauth, map[string]string{"LIST": strings.Repeat(line, 100)}, imap.WithLimits(imap.Limits{MaxResponse: 1000}))
+	if _, err := c.List(context.Background(), "", "*"); !errors.Is(err, item.ErrLimit) {
+		t.Fatal(err)
 	}
 }

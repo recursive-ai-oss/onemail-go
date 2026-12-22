@@ -15,7 +15,8 @@ type Limits struct {
 	// MaxLine is the length of one line, without its line end. Default 1 MiB.
 	MaxLine int
 	// MaxResponse is the bytes one response may hold: its lines and buffered
-	// literals. Default 64 MiB.
+	// literals. It also bounds what one call keeps of many responses, such as
+	// a mailbox listing. Default 64 MiB.
 	MaxResponse int64
 	// MaxBufferedLiteral is the largest literal kept in memory. A larger one
 	// is discarded and reported as a defect. Default 16 MiB.
@@ -157,6 +158,7 @@ func (r *Reader) ReadResponse() (*Response, error) {
 		}
 		return nil, err
 	}
+	res.size = r.size
 	return res, nil
 }
 

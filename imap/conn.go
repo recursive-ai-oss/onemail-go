@@ -36,6 +36,7 @@ type Conn struct {
 	mode    LiteralMode
 	idleTag string
 	queue   []*Response // read while waiting for something else
+	held    *budget     // of the queue
 	observe func(*Response)
 }
 
@@ -257,12 +258,13 @@ func (c *Conn) Send(ctx context.Context, cmd *Command) (tag string, sent bool, e
 	return tag, true, c.w.Flush(ctx)
 }
 
-// maxQueued bounds the responses kept while waiting for something else.
-const maxQueued = 10_000
-
+// hold keeps a response read while waiting for something else.
 func (c *Conn) hold(res *Response) error {
-	if len(c.queue) >= maxQueued {
-		return c.w.Fail(ErrViolation)
+	if len(c.queue) == 0 {
+		c.held = c.budget()
+	}
+	if !c.held.take(res) {
+		return c.w.Fail(c.held.err())
 	}
 	c.queue = append(c.queue, res)
 	return nil
@@ -321,20 +323,18 @@ type Result struct {
 func (r *Result) OK() bool { return r.Completion.Status == "OK" }
 
 // Execute sends a command and reads until its completion, collecting the
-// untagged responses, at most Limits.MaxItems of them.
+// untagged responses, within Limits.MaxItems and Limits.MaxResponse in all.
 func (c *Conn) Execute(ctx context.Context, cmd *Command) (*Result, error) {
 	res := &Result{}
 	var err error
-	tooMany := false
+	kept := c.budget()
 	res.Completion, err = c.ExecuteFunc(ctx, cmd, func(r *Response) {
-		if len(res.Untagged) < c.cfg.limits.MaxItems {
+		if kept.take(r) {
 			res.Untagged = append(res.Untagged, r)
-		} else {
-			tooMany = true
 		}
 	})
-	if err == nil && tooMany {
-		err = responsesLimit(c.cfg.limits.MaxItems)
+	if err == nil {
+		err = kept.err()
 	}
 	if err != nil {
 		return nil, err
@@ -477,7 +477,7 @@ func (c *Conn) Authenticate(ctx context.Context, m sasl.Mechanism) (*Result, err
 	if err := send(nil, ""); err != nil {
 		return nil, err
 	}
-	result := &Result{}
+	result, kept := &Result{}, c.budget()
 	var failed error
 	for rounds := 0; ; rounds++ {
 		res, err := c.ReadResponse(ctx)
@@ -486,7 +486,7 @@ func (c *Conn) Authenticate(ctx context.Context, m sasl.Mechanism) (*Result, err
 		}
 		switch {
 		case res.Kind == Untagged:
-			if len(result.Untagged) < 100 {
+			if kept.take(res) {
 				result.Untagged = append(result.Untagged, res)
 			}
 		case res.Kind == Continuation:
@@ -541,6 +541,7 @@ func (c *Conn) IdleStart(ctx context.Context) (completion *Response, err error) 
 		return nil, err
 	}
 	var before []*Response
+	kept := c.budget()
 	for {
 		res, err := c.ReadResponse(ctx)
 		if err != nil {
@@ -554,7 +555,7 @@ func (c *Conn) IdleStart(ctx context.Context) (completion *Response, err error) 
 		case res.Kind == Tagged && res.Tag == tag:
 			c.queue = append(before, c.queue...)
 			return res, nil
-		case res.Kind == Untagged && len(before) < maxQueued:
+		case res.Kind == Untagged && kept.take(res):
 			before = append(before, res)
 		}
 	}
@@ -572,8 +573,9 @@ func (c *Conn) IdleDone(ctx context.Context) (*Result, error) {
 	c.idleTag = ""
 	res := &Result{}
 	var err error
+	kept := c.budget()
 	res.Completion, err = c.complete(ctx, tag, func(r *Response) {
-		if len(res.Untagged) < maxQueued {
+		if kept.take(r) {
 			res.Untagged = append(res.Untagged, r)
 		}
 	})

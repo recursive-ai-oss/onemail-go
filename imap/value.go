@@ -152,7 +152,8 @@ type Response struct {
 	// FirstLine is the first line without its line end.
 	FirstLine string
 
-	utf8 bool // mailbox names are UTF-8, not modified UTF-7
+	utf8 bool  // mailbox names are UTF-8, not modified UTF-7
+	size int64 // bytes it was read from, skipped literals aside
 }
 
 // ResponseCode is the bracketed part of a status response, such as

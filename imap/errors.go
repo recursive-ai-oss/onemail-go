@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"recursiveai.org/go/onemail/internal/wire"
-	"recursiveai.org/go/onemail/item"
 )
 
 // Errors matched with errors.Is. A limit that was reached matches
@@ -82,7 +81,3 @@ func (e *CapabilityError) Error() string {
 func (e *CapabilityError) Unwrap() error { return errors.ErrUnsupported }
 
 func argumentError(why string) error { return fmt.Errorf("%w: %s", ErrArgument, why) }
-
-func responsesLimit(max int) error {
-	return &item.LimitError{Limit: "responses of one command", Max: int64(max)}
-}

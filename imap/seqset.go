@@ -137,7 +137,8 @@ func (s SeqSet) String() string {
 }
 
 // sorted returns the ranges as ascending, disjoint [first, last] pairs, with
-// star in the place of "*". Numbers that are still 0 are left out.
+// star in the place of "*". With a star of 0 the elements that use it are left
+// out.
 func (s SeqSet) sorted(star uint32) []seqRange {
 	out := make([]seqRange, 0, len(s.ranges))
 	for _, r := range s.ranges {
@@ -151,10 +152,7 @@ func (s SeqSet) sorted(star uint32) []seqRange {
 			r.first, r.last = r.last, r.first
 		}
 		if r.first == 0 {
-			if r.last == 0 {
-				continue
-			}
-			r.first = 1
+			continue
 		}
 		out = append(out, r)
 	}
@@ -171,7 +169,9 @@ func (s SeqSet) sorted(star uint32) []seqRange {
 	return out[:n]
 }
 
-// Count returns how many numbers the set holds, star standing for "*".
+// Count returns how many numbers the set holds, star standing for "*". When
+// the number "*" stands for is not known, pass 0: elements that use it are then
+// left out.
 func (s SeqSet) Count(star uint32) uint64 {
 	var n uint64
 	for _, r := range s.sorted(star) {
