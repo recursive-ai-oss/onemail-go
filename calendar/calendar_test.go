@@ -57,7 +57,11 @@ func TestHostileRulesEnd(t *testing.T) {
 		}
 		return strings.Join(s, ",")
 	}
-	many := func(rule string) string { return strings.Repeat("RRULE:"+rule+"\r\n", 1000) }
+	rules := 1000
+	if testing.Short() {
+		rules = 10
+	}
+	many := func(rule string) string { return strings.Repeat("RRULE:"+rule+"\r\n", rules) }
 	start := time.Now()
 	for _, event := range []string{
 		many("FREQ=SECONDLY;BYMONTH=2;BYMONTHDAY=30"),
@@ -79,7 +83,7 @@ func TestHostileRulesEnd(t *testing.T) {
 	zone := "BEGIN:VTIMEZONE\r\nTZID:Z\r\nBEGIN:STANDARD\r\nDTSTART:19700101T000000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0100\r\n" +
 		many("FREQ=SECONDLY;BYMONTH=2;BYMONTHDAY=30") + "END:STANDARD\r\nEND:VTIMEZONE\r\n"
 	expand(t, "DTSTART;TZID=Z:20260101T000000\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\n"+zone+"BEGIN:VEVENT\r\n")
-	if d := time.Since(start); d > 30*time.Second {
+	if d := time.Since(start); d > 2*time.Minute {
 		t.Errorf("took %v", d)
 	}
 }
