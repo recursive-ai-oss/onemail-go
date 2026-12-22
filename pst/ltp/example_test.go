@@ -32,7 +32,7 @@ func ExampleHeap_PropertyContext() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("0x%04X type 0x%04X: % x\n", p.ID, p.Type, b)
+	fmt.Printf("0x%04X type 0x%04X: % x\n", p.ID, uint16(p.Type), b)
 	// Output: 0x3602 type 0x0003: 00 00 00 00
 }
 

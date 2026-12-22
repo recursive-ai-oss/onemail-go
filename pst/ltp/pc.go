@@ -1,6 +1,10 @@
 package ltp
 
-import "iter"
+import (
+	"iter"
+
+	"recursiveai.org/go/onemail/mapi"
+)
 
 // PropertyContext is a list of properties by identifier (MS-PST section 2.3.3).
 type PropertyContext struct {
@@ -11,7 +15,8 @@ type PropertyContext struct {
 type Property struct {
 	// ID is the property identifier and Type the property type as MS-OXCDATA
 	// section 2.11.1 numbers them.
-	ID, Type uint16
+	ID   uint16
+	Type mapi.PropType
 	// Value refers to the value's bytes.
 	Value Value
 }
@@ -44,15 +49,15 @@ func (h *Heap) PropertyContext() (*PropertyContext, error) {
 
 // inlineSize returns the length of a property value kept in the record itself,
 // or -1 for a type kept elsewhere: the fixed-size types of four bytes or less.
-func inlineSize(typ uint16) int {
+func inlineSize(typ mapi.PropType) int {
 	switch typ {
-	case 0x0000, 0x0001: // unspecified, null
+	case mapi.TypeUnspecified, mapi.TypeNull:
 		return 0
-	case 0x0002: // 16-bit integer
+	case mapi.TypeInt16:
 		return 2
-	case 0x0003, 0x0004, 0x000a: // 32-bit integer, float, error code
+	case mapi.TypeInt32, mapi.TypeFloat32, mapi.TypeError:
 		return 4
-	case 0x000b: // boolean
+	case mapi.TypeBoolean:
 		return 1
 	}
 	return -1
@@ -60,7 +65,7 @@ func inlineSize(typ uint16) int {
 
 func (p *PropertyContext) property(id, rec []byte) Property {
 	h := p.t.h
-	out := Property{ID: le.Uint16(id), Type: le.Uint16(rec)}
+	out := Property{ID: le.Uint16(id), Type: mapi.PropType(le.Uint16(rec))}
 	if n := inlineSize(out.Type); n >= 0 {
 		out.Value = inline(h, rec[2:2+n])
 	} else {

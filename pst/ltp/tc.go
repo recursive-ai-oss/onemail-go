@@ -4,6 +4,7 @@ import (
 	"iter"
 	"slices"
 
+	"recursiveai.org/go/onemail/mapi"
 	"recursiveai.org/go/onemail/pst/ndb"
 )
 
@@ -28,7 +29,8 @@ type TableContext struct {
 
 // Column is a column of a table.
 type Column struct {
-	ID, Type uint16
+	ID   uint16
+	Type mapi.PropType
 	// Offset and Size place the cell in a row.
 	Offset, Size int
 	// Bit is the column's bit in the cell existence map.
@@ -77,7 +79,7 @@ func (h *Heap) TableContext() (*TableContext, error) {
 	for i := range int(info[1]) {
 		c := info[tcInfoSize+i*tcColumnSize:]
 		tag := le.Uint32(c)
-		col := Column{ID: uint16(tag >> 16), Type: uint16(tag), Offset: int(le.Uint16(c[4:])), Size: int(c[6]), Bit: int(c[7])}
+		col := Column{ID: uint16(tag >> 16), Type: mapi.PropType(tag), Offset: int(le.Uint16(c[4:])), Size: int(c[6]), Bit: int(c[7])}
 		if col.Size == 0 || col.Offset+col.Size > cells || col.Bit/8 >= rowSize-cells {
 			h.report(DefectTCBadLayout, h.offset(h.root.Block()), uint32(i))
 			continue
@@ -100,28 +102,29 @@ func (h *Heap) TableContext() (*TableContext, error) {
 }
 
 // typeSize returns the size of a fixed-size property type, 0 for another.
-func typeSize(typ uint16) int {
+func typeSize(typ mapi.PropType) int {
 	switch typ {
-	case 0x0005, 0x0006, 0x0007, 0x0014, 0x0040: // double, currency, application time, 64-bit integer, time
+	case mapi.TypeFloat64, mapi.TypeCurrency, mapi.TypeAppTime, mapi.TypeInt64, mapi.TypeTime:
 		return 8
-	case 0x0048: // GUID
+	case mapi.TypeGUID:
 		return 16
 	}
 	return max(inlineSize(typ), 0)
 }
 
 // knownVariable reports a type whose values have no fixed size.
-func knownVariable(typ uint16) bool {
+func knownVariable(typ mapi.PropType) bool {
 	switch typ {
-	case 0x000d, 0x001e, 0x001f, 0x00fb, 0x00fd, 0x00fe, 0x0102:
+	case mapi.TypeObject, mapi.TypeString8, mapi.TypeUnicode, mapi.TypeServerID, mapi.TypeRestriction,
+		mapi.TypeRuleAction, mapi.TypeBinary:
 		return true
 	}
-	return typ&0x1000 != 0
+	return typ.Multi()
 }
 
 // cellShape reports whether a cell of size bytes can hold a value of the type:
 // the value itself or, in four bytes, its address.
-func cellShape(typ uint16, size int) bool {
+func cellShape(typ mapi.PropType, size int) bool {
 	if n := typeSize(typ); n > 0 {
 		return size == n && n <= 8 || size == 4 && n > 4
 	}
