@@ -188,6 +188,31 @@ func FromXML(data []byte, opts ...FormOption) (*Document, error) {
 	return r.result(top, true)
 }
 
+// dropForeign removes what another namespace put inside a property element:
+// only whole elements beside the properties are carried (RFC 6321 section 4.1).
+func (r *formReader) dropForeign(property *xnode, space string) {
+	for stack := []*xnode{property}; len(stack) > 0; {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		for _, a := range n.attrs {
+			// Namespace declarations and xml: attributes belong to XML itself.
+			switch a.Name.Space {
+			case "", "xmlns", "http://www.w3.org/XML/1998/namespace":
+			default:
+				r.defect(DefectForeignContent, n.start)
+			}
+		}
+		n.items = slices.DeleteFunc(n.items, func(c *xnode) bool {
+			if c.space == space {
+				stack = append(stack, c)
+				return false
+			}
+			r.defect(DefectForeignContent, c.start)
+			return true
+		})
+	}
+}
+
 func (r *formReader) xmlProperty(c *fcomp, n *xnode, data []byte, space, group string) {
 	// An element of another namespace is kept whole (RFC 6351 section 6).
 	if n.space != space {
@@ -201,6 +226,7 @@ func (r *formReader) xmlProperty(c *fcomp, n *xnode, data []byte, space, group s
 		r.defect(DefectMalformedStructure, n.start)
 		return
 	}
+	r.dropForeign(n, space)
 	p := &fprop{name: lowerASCII(n.name), group: group}
 	var fields []*xnode
 	for _, x := range n.items {
@@ -271,6 +297,9 @@ func (r *formReader) xmlProperty(c *fcomp, n *xnode, data []byte, space, group s
 		p.typ = "date-and-or-time"
 	}
 	for _, x := range fields {
+		if x.name != fields[0].name {
+			r.defect(DefectMixedValueTypes, x.start)
+		}
 		v := fvalue{s: x.str()}
 		switch {
 		case p.typ == "recur":

@@ -22,8 +22,8 @@ type writeConfig struct {
 type WriteOption func(*writeConfig)
 
 // WithFoldWidth folds lines longer than n octets. Zero keeps the default of 75
-// (RFC 5545 section 3.1); a negative width never folds. Widths below 8 are
-// taken as 8.
+// (RFC 5545 section 3.1); a negative width never folds. A character is never
+// split, so a very narrow width gives lines that exceed it.
 func WithFoldWidth(n int) WriteOption {
 	return func(c *writeConfig) {
 		if n != 0 {
@@ -128,9 +128,6 @@ func formatProperty(p *Property, cfg *writeConfig) []byte {
 // fold encodes a UTF-8 line and folds it without splitting a character.
 func fold(text []byte, enc charset.Encoding, recode, qp bool, cfg *writeConfig) []byte {
 	width := cfg.width
-	if width > 0 && width < 8 {
-		width = 8
-	}
 	var out bytes.Buffer
 	used := 0
 	for i := 0; i < len(text); {

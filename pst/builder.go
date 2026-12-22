@@ -394,6 +394,10 @@ func (f *FolderWriter) addMessage(m *mapi.Message, rows *rowStore, kind ndb.NIDT
 
 // Complete writes the folders, the name map and the rest of the store and then
 // its header. Nothing can be added afterwards.
+//
+// The file is a store once Complete has returned nil. A power cut or failed
+// write during Complete can leave the header half written, and [Open] may then
+// give a damaged store with little or nothing readable in it rather than [ErrFormat].
 func (b *Builder) Complete() (ndb.Summary, error) {
 	if err := b.usable(); err != nil {
 		return ndb.Summary{}, err

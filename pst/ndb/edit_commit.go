@@ -3,6 +3,7 @@ package ndb
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 )
 
@@ -16,6 +17,11 @@ func (e *Editor) Commit() error { return e.CommitContext(context.Background()) }
 // space; the header marked as having invalid allocation maps; the maps; the
 // header with the new roots, which is the commit; and last the zeros over what
 // was freed. Each step is made durable before the next.
+//
+// The changes are committed once the second header is durable. An error after
+// that, in zeroing what was freed, matches [ErrCommitted]. An error from making
+// that header durable does not: the file then holds the old state or the new
+// one, and only reading it again tells which.
 func (e *Editor) CommitContext(ctx context.Context) error {
 	if err := e.usable(); err != nil {
 		return err
@@ -26,23 +32,30 @@ func (e *Editor) CommitContext(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := e.commit(); err != nil {
+	defer e.stopOnPanic()
+	header, freed, err := e.commit()
+	if err != nil {
 		return e.fail(err)
+	}
+	if err := e.finish(header, freed); err != nil {
+		return fmt.Errorf("%w: %w", ErrCommitted, e.fail(err))
 	}
 	return nil
 }
 
-func (e *Editor) commit() error {
+// commit makes the new state durable. It returns the new header and what the
+// new state no longer uses.
+func (e *Editor) commit() (header []byte, freed []extent, err error) {
 	nbt, err := e.nbt.flush()
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	bbt, err := e.bbt.flush()
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	if err := e.sync(); err != nil {
-		return err
+		return nil, nil, err
 	}
 
 	// The committed state, with the maps no longer to be relied on.
@@ -51,14 +64,14 @@ func (e *Editor) commit() error {
 	le.PutUint32(old[40:], le.Uint32(old[40:])+1)
 	seal(old)
 	if err := e.write(old, 0); err != nil {
-		return err
+		return nil, nil, err
 	}
 	if err := e.sync(); err != nil {
-		return err
+		return nil, nil, err
 	}
 
 	// The maps of the new state.
-	freed := slices.Concat(e.freed, e.stale)
+	freed = slices.Concat(e.freed, e.stale)
 	for _, x := range freed {
 		m := &e.maps[(x.at-firstAMap)/rangeSize]
 		slots := (x.n + slotSize - 1) / slotSize
@@ -67,7 +80,7 @@ func (e *Editor) commit() error {
 	}
 	if e.length != e.end {
 		if err := e.truncate(e.end); err != nil {
-			return err
+			return nil, nil, err
 		}
 	}
 	total := uint64(0)
@@ -86,15 +99,15 @@ func (e *Editor) commit() error {
 			continue
 		}
 		if err := e.write(p, at); err != nil {
-			return err
+			return nil, nil, err
 		}
 		m.dirty = false
 	}
 	if err := e.write(e.densityList(), densityListAt); err != nil {
-		return err
+		return nil, nil, err
 	}
 	if err := e.sync(); err != nil {
-		return err
+		return nil, nil, err
 	}
 
 	h := slices.Clone(e.header)
@@ -116,12 +129,16 @@ func (e *Editor) commit() error {
 	le.PutUint64(h[516:], uint64(MakeBID(e.nextBlock, false)))
 	seal(h)
 	if err := e.write(h, 0); err != nil {
-		return err
+		return nil, nil, err
 	}
 	if err := e.sync(); err != nil {
-		return err
+		return nil, nil, err
 	}
-	// Committed.
+	return h, freed, nil
+}
+
+// finish takes the committed state as the editor's own and zeroes what it freed.
+func (e *Editor) finish(h []byte, freed []extent) error {
 	e.header = h
 	parsed, _, err := ParseHeader(h)
 	if err != nil {
@@ -189,6 +206,7 @@ func (e *Editor) Rollback() error {
 	if err := e.usable(); err != nil {
 		return err
 	}
+	defer e.stopOnPanic()
 	for i := len(e.journal) - 1; i >= 0; i-- {
 		if u := e.journal[i]; u.tree == nil {
 			if err := e.giveBack(u.space); err != nil {

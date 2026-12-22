@@ -64,6 +64,15 @@ const (
 	DefectMissingValueElement     item.Code = "missing-value-element"
 	DefectDTDProhibited           item.Code = "dtd-prohibited"
 	DefectDuplicateKey            item.Code = "duplicate-key"
+	// Content of another namespace inside a property, which is dropped.
+	DefectForeignContent item.Code = "foreign-content"
+	// A JSON value of the wrong kind for its type, which is taken as text.
+	DefectValueShape item.Code = "value-shape"
+	// Value elements of different types in one property; all are read as
+	// the first.
+	DefectMixedValueTypes item.Code = "mixed-value-types"
+	// A line break in a value whose type has no escape for one.
+	DefectLineBreakEscaped item.Code = "line-break-escaped"
 )
 
 // FormLimits bound reading a JSON or XML form. A zero field keeps the
