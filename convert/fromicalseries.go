@@ -235,6 +235,11 @@ func patternOf(r cl.Rule, start time.Time) (p *mapi.RecurrencePattern, why strin
 			if interval > 8 {
 				return nil, "an interval beyond Outlook's"
 			}
+			// RFC 5545 section 3.3.10: with no BYMONTH, a yearly BYMONTHDAY is in
+			// every month of its years. Only every year has a monthly pattern.
+			if len(r.ByMonth) == 0 && len(r.ByMonthDay) > 0 {
+				return nil, "a day of every month, not every year"
+			}
 			if len(r.ByMonth) == 1 {
 				month = r.ByMonth[0]
 			}
@@ -433,8 +438,12 @@ func (e *eventImport) series(m *mapi.Message, v *calendar.Component, overrides [
 	if !found {
 		return refuse("the pattern has no day")
 	}
-	if !first.Equal(day(local)) {
+	switch {
+	case !first.Equal(day(local)):
 		e.lose("RRULE", item.LossApproximated, CodeAmbiguousFirstInstance, "DTSTART is not a day of the pattern")
+	case !d.allDay && (hour != local.Hour() || minute != local.Minute()):
+		// BYHOUR or BYMINUTE moves the series off the time it starts at.
+		e.lose("RRULE", item.LossApproximated, CodeAmbiguousFirstInstance, "DTSTART is not at the time of the rule")
 	}
 	if p.PatternType == mapi.PatternMonth && p.DayOfMonth > 28 && (p.Frequency == mapi.FrequencyMonthly || first.Month() == time.February) {
 		e.lose("RRULE", item.LossApproximated, CodeAmbiguousShortMonth, "Outlook takes the last day of a month too short")

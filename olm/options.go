@@ -88,7 +88,8 @@ func WithoutChecksum() Option {
 // item is (see [item.Recovery], in the item's Provenance). An entry that fails its checksum or ends early
 // yields what can be decoded, and an archive whose directory is damaged or
 // missing is searched entry by entry, which keeps its list of entries in
-// memory.
+// memory. A search that passes [Limits.MaxRecoveryBytes] gives the archive
+// with what was found by then, and the defect [DefectRecoverySearchCut].
 func WithRecovery() Option {
 	return func(c *config) { c.recovery = true }
 }

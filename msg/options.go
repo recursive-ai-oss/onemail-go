@@ -63,7 +63,8 @@ func WithLimits(l Limits) Option { return func(c *config) { c.limits = l } }
 // refused. A sound file reads exactly as without it. maxBytes bounds what is
 // searched for a lost directory: zero is 1 GiB, a negative value no limit.
 // Damage inside a stream's bytes is not detected. A search that passes maxBytes
-// fails with a [*item.LimitError].
+// gives a message of what was found by then, which may be nothing, with the
+// defect [DefectRecoverySearchCut].
 //
 // The message of a damaged file has an [item.Recovery] in its provenance, with
 // status partial: what is missing cannot always be told, so none is taken to

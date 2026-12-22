@@ -142,3 +142,16 @@ func ExampleConvertStore() {
 	fmt.Println(report.Written, "written")
 	// Output: 1 written
 }
+
+func ExampleReplyAll() {
+	m, err := onemail.Parse([]byte(message))
+	if err != nil {
+		log.Fatal(err)
+	}
+	res, err := onemail.ReplyAll(m, compose.WithText("Yes."))
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(res.Subject, "to", len(res.To))
+	// Output: Re: Lunch to 2
+}

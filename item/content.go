@@ -102,6 +102,10 @@ type Attachment struct {
 	// Content is the attached bytes, decoded; nil for an embedded item that
 	// has no byte form.
 	Content Content
+	// Missing reports that the source names the attachment but does not hold
+	// its bytes, as an archive without the file does. Content then reads as
+	// empty.
+	Missing bool
 	// Embedded opens the attached item; nil when the attachment is not an item.
 	Embedded func() (Item, error)
 }

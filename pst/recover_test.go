@@ -182,6 +182,9 @@ func TestRecoverOverwrittenBlock(t *testing.T) {
 		if report.Failed != 0 || report.Written != len(items) || bytes.Contains(out.data, []byte("NEWER-BYTES")) {
 			t.Fatalf("block at %d: written %d, failed %d", target.Offset, report.Written, report.Failed)
 		}
+		if report.Blocks == 0 || report.Nodes == 0 || report.AllocationMaps != 1 || report.FreeBytes == 0 {
+			t.Errorf("block at %d: the new store is counted as %+v", target.Offset, report)
+		}
 		if _, again := recoverAll(t, out.data); len(again) != len(items) {
 			t.Fatalf("block at %d: %d items in the repaired store", target.Offset, len(again))
 		}

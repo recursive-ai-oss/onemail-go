@@ -158,7 +158,13 @@ func NewFile(r io.ReaderAt, size int64, opts ...Option) (*Archive, error) {
 	a.damage.max = a.cfg.limits.MaxDefects
 	var err error
 	nothing := false
-	if a.zip, err = openZip(a.src, size, &a.cfg); err != nil {
+	a.zip, err = openZip(a.src, size, &a.cfg)
+	// A search cut short gives what it found, with the limit error. The damage
+	// it lists says that it was cut.
+	if a.zip != nil && errors.Is(err, zip.ErrLimit) && a.src.failure() == nil {
+		err = nil
+	}
+	if err != nil {
 		if failed := a.src.failure(); failed != nil {
 			return nil, failed
 		}

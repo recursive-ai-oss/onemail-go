@@ -77,6 +77,12 @@ type RepairReport struct {
 	Unreadable []Unreadable  `json:"unreadable,omitempty"`
 	Defects    []item.Defect `json:"defects,omitempty"`
 	FileLength int64         `json:"fileLength"`
+	// The blocks, nodes and allocation maps of the new store, and the bytes its
+	// maps record as free.
+	Blocks         int   `json:"blocks"`
+	Nodes          int   `json:"nodes"`
+	AllocationMaps int   `json:"allocationMaps"`
+	FreeBytes      int64 `json:"freeBytes"`
 }
 
 // RepairTo writes what recovery finds into a new store at name, which must not
@@ -276,6 +282,8 @@ func (r *Recovery) repair(ctx context.Context, b *Builder) (*RepairReport, error
 	}
 	report.Stats, report.Unreadable, report.Defects = r.Stats(), r.Unreadable(), r.Defects()
 	report.FileLength = summary.FileSize
+	report.Blocks, report.Nodes = summary.Blocks, summary.Nodes
+	report.AllocationMaps, report.FreeBytes = summary.AllocationMaps, summary.FreeBytes
 	return report, nil
 }
 

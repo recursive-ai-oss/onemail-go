@@ -61,6 +61,9 @@ const (
 	DefectFolderLimit item.Code = "olm-folder-limit-exceeded"
 	// DefectArchiveRecovered: the archive was damaged and read by recovery.
 	DefectArchiveRecovered item.Code = "olm-archive-recovered"
+	// DefectRecoverySearchCut: recovery stopped at Limits.MaxRecoveryBytes, so
+	// the archive may hold more than was found.
+	DefectRecoverySearchCut item.Code = "olm-recovery-search-cut"
 	// DefectEntryDamaged: with recovery, a record file that could only be read
 	// in part. Its items are marked partial.
 	DefectEntryDamaged item.Code = "olm-entry-damaged"

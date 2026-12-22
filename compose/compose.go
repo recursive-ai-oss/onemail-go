@@ -591,6 +591,10 @@ func (c *composer) carry(a item.Attachment, inline bool, depth int) (*eml.Entity
 	var part *eml.Entity
 	var err error
 	switch {
+	case a.Missing:
+		// The bytes are not there: an empty part would pass for the file.
+		c.defect(DefectAttachmentSkipped)
+		return nil, nil
 	case a.Content != nil && mediaType == "message/rfc822":
 		data, ok := c.take(a.Content)
 		if !ok {

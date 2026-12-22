@@ -89,6 +89,10 @@ const (
 	// DefectCompoundFileDamage: one repair made by recovery. Offset is a
 	// position in the file.
 	DefectCompoundFileDamage item.Code = "compound-file-damage"
+	// DefectRecoverySearchCut: the search for a lost directory stopped at the
+	// bound of [WithRecovery], so content beyond it was not looked for. Offset
+	// is where in the file it stopped.
+	DefectRecoverySearchCut item.Code = "recovery-search-cut"
 	// DefectStreamDamaged: a stream cut short by damage. File is the stream's
 	// name and Offset the number of bytes kept.
 	DefectStreamDamaged item.Code = "stream-damaged"

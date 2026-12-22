@@ -22,9 +22,12 @@ const (
 	DamagedEntry
 	// Truncated: the file ends early.
 	Truncated
+	// SearchCut: the search stopped at [Limits.MaxRecoveryBytes]. What starts
+	// at Offset or later was not looked for.
+	SearchCut
 )
 
-var damageNames = [...]string{"unknown", "directory-unusable", "skipped-bytes", "damaged-entry", "truncated"}
+var damageNames = [...]string{"unknown", "directory-unusable", "skipped-bytes", "damaged-entry", "truncated", "search-cut"}
 
 // String returns the name of the kind, such as "damaged-entry".
 func (k DamageKind) String() string {
@@ -68,6 +71,7 @@ var zipKinds = map[zip.DamageKind]DamageKind{
 	zip.SkippedBytes:      SkippedBytes,
 	zip.DamagedEntry:      DamagedEntry,
 	zip.Truncated:         Truncated,
+	zip.SearchCut:         SearchCut,
 }
 
 // Damage lists what has been found damaged so far. It is empty for a sound
@@ -110,6 +114,11 @@ func (a *Archive) Damage() []Damage {
 func (a *Archive) noteDamage() {
 	if a.cfg.recovery && len(a.zip.Damage()) > 0 {
 		a.log.add(DefectArchiveRecovered, "")
+		for _, d := range a.zip.Damage() {
+			if d.Kind == zip.SearchCut {
+				a.log.add(DefectRecoverySearchCut, "")
+			}
+		}
 	}
 }
 

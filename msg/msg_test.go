@@ -2,6 +2,7 @@ package msg_test
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"io"
 	"maps"
@@ -406,5 +407,25 @@ func TestDefectsNameTheirStream(t *testing.T) {
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("%v", got)
+	}
+}
+
+// A search for a lost directory that reaches its bound still gives what it
+// found, and says that it stopped.
+func TestRecoverySearchCut(t *testing.T) {
+	data := write(t, sample())
+	le := binary.LittleEndian
+	// End the directory chain after its first sector, in a sector that does
+	// not exist (MS-CFB 2.3, 2.6).
+	size := 1 << le.Uint16(data[30:])
+	first := int(le.Uint32(data[48:]))
+	fat := int(le.Uint32(data[76+4*(first/(size/4)):]))
+	le.PutUint32(data[(fat+1)*size+4*(first%(size/4)):], 0x00ffffff)
+	f, err := msg.Parse(data, msg.WithRecovery(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(f.Defects(), func(d item.Defect) bool { return d.Code == msg.DefectRecoverySearchCut }) {
+		t.Errorf("defects %v", f.Defects())
 	}
 }

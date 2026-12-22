@@ -206,3 +206,20 @@ func TestAuthorsHTMLIsNeverLost(t *testing.T) {
 		}
 	}
 }
+
+// noBytes is a message with an attachment its source does not hold.
+type noBytes struct{ *eml.Message }
+
+func (noBytes) Attachments() ([]item.Attachment, error) {
+	return []item.Attachment{{FileName: "lost.pdf", ContentType: "application/pdf", Content: item.Bytes(nil), Missing: true}}, nil
+}
+
+func TestForwardSkipsMissingAttachment(t *testing.T) {
+	res, err := Forward(noBytes{parse(t, "Subject: s\n\nbody\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := wire(t, res.Message); codes(res) != "attachment-skipped" || strings.Contains(out, "lost.pdf") {
+		t.Errorf("%q: %q", codes(res), out)
+	}
+}

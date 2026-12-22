@@ -80,6 +80,12 @@ func NewFileContext(ctx context.Context, r io.ReaderAt, size int64, opts ...Opti
 		return nil, &FormatError{Code: DefectNotCompoundFile}
 	}
 	container, err := cfb.NewReader(r, size, cfbOptions(ctx, c)...)
+	// A search cut short gives what it found along with the limit error. That
+	// is read as a damaged file, however little it holds.
+	cut := c.recovery && container != nil && errors.Is(err, cfb.ErrLimit)
+	if cut {
+		err = nil
+	}
 	switch {
 	case errors.Is(err, cfb.ErrLimit):
 		var limit *cfb.LimitError
@@ -96,7 +102,7 @@ func NewFileContext(ctx context.Context, r io.ReaderAt, size int64, opts ...Opti
 		return nil, err
 	}
 	root := container.Root()
-	if _, ok := stream(root, propertiesName); !ok {
+	if _, ok := stream(root, propertiesName); !ok && !cut {
 		return nil, &FormatError{Code: DefectNotMessage}
 	}
 	f := &File{size: size, template: mapi.GUID(root.CLSID) == templateClassID}
@@ -114,8 +120,7 @@ func NewFileContext(ctx context.Context, r io.ReaderAt, size int64, opts ...Opti
 		provenance.Recovery = &item.Recovery{Status: item.RecoveredPartial,
 			Reason: "read from a damaged compound file; content may be missing"}
 		for _, d := range damage {
-			provenance.Recovery.Defects = append(provenance.Recovery.Defects, item.Defect{Family: mapi.Family,
-				Code: DefectCompoundFileDamage, Offset: d.Offset, File: d.Name})
+			provenance.Recovery.Defects = append(provenance.Recovery.Defects, damageDefect(d))
 		}
 	}
 	f.message, err = f.decoder.top(root, provenance)
@@ -125,11 +130,19 @@ func NewFileContext(ctx context.Context, r io.ReaderAt, size int64, opts ...Opti
 	if f.recovered {
 		f.decoder.add(&f.message.Object, item.Defect{Family: mapi.Family, Code: DefectCompoundFileRecovered})
 		for _, d := range damage {
-			f.decoder.add(&f.message.Object, item.Defect{Family: mapi.Family, Code: DefectCompoundFileDamage,
-				Offset: d.Offset, File: d.Name})
+			f.decoder.add(&f.message.Object, damageDefect(d))
 		}
 	}
 	return f, nil
+}
+
+// damageDefect is one record of what container recovery found.
+func damageDefect(d cfb.Damage) item.Defect {
+	code := DefectCompoundFileDamage
+	if d.Kind == cfb.SearchCut {
+		code = DefectRecoverySearchCut
+	}
+	return item.Defect{Family: mapi.Family, Code: code, Offset: d.Offset, File: d.Name}
 }
 
 // Message returns the item the file holds.

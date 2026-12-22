@@ -84,9 +84,15 @@ func Send(ctx context.Context, address string, m *eml.Message, opts ...smtp.Opti
 }
 
 // Reply makes a reply to the sender of original, as [compose.Reply] does. Use
-// [compose.ReplyAll] to answer everybody.
+// [ReplyAll] to answer everybody.
 func Reply(original item.Item, opts ...compose.Option) (*compose.Result, error) {
 	return compose.Reply(original, opts...)
+}
+
+// ReplyAll makes a reply to the sender and the other recipients of original, as
+// [compose.ReplyAll] does.
+func ReplyAll(original item.Item, opts ...compose.Option) (*compose.Result, error) {
+	return compose.ReplyAll(original, append([]compose.Option{compose.WithExporter(export)}, opts...)...)
 }
 
 // Forward makes a forward of original, as [compose.Forward] does, with an

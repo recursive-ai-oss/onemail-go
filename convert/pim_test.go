@@ -215,3 +215,24 @@ END:VCALENDAR</OPFCalendarEventGetStartTimeZoneICSData></appointment>`)
 		}
 	})
 }
+
+func TestRecurrenceReport(t *testing.T) {
+	for _, c := range []struct {
+		rule string
+		code item.Code
+	}{
+		// The rule moves the series off the time it starts at.
+		{"FREQ=WEEKLY;COUNT=5;BYHOUR=10", CodeAmbiguousFirstInstance},
+		// The fifteenth of every month, every other year: no such pattern.
+		{"FREQ=YEARLY;INTERVAL=2;BYMONTHDAY=15;COUNT=3", CodeRecurrenceNotMapped},
+	} {
+		_, report, err := FromICalendar(parseICS(t, ics("BEGIN:VEVENT", "UID:a",
+			"DTSTART:20240415T090000Z", "RRULE:"+c.rule, "END:VEVENT")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !hasCode(report, c.code) {
+			t.Errorf("%s: no %s in %v", c.rule, c.code, report)
+		}
+	}
+}

@@ -348,3 +348,25 @@ func TestRecoveryWithoutDirectory(t *testing.T) {
 		}
 	}
 }
+
+func TestRecoverySearchCut(t *testing.T) {
+	data := archive(t, file{name: "Local/com.microsoft.__Messages/Inbox/a.xml", data: emails(email("one"))},
+		file{name: "Local/com.microsoft.__Messages/Inbox/b.xml", data: emails(email("two"))})
+	// No directory, and junk before the second entry that the search has to
+	// pass over.
+	data = data[:bytes.Index(data, []byte("PK\x01\x02"))]
+	second := 4 + bytes.Index(data[4:], []byte("PK\x03\x04"))
+	data = slices.Concat(data[:second], make([]byte, 100_000), data[second:])
+	limits := olm.DefaultLimits()
+	limits.MaxRecoveryBytes = 10
+	a := open(t, data, olm.WithRecovery(), olm.WithLimits(limits))
+	if got := subjects(items(t, a)); !slices.Equal(got, []string{"one"}) {
+		t.Errorf("%q", got)
+	}
+	if d := a.Damage(); len(d) == 0 || d[len(d)-1].Kind != olm.SearchCut {
+		t.Errorf("damage %+v", d)
+	}
+	if !slices.ContainsFunc(a.Defects(), func(d item.Defect) bool { return d.Code == olm.DefectRecoverySearchCut }) {
+		t.Errorf("defects %v", a.Defects())
+	}
+}

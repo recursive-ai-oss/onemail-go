@@ -167,7 +167,7 @@ func (a *Archive) newAttachment(it *Item, el *Element) (at item.Attachment, lost
 	}
 	if e == nil {
 		it.defect(DefectAttachmentMissing)
-		at.Content = item.Bytes(nil)
+		at.Content, at.Missing = item.Bytes(nil), true
 		return at, true, nil
 	}
 	if a.cfg.recovery {
