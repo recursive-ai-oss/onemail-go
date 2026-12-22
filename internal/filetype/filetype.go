@@ -1,4 +1,5 @@
-package eml
+// Package filetype guesses a media type from a file name.
+package filetype
 
 import "strings"
 
@@ -44,8 +45,8 @@ var extensionTypes = map[string]string{
 	"7z":   "application/x-7z-compressed",
 }
 
-// typeByName returns the type for the extension of a file name, or "".
-func typeByName(name string) string {
+// ByName returns the type for the extension of a file name, or "".
+func ByName(name string) string {
 	if i := strings.LastIndexAny(name, `/\`); i >= 0 {
 		name = name[i+1:]
 	}

@@ -16,5 +16,12 @@
 !/item/
 !/eml/
 !/dbx/
+!/mbox/
+!/maildir/
+!/emlx/
 !/charset/
 !/dkim/
+!/rtf/
+!/pst/
+!/mapi/
+!/tnef/
