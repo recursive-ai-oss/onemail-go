@@ -29,5 +29,6 @@
 !/imap/
 !/mapi/
 !/tnef/
+!/display/
 !/sasl/
 !/smtp/
