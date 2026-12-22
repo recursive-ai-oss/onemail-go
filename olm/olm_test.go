@@ -315,3 +315,27 @@ func read(a *olm.Archive) {
 	a.Defects()
 	a.Damage()
 }
+
+func TestRecoveryWithoutDirectory(t *testing.T) {
+	data := archive(t, file{name: "Local/com.microsoft.__Messages/Inbox/a.xml", data: emails(email("one"))},
+		file{name: "Local/com.microsoft.__Messages/Inbox/b.xml", data: emails(email("two"))})
+	// Cut off the central directory and what follows it.
+	data = data[:bytes.Index(data, []byte("PK\x01\x02"))]
+	if _, err := olm.NewFile(bytes.NewReader(data), int64(len(data))); !errors.Is(err, olm.ErrFormat) {
+		t.Errorf("without recovery: %v", err)
+	}
+	a := open(t, data, olm.WithRecovery())
+	if got := subjects(items(t, a)); !slices.Equal(got, []string{"one", "two"}) {
+		t.Errorf("%q", got)
+	}
+	if d := a.Damage(); len(d) != 1 || d[0].Kind != olm.DirectoryUnusable {
+		t.Errorf("%+v", d)
+	}
+	// Nothing to find is an empty archive, not an error.
+	for _, junk := range []string{"", "not an archive"} {
+		a := open(t, []byte(junk), olm.WithRecovery())
+		if got := items(t, a); len(got) != 0 || len(a.Damage()) != 1 {
+			t.Errorf("%q: %d items, %+v", junk, len(got), a.Damage())
+		}
+	}
+}

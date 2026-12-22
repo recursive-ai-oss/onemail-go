@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"maps"
 	"slices"
+	"strings"
 
 	"recursiveai.org/go/onearchive/cfb"
 	"recursiveai.org/go/onemail/item"
@@ -49,7 +50,33 @@ type parts struct {
 	elements                map[elementKey]*cfb.Entry
 	recipients, attachments []numbered
 	names                   *cfb.Entry
-	other, badNames         int
+	other                   []*cfb.Entry
+	badNames                int
+	// at is where this storage is; nil for the file's own item.
+	at *place
+}
+
+// place is a storage below the root, linked to the one that holds it.
+type place struct {
+	up    *place
+	entry *cfb.Entry
+}
+
+// The longest path a defect names; a deeper object leaves it out, so that a
+// file nested without limit cannot make every defect cost its depth.
+const maxPathBytes = 4096
+
+// path names an entry of this storage from the root, as a defect's File does.
+func (p *place) path(e *cfb.Entry) string {
+	names, size := []string{e.SafeName()}, 0
+	for ; p != nil; p = p.up {
+		names = append(names, p.entry.SafeName())
+		if size += len(names[len(names)-1]); size > maxPathBytes {
+			return ""
+		}
+	}
+	slices.Reverse(names)
+	return strings.Join(names, "/")
 }
 
 type objectKind uint8
@@ -63,8 +90,8 @@ const (
 
 func (k objectKind) message() bool { return k == topKind || k == embeddedKind }
 
-func list(storage *cfb.Entry, kind objectKind) *parts {
-	p := &parts{values: map[uint32]*cfb.Entry{}, elements: map[elementKey]*cfb.Entry{}}
+func list(storage *cfb.Entry, kind objectKind, at *place) *parts {
+	p := &parts{at: at, values: map[uint32]*cfb.Entry{}, elements: map[elementKey]*cfb.Entry{}}
 	for e := range storage.Children() {
 		if rest, ok := cutPrefix(e.Name, valuePrefix); ok {
 			if tag, ok := parseHex8(rest); ok {
@@ -110,7 +137,7 @@ func list(storage *cfb.Entry, kind objectKind) *parts {
 			p.properties = e
 			continue
 		}
-		p.other++
+		p.other = append(p.other, e)
 	}
 	order := func(a, b numbered) int { return cmp.Compare(a.number, b.number) }
 	slices.SortStableFunc(p.recipients, order)
@@ -149,6 +176,11 @@ func (o *object) note(d item.Defect) {
 	}
 }
 
+// at records a defect of one stream or storage, offset bytes into it.
+func (o *object) at(code item.Code, e *cfb.Entry, offset int64) {
+	o.note(item.Defect{Family: mapi.Family, Code: code, Offset: offset, File: o.parts.at.path(e)})
+}
+
 // once records a defect the first time it is found on the object.
 func (o *object) once(code item.Code) {
 	if !o.seen[code] {
@@ -164,9 +196,10 @@ func (d *decoder) apply(to *mapi.Object, o *object) {
 }
 
 func (d *decoder) top(root *cfb.Entry, from item.Provenance) (*mapi.Message, error) {
-	p := list(root, topKind)
-	nameDefects := &object{room: d.limits.MaxDefects}
+	p := list(root, topKind, nil)
+	nameDefects := &object{parts: &parts{}, room: d.limits.MaxDefects}
 	if p.names != nil {
+		nameDefects.parts.at = &place{entry: p.names}
 		if err := d.readNames(p.names, nameDefects); err != nil {
 			return nil, err
 		}
@@ -210,7 +243,7 @@ func (d *decoder) message(storage *cfb.Entry, p *parts, kind objectKind, depth i
 		mapi.WithRecipients(func() ([]*mapi.Recipient, error) {
 			out := make([]*mapi.Recipient, 0, len(recipients))
 			for _, n := range recipients {
-				o, err := d.object(list(n.entry, recipientKind), recipientKind)
+				o, err := d.object(list(n.entry, recipientKind, &place{p.at, n.entry}), recipientKind)
 				if err != nil {
 					return out, err
 				}
@@ -224,7 +257,7 @@ func (d *decoder) message(storage *cfb.Entry, p *parts, kind objectKind, depth i
 		mapi.WithAttachments(func() ([]*mapi.Attachment, error) {
 			out := make([]*mapi.Attachment, 0, len(attachments))
 			for _, n := range attachments {
-				a, err := d.attachment(n.entry, depth)
+				a, err := d.attachment(n.entry, &place{p.at, n.entry}, depth)
 				if err != nil {
 					return out, err
 				}
@@ -237,8 +270,8 @@ func (d *decoder) message(storage *cfb.Entry, p *parts, kind objectKind, depth i
 	return m, nil
 }
 
-func (d *decoder) attachment(storage *cfb.Entry, depth int) (*mapi.Attachment, error) {
-	o, err := d.object(list(storage, attachmentKind), attachmentKind)
+func (d *decoder) attachment(storage *cfb.Entry, at *place, depth int) (*mapi.Attachment, error) {
+	o, err := d.object(list(storage, attachmentKind, at), attachmentKind)
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +293,7 @@ func (d *decoder) attachment(storage *cfb.Entry, depth int) (*mapi.Attachment, e
 		isMessage = method == mapi.AttachEmbeddedMessage || isMessage && method != mapi.AttachOLE
 		if isMessage && depth < d.limits.MaxDepth {
 			a.SetMessageLoader(func() (*mapi.Message, error) {
-				return d.message(held, list(held, embeddedKind), embeddedKind, depth+1)
+				return d.message(held, list(held, embeddedKind, &place{at, held}), embeddedKind, depth+1)
 			})
 			break
 		}
@@ -283,40 +316,42 @@ func (d *decoder) storage(top *cfb.Entry, o *object) *mapi.Storage {
 	type frame struct {
 		entry *cfb.Entry
 		path  []string
+		// in is the storage that holds the entry.
+		in *place
 	}
 	var stack []frame
-	push := func(at *cfb.Entry, path []string) {
+	push := func(at *cfb.Entry, path []string, in *place) {
 		n := len(stack)
 		for c := range at.Children() {
 			if d.storageParts += len(path) + 1; d.storageParts > maxStorageParts {
 				o.once(DefectLimitReached)
 				break
 			}
-			stack = append(stack, frame{c, append(slices.Clip(path), cfb.NameFromUTF16(c.RawName))})
+			stack = append(stack, frame{c, append(slices.Clip(path), cfb.NameFromUTF16(c.RawName)), in})
 		}
 		slices.Reverse(stack[n:])
 	}
-	push(top, nil)
+	push(top, nil, &place{o.parts.at, top})
 	for len(stack) > 0 {
 		f := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		e := mapi.StorageEntry{Path: f.path, IsStorage: f.entry.IsDir()}
 		if e.IsStorage {
 			e.ClassID = mapi.GUID(f.entry.CLSID)
-			push(f.entry, f.path)
+			push(f.entry, f.path, &place{f.in, f.entry})
 		} else {
 			e.Content = streamContent{f.entry}
-			damaged(f.entry, o)
+			damaged(f.entry, f.in, o)
 		}
 		out.Entries = append(out.Entries, e)
 	}
 	return out
 }
 
-func damaged(e *cfb.Entry, o *object) {
+// damaged records a stream of the storage in that was read only in part.
+func damaged(e *cfb.Entry, in *place, o *object) {
 	if e.Damaged && !e.IsDir() && e.Size < e.DeclaredSize {
-		o.note(item.Defect{Family: mapi.Family, Code: DefectStreamDamaged,
-			Offset: e.Size, File: e.SafeName()})
+		o.note(item.Defect{Family: mapi.Family, Code: DefectStreamDamaged, Offset: e.Size, File: in.path(e)})
 	}
 }
 
@@ -337,7 +372,7 @@ func (d *decoder) object(p *parts, kind objectKind) (*object, error) {
 	if p.properties == nil {
 		o.defect(DefectPropertyStreamMissing)
 	} else {
-		damaged(p.properties, o)
+		damaged(p.properties, p.at, o)
 		// One entry over the limit is read, to tell that there is one.
 		most := int64(headerSize) + (int64(d.limits.MaxProperties)+1)*entrySize
 		b, err := read(p.properties, most)
@@ -345,11 +380,11 @@ func (d *decoder) object(p *parts, kind objectKind) (*object, error) {
 			return nil, err
 		}
 		if len(b) < headerSize {
-			o.defect(DefectPropertyStreamTruncated)
+			o.at(DefectPropertyStreamTruncated, p.properties, int64(len(b)))
 		} else {
 			o.header, entries = b[:headerSize], b[headerSize:]
 			if p.properties.Size < most && len(entries)%entrySize != 0 {
-				o.defect(DefectPropertyStreamTruncated)
+				o.at(DefectPropertyStreamTruncated, p.properties, int64(len(b)-len(entries)%entrySize))
 			}
 		}
 	}
@@ -375,7 +410,7 @@ func (d *decoder) object(p *parts, kind objectKind) (*object, error) {
 			// A value of fixed width lives in its entry; a stream of the same tag is
 			// no part of the format.
 			if inlineSize(t) > 0 {
-				o.defect(DefectUnreferencedStream)
+				o.at(DefectUnreferencedStream, p.values[tag], 0)
 			}
 			continue
 		}
@@ -384,24 +419,27 @@ func (d *decoder) object(p *parts, kind objectKind) (*object, error) {
 			break
 		}
 		count++
-		o.defect(DefectAmbiguousOrphanValueStream)
+		o.at(DefectAmbiguousOrphanValueStream, p.values[tag], 0)
 		if err := d.property(o, kind, tag, nil, true); err != nil {
 			return nil, err
 		}
 	}
-	for range p.other {
-		o.defect(DefectUnreferencedStream)
+	for _, e := range p.other {
+		o.at(DefectUnreferencedStream, e, 0)
 	}
 	// Element streams that belong to no multi-valued property.
-	stray := false
+	// The lowest of them is named, whatever the map's order.
+	var stray *elementKey
 	for k := range p.elements {
 		t := mapi.PropType(k.tag)
 		if p.values[k.tag] == nil && !used[k.tag] || !multiple(t) || lengthSize(t.Element()) == 0 {
-			stray = true
+			if stray == nil || k.tag < stray.tag || k.tag == stray.tag && k.index < stray.index {
+				stray = &k
+			}
 		}
 	}
-	if stray {
-		o.defect(DefectUnreferencedStream)
+	if stray != nil {
+		o.at(DefectUnreferencedStream, p.elements[*stray], 0)
 	}
 	d.checkStrings(o, kind)
 	if kind == embeddedKind {
@@ -466,7 +504,7 @@ func (d *decoder) property(o *object, kind objectKind, tag uint32, rest []byte, 
 	}
 	held := o.parts.values[tag]
 	if held != nil {
-		damaged(held, o)
+		damaged(held, o.parts.at, o)
 	}
 	var out mapi.Property
 	switch {
@@ -537,12 +575,12 @@ func (d *decoder) property(o *object, kind objectKind, tag uint32, rest []byte, 
 func (d *decoder) value(o *object, t mapi.PropType, held *cfb.Entry, size int64) (item.Content, error) {
 	n := held.Size
 	if t == mapi.TypeUnicode && n%2 != 0 {
-		o.defect(DefectOddStringLength)
+		o.at(DefectOddStringLength, held, n-1)
 	}
 	// The size of a string counts its terminator (MS-OXMSG section 2.4.2.2);
 	// some writers store the terminator and count it once.
 	if size >= 0 && size != n && (terminator(t) == 0 || size != n+int64(terminator(t))) {
-		o.defect(DefectValueSizeMismatch)
+		o.at(DefectValueSizeMismatch, held, 0)
 	}
 	if n > d.limits.MaxValueBytes {
 		o.defect(DefectLimitReached)
@@ -558,13 +596,13 @@ func (d *decoder) multi(o *object, id mapi.ID, tag uint32, held *cfb.Entry, size
 		return mapi.NewMultiProperty(id, t), nil
 	}
 	if size >= 0 && size != held.Size {
-		o.defect(DefectValueSizeMismatch)
+		o.at(DefectValueSizeMismatch, held, 0)
 	}
 	width, step := elementSize(t.Element()), lengthSize(t.Element())
 	each := int64(max(width, step))
 	count := held.Size / each
 	if held.Size%each != 0 {
-		o.defect(DefectMultiValueTrailingBytes)
+		o.at(DefectMultiValueTrailingBytes, held, held.Size-held.Size%each)
 	}
 	total := count
 	if count > int64(d.limits.MaxValues) {
@@ -594,7 +632,7 @@ func (d *decoder) multi(o *object, id mapi.ID, tag uint32, held *cfb.Entry, size
 		case int64(binary.LittleEndian.Uint32(b[i*step:])) != e.Size:
 			mismatch = true
 		}
-		damaged(e, o)
+		damaged(e, o.parts.at, o)
 		switch {
 		case e.Size > d.limits.MaxValueBytes:
 			o.once(DefectLimitReached)
@@ -620,7 +658,7 @@ func (d *decoder) readNames(storage *cfb.Entry, o *object) error {
 		if !ok {
 			return nil, nil
 		}
-		damaged(e, o)
+		damaged(e, o.parts.at, o)
 		return read(e, most)
 	}
 	guids, err := get(guidStreamTag, 16*maxNamed+15)

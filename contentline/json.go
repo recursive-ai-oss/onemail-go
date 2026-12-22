@@ -420,12 +420,40 @@ func (r *formReader) jsonProperty(n *jnode) *fprop {
 	}
 	for _, v := range n.items[3:] {
 		if value, ok := r.jsonValue(v, p.typ); ok {
+			if !shapeFits(v, p.typ) {
+				r.defect(DefectValueShape, -1)
+			}
 			p.values = append(p.values, value)
 		} else {
 			r.defect(DefectMalformedStructure, -1)
 		}
 	}
 	return p
+}
+
+// shapeFits reports whether a value is the kind of JSON value its type takes
+// (RFC 7265 section 3.6, RFC 7095 section 3.5). Structured values are arrays
+// of text, or of numbers for GEO.
+func shapeFits(n *jnode, typ string) bool {
+	switch n.kind {
+	case '{':
+		return typ == "recur"
+	case '[':
+		switch typ {
+		case "text", "float", "period", "unknown":
+			return true
+		}
+		return false
+	case 'n':
+		return typ == "integer" || typ == "float"
+	case 'b':
+		return typ == "boolean"
+	}
+	switch typ {
+	case "integer", "float", "boolean", "recur", "period":
+		return false
+	}
+	return true
 }
 
 func (r *formReader) jsonValue(n *jnode, typ string) (fvalue, bool) {
@@ -501,7 +529,10 @@ func FromJSON(data []byte, opts ...FormOption) (*Document, error) {
 }
 
 func (r *formReader) result(top []*fcomp, ok bool) (*Document, error) {
-	d := document(top)
+	d, broken := document(top)
+	for range broken {
+		r.defect(DefectLineBreakEscaped, -1)
+	}
 	d.defects = r.defects
 	if !ok {
 		return d, ErrFormat

@@ -320,13 +320,15 @@ func (w *formWriter) values(raw, name, typ, path string, card bool, version stri
 }
 
 // document turns the model back into content lines.
-func document(top []*fcomp) *Document {
+// The second result counts the values whose line breaks had to be escaped.
+func document(top []*fcomp) (*Document, int) {
 	d := New()
 	type frame struct {
 		in  *fcomp
 		out *Component
 	}
 	var stack []frame
+	broken := 0
 	add := func(parent *Component, in *fcomp) {
 		name := UpperASCII(in.name)
 		c := &Component{
@@ -343,7 +345,10 @@ func document(top []*fcomp) *Document {
 			}
 		}
 		for _, p := range in.props {
-			if line := textProperty(p, name == "VCARD", version); line != nil {
+			if line, escaped := textProperty(p, name == "VCARD", version); line != nil {
+				if escaped {
+					broken++
+				}
 				c.append(line)
 			}
 		}
@@ -359,7 +364,7 @@ func document(top []*fcomp) *Document {
 		}
 		stack = stack[:0]
 	}
-	return d
+	return d, broken
 }
 
 // textValue writes one value of a type as it stands in a content line.
@@ -415,10 +420,12 @@ func textValue(v fvalue, typ string, card bool, version string) string {
 	return v.s
 }
 
-func textProperty(p *fprop, card bool, version string) *Property {
+// textProperty makes the content line of a property, and reports whether a raw
+// line break in its value had to be escaped.
+func textProperty(p *fprop, card bool, version string) (*Property, bool) {
 	name := UpperASCII(p.name)
 	if !checkToken(name, ". \"=,") || name == "" || name == "BEGIN" || name == "END" {
-		return nil
+		return nil, false
 	}
 	line := &Property{kind: LineProperty, name: name, offset: -1}
 	if checkToken(p.group, ". \"=,") {
@@ -485,9 +492,10 @@ func textProperty(p *fprop, card bool, version string) *Property {
 		add("ENCODING", "QUOTED-PRINTABLE")
 		add("CHARSET", "UTF-8")
 	}
+	escaped := strings.ContainsAny(value, "\r\n")
 	value = strings.NewReplacer("\r\n", `\n`, "\r", `\n`, "\n", `\n`, "\x00", "").Replace(value)
 	line.value = value
-	return line
+	return line, escaped
 }
 
 func valueName(typ string, card bool) string {

@@ -74,10 +74,29 @@ func (a *Archive) Damage() []Damage {
 	if !a.cfg.recovery {
 		return nil
 	}
+	found := a.zip.Damage()
+	cut := map[string]bool{}
+	unusable := false
+	for _, d := range found {
+		switch d.Kind {
+		case zip.Truncated:
+			cut[d.Name] = d.Name != ""
+		case zip.DirectoryUnusable:
+			unusable = true
+		}
+	}
 	a.damage.mu.Lock()
-	out := slices.Clone(a.damage.own)
+	// An entry the file cuts short also fails to decode: that is one damage.
+	out := slices.DeleteFunc(slices.Clone(a.damage.own), func(d Damage) bool {
+		return d.Kind == DamagedEntry && cut[d.Entry]
+	})
 	a.damage.mu.Unlock()
-	for _, d := range a.zip.Damage() {
+	for _, d := range found {
+		// A file that ends where its directory should start has lost the
+		// directory and nothing else.
+		if unusable && d.Kind == zip.Truncated && d.Name == "" && d.Length == 0 {
+			continue
+		}
 		same := func(o Damage) bool { return o.Kind == zipKinds[d.Kind] && o.Entry == d.Name && d.Name != "" }
 		if !slices.ContainsFunc(out, same) {
 			out = append(out, Damage{Kind: zipKinds[d.Kind], Offset: d.Offset, Length: d.Length, Entry: d.Name})

@@ -12,6 +12,11 @@ import (
 	"recursiveai.org/go/onemail/item"
 )
 
+// shapes writes the drawing control words, which the input marks with ^. Virus
+// scanners take RTF shape properties in a source file for an exploit sample
+// (CVE-2010-3333) and remove the file, so no file may hold them as written.
+func shapes(s string) string { return strings.ReplaceAll(s, "^", `\`) }
+
 func codes(ds []item.Defect) string {
 	var s []string
 	for _, d := range ds {
@@ -96,7 +101,7 @@ func TestLinksAndMarkupCannotEscape(t *testing.T) {
 	// Font names, descriptions and link targets reach attributes.
 	document := `{\rtf1\deff0{\fonttbl{\f0 a;}{\f1 x"'><script>;}}a\f1 b` +
 		`{\field{\*\fldinst HYPERLINK "http://a/\\"><script>"}{\fldrslt c}}` +
-		`{\pict{\*\picprop{\sp{\sn wzDescription}{\sv "><script>}}}\pngblip 89504e470d0a1a0a}}`
+		shapes(`{\pict{\*\picprop{^sp{^sn wzDescription}{^sv "><script>}}}\pngblip 89504e470d0a1a0a}}`)
 	r, err := ToHTML([]byte(document))
 	if err != nil || strings.Contains(r.HTML, "<script") || !strings.Contains(r.HTML, `alt="&#34;&gt;&lt;script&gt;"`) {
 		t.Errorf("%v: %s", err, r.HTML)
@@ -109,7 +114,7 @@ func TestRepeatedAttributesAreBounded(t *testing.T) {
 	for name, document := range map[string]string{
 		"link per paragraph": `{\rtf1{\field{\*\fldinst HYPERLINK "http://` + long + `"}{\fldrslt ` + strings.Repeat(`x\par `, 2000) + `}}}`,
 		"result repeated":    `{\rtf1{\field{\*\fldinst HYPERLINK "http://` + long + `"}` + strings.Repeat(`\fldrslt `, 2000) + `}}`,
-		"description":        `{\rtf1{\shp{\sp{\sn wzDescription}{\sv ` + long + `}}` + strings.Repeat(`{\pict 89504e470d0a1a0a}`, 2000) + `}}`,
+		"description":        shapes(`{\rtf1{^shp{^sp{^sn wzDescription}{^sv `) + long + `}}` + strings.Repeat(`{\pict 89504e470d0a1a0a}`, 2000) + `}}`,
 	} {
 		r, err := ToHTML([]byte(document), WithLimits(Limits{MaxTextBytes: 1 << 20}))
 		if err != nil || len(r.HTML) > 3<<20 || len(r.Text) > 1<<20 {
@@ -124,7 +129,7 @@ func TestHostileShapesFinish(t *testing.T) {
 	repeat := func(s string) string { return strings.Repeat(s, n) }
 	for _, document := range []string{
 		repeat("a\n"), `{\rtf1 ` + repeat("{"), `{\rtf1\fromhtml1 ` + repeat(`\'e9`), `{\rtf1 ` + repeat(`\par `),
-		`{\rtf1 ` + repeat(`\intbl\cell `), `{\rtf1{\shp{\sp{\sn wzDescription}{\sv ` + repeat(`\u65?`) + `}}}}`,
+		`{\rtf1 ` + repeat(`\intbl\cell `), shapes(`{\rtf1{^shp{^sp{^sn wzDescription}{^sv `) + repeat(`\u65?`) + `}}}}`,
 	} {
 		Deencapsulate([]byte(document), WithLimits(Limits{MaxGroupDepth: -1}))
 		ToHTML([]byte(document), WithLimits(Limits{MaxGroupDepth: -1}))

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -362,5 +363,45 @@ func TestReadLimits(t *testing.T) {
 	f := parse(t, file, msg.WithLimits(msg.Limits{MaxProperties: 3, MaxDefects: 1}))
 	if d := f.Defects(); len(d) != 2 || d[1].Code != item.DefectLimitExceeded || f.DroppedDefects() == 0 {
 		t.Errorf("defects %v, %d dropped", d, f.DroppedDefects())
+	}
+}
+
+func TestDefectsNameTheirStream(t *testing.T) {
+	var b bytes.Buffer
+	w := cfb.NewWriter(&b)
+	put := func(s *cfb.StorageWriter, name string, data []byte) {
+		if err := s.Add(name, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := w.Root()
+	put(root, "__properties_version1.0", make([]byte, 32))
+	put(root, "__substg1.0_0037001F", []byte("o\x00d\x00d\x00!"))
+	attachment, err := root.CreateStorage("__attach_version1.0_#00000000", cfb.Metadata{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(attachment, "__properties_version1.0", make([]byte, 8))
+	put(attachment, "Else", []byte("x"))
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f := parse(t, b.Bytes())
+	if _, err := f.Message().AttachmentTable(); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int64{}
+	for _, d := range f.Defects() {
+		if d.File != "" {
+			got[string(d.Code)+" "+d.File] = d.Offset
+		}
+	}
+	want := map[string]int64{
+		"odd-string-length __substg1.0_0037001F":                 6,
+		"ambiguous-orphan-value-stream __substg1.0_0037001F":     0,
+		"unreferenced-stream __attach_version1.0_#00000000/Else": 0,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("%v", got)
 	}
 }

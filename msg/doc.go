@@ -15,4 +15,8 @@
 // Damage is reported as [item.Defect] values of the family [mapi.Family], never
 // as errors: errors are for I/O, for input that is not a message file and for
 // limits that leave nothing to return.
+//
+// A defect of one stream or storage names it in File, as the names from the
+// root joined by "/", each as a compound file safe name, and Offset is a
+// byte of that stream. File is empty for a defect of a whole object.
 package msg
