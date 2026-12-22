@@ -33,7 +33,8 @@ func (o *Object) CodePage() (int, CodePageSource) {
 }
 
 func (o *Object) statedCodePage() (int, CodePageSource) {
-	for at := o; at != nil; at = at.parent {
+	// A message can be made to contain itself, so the walk is bounded.
+	for at, depth := o, 0; at != nil && depth <= 2*maxDefectDepth; at, depth = at.parent, depth+1 {
 		n, source := at.ownCodePage()
 		if source == 0 {
 			continue
@@ -208,6 +209,17 @@ func WithAttachments(load func() ([]*Attachment, error)) Option {
 // format and -1 for every number.
 func WithProvenance(p item.Provenance) Option {
 	return func(m *Message) { m.provenance = p }
+}
+
+// WithMaxDefects bounds the list [Message.Defects] returns, which then ends
+// with [item.DefectLimitExceeded]. Zero keeps the default of 10,000; a
+// negative number removes the limit.
+func WithMaxDefects(n int) Option {
+	return func(m *Message) {
+		if n != 0 {
+			m.maxDefects = n
+		}
+	}
 }
 
 // NewMessage returns a message. With no options it is empty.

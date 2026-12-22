@@ -81,6 +81,7 @@ func (t *tree) message(data, subnodes ndb.BID, sub ndb.NID, p item.Provenance, a
 	}
 	above = append(slices.Clip(above), data)
 	m := mapi.NewMessage(
+		mapi.WithMaxDefects(t.s.limits.MaxDefects),
 		mapi.WithProperties(mapi.NewBag(props...)),
 		mapi.WithProvenance(p),
 		mapi.WithRecipients(func() ([]*mapi.Recipient, error) { return t.recipients(entries, sub) }),
