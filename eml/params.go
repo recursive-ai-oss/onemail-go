@@ -197,16 +197,46 @@ func (s *segment) offset(other *segment) int {
 // leading value, in lower case, and its parameters. At most 1024 parameters are
 // read.
 func ParseParameters(b []byte) (value string, params Params, defects []item.Defect) {
-	var f found
+	v := parseValue(b)
+	for _, p := range v.params {
+		params = append(params, Param{p.name, p.value(&v.defects)})
+	}
+	return v.value, params, v.defects
+}
+
+// structured is a value with its parameters not yet decoded.
+type structured struct {
+	value   string
+	params  []*rawParam
+	defects found
+}
+
+// boundary returns the boundary parameter as written: a delimiter line is
+// matched byte for byte, so no charset or encoded word is decoded.
+func (v *structured) boundary() ([]byte, bool) {
+	for _, p := range v.params {
+		if p.name != "boundary" {
+			continue
+		}
+		if p.whole == nil && len(p.parts) == 0 {
+			return p.plain.value, true
+		}
+		var ignored found
+		return []byte(p.value(&ignored)), true
+	}
+	return nil, false
+}
+
+func parseValue(b []byte) (out structured) {
+	f := &out.defects
 	end := endOfSegment(b, 0)
 	first := stripComments(b[:end])
 	// Comments may also stand around the "/" of a media type.
 	if i := bytes.IndexByte(first, '('); i >= 0 {
 		first = bytes.TrimRight(first[:i], " \t\r\n")
 	}
-	value = strings.ToLower(string(first))
-	var list []*rawParam
-	byName := map[string]*rawParam{}
+	out.value = strings.ToLower(string(first))
+	var byName map[string]*rawParam
 	count := 0
 	for i := end + 1; i < len(b); i = end + 1 {
 		end = endOfSegment(b, i)
@@ -256,8 +286,11 @@ func ParseParameters(b []byte) (value string, params Params, defects []item.Defe
 		p := byName[key]
 		if p == nil {
 			p = &rawParam{name: key}
+			if byName == nil {
+				byName = map[string]*rawParam{}
+			}
 			byName[key] = p
-			list = append(list, p)
+			out.params = append(out.params, p)
 		}
 		switch {
 		case s.number >= 0:
@@ -270,8 +303,5 @@ func ParseParameters(b []byte) (value string, params Params, defects []item.Defe
 			f.add(DefectDuplicateParameter, i)
 		}
 	}
-	for _, p := range list {
-		params = append(params, Param{p.name, p.value(&f)})
-	}
-	return value, params, f
+	return out
 }

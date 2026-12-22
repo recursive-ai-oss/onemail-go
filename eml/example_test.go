@@ -2,13 +2,12 @@ package eml_test
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net"
 	"os"
-	"path/filepath"
+	"strings"
 
 	"recursiveai.org/go/onemail/eml"
 	"recursiveai.org/go/onemail/item"
@@ -34,41 +33,38 @@ func ExampleParse() {
 		log.Fatal(err)
 	}
 	fmt.Print(text)
+	// Output:
+	// Lunch
+	// See you at noon.
 }
 
-// Save every attachment of a message file without loading the file into memory.
+// Read a message where it lies, such as in an open file: bodies stay there
+// until they are asked for.
 func ExampleParseReaderAt() {
-	f, err := os.Open("mail.eml")
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		log.Fatal(err)
-	}
-	msg, err := eml.ParseReaderAt(f, info.Size())
+	const mail = "Content-Type: multipart/mixed; boundary=b\r\n\r\n" +
+		"--b\r\n\r\nSee the file.\r\n" +
+		"--b\r\nContent-Disposition: attachment; filename=menu.txt\r\n" +
+		"Content-Transfer-Encoding: base64\r\n\r\nU291cA0K\r\n--b--\r\n"
+	file := strings.NewReader(mail) // an *os.File reads the same way
+	msg, err := eml.ParseReaderAt(file, file.Size())
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	n := 0
 	for part := range msg.Root.All() {
 		disposition, _ := part.Disposition()
 		if part.Kind() != eml.KindLeaf || disposition != "attachment" {
 			continue
 		}
-		// The sender chose part.FileName(), so it is not used as a path.
-		n++
-		out, err := os.Create(filepath.Join("out", fmt.Sprintf("attachment-%d", n)))
-		if err != nil {
+		// The sender chose part.FileName(), so do not use it as a path.
+		var content strings.Builder
+		if _, err := part.Decode(&content); err != nil {
 			log.Fatal(err)
 		}
-		_, err = part.Decode(out)
-		if err := errors.Join(err, out.Close()); err != nil {
-			log.Fatal(err)
-		}
+		fmt.Printf("%s: %q\n", part.FileName(), content.String())
 	}
+	// Output:
+	// menu.txt: "Soup\r\n"
 }
 
 // Change one header field; every other byte is written back as it was.
@@ -109,13 +105,7 @@ func ExampleDraft() {
 
 // Stream a message of any size, decoding each part as it goes by.
 func ExampleReader() {
-	f, err := os.Open("huge.eml")
-	if err != nil {
-		return
-	}
-	defer f.Close()
-
-	r := eml.NewReader(f)
+	r := eml.NewReader(strings.NewReader(sample))
 	for {
 		ev, err := r.Next()
 		if err == io.EOF {
@@ -129,9 +119,19 @@ func ExampleReader() {
 			if err != nil {
 				log.Fatal(err)
 			}
-			fmt.Println(r.Header().Get("Content-Type"), n)
+			fmt.Println(r.Header().Get("Subject"), n)
 		}
 	}
+	// Output:
+	// Lunch 18
+}
+
+// Tell a message from other data.
+func ExampleScanHeaderBlock() {
+	block, ok := eml.ScanHeaderBlock([]byte(sample), 0)
+	fmt.Println(ok, block.Fields, block.Terminated)
+	// Output:
+	// true 3 true
 }
 
 // Read a message from a connection and store it unchanged while looking at its
@@ -161,4 +161,8 @@ func ExampleWriter_WriteEvent() {
 			log.Fatal(err)
 		}
 	}
+	fmt.Println(stored.String() == sample)
+	// Output:
+	// Lunch
+	// true
 }
