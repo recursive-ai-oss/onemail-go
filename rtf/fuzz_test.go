@@ -31,7 +31,7 @@ var seeds = []string{
 	`{\rtf1{\colortbl;\red1;}{\stylesheet{\s1 heading 1;}}\s1\cf1 t\par\trowd\intbl a\cell\row}`,
 	`{\rtf1{\field{\*\fldinst HYPERLINK "http://a"}{\fldrslt b}}{\pict\pngblip\bin8 01234567}\objattph }`,
 	`{\rtf1{\*\listtable{\list{\listlevel}\listid1}}{\*\listoverridetable{\listoverride\listid1\ls1}}\ls1 a\par}`,
-	`{\rtf1{\shp{\*\shpinst{\sp{\sn wzDescription}{\sv d}}{\shptxt t}}{\shprslt r}}{\upr{a}{\*\ud{b}}}{\object{\result c}}}`,
+	shapes(`{\rtf1{^shp{\*^shpinst{^sp{^sn wzDescription}{^sv d}}{^shptxt t}}{^shprslt r}}{\upr{a}{\*\ud{b}}}{\object{\result c}}}`),
 }
 
 func FuzzTokenizer(f *testing.F) {
