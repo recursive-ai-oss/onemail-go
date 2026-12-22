@@ -60,6 +60,9 @@ func cssString(s string) string {
 	return strings.ReplaceAll(css.SerializeString(s), "<", `\3C `)
 }
 
+// maxStyleAttribute is the longest style attribute that [Text] reads.
+const maxStyleAttribute = 100_000
+
 func cssOptions() []css.ParseOption {
 	return []css.ParseOption{css.WithMaxInput(-1), css.WithMaxNesting(64)}
 }

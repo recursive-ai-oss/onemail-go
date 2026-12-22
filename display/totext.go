@@ -71,7 +71,9 @@ func TextLimits(maxInput, maxOutput int) TextOption {
 }
 
 const (
-	maxTextPrefixes  = 32 // quote and list levels that add a prefix
+	maxTextCSS       = 1_000_000 // bytes of different style sheets and attributes read
+	maxTextAttrs     = 64 << 20  // bytes of attributes read, copies included
+	maxTextPrefixes  = 32        // quote and list levels that add a prefix
 	maxTableCells    = 100_000
 	maxWhitespaceRun = 256
 )
@@ -89,6 +91,13 @@ type PlainText struct {
 // elements from the hidden attribute, style attributes and the simple rules of
 // the document's style sheets (a type, a class or an ID), not from the whole
 // cascade. It accepts any input; the same input and options give the same text.
+//
+// Work is bounded by bytes as well as by [TextLimits]: at most 1,000,000 bytes
+// of different styles are read, and at most 64 MiB of attributes (or the output
+// limit, when that is larger), the copies a parser makes of unclosed formatting
+// elements included. Either limit sets [PlainText.Truncated]. In the address of
+// a link, characters that a reader would not see, such as direction overrides,
+// are percent-encoded.
 func Text(html string, opts ...TextOption) PlainText {
 	o := textOptions{separator: " | "}
 	for _, f := range opts {
@@ -102,7 +111,8 @@ func Text(html string, opts ...TextOption) PlainText {
 		limits.MaxOutput = 16 << 20
 	}
 	limits = limits.withDefaults()
-	w := &textWriter{o: &o, max: limits.MaxOutput}
+	w := &textWriter{o: &o, max: limits.MaxOutput, css: maxTextCSS, attrs: max(maxTextAttrs, limits.MaxOutput),
+		styles: map[string]textStyle{}, classes: map[[2]string]bool{}}
 	if len(html) > limits.MaxInput {
 		n := limits.MaxInput
 		for n > 0 && !utf8.RuneStart(html[n]) {
@@ -113,18 +123,30 @@ func Text(html string, opts ...TextOption) PlainText {
 	doc, cut := parse(strings.ToValidUTF8(html, "\uFFFD"), 256)
 	w.truncated = w.truncated || cut
 	if doc != nil {
-		w.hidden = hiddenRules(doc.Root())
+		w.hidden = w.hiddenRules(doc.Root())
 		w.walk(doc.Root())
 		if len(w.notes) > 0 {
 			w.lineBreak(2)
 			for i, u := range w.notes {
+				if w.out.Len()+w.line.Len() >= w.max {
+					break
+				}
 				w.lineBreak(1)
 				w.word("[" + strconv.Itoa(i+1) + "] " + u)
 			}
 		}
 		w.finishLine()
 	}
-	return PlainText{strings.TrimRight(w.out.String(), "\n "), w.truncated}
+	out := strings.TrimRight(w.out.String(), "\n ")
+	// The last word or line written may have passed the limit.
+	if len(out) > w.max {
+		n := w.max
+		for n > 0 && !utf8.RuneStart(out[n]) {
+			n--
+		}
+		out, w.truncated = strings.Clone(strings.TrimRight(out[:n], "\n ")), true
+	}
+	return PlainText{out, w.truncated}
 }
 
 // textWriter lays out text: line breaks and spaces are kept pending until there
@@ -153,6 +175,17 @@ type textWriter struct {
 	cells   int
 	hidden  map[string]bool
 	rowUsed bool
+
+	// What is left of the byte budgets, and what has been worked out once for
+	// attribute values that the parser may have copied to many elements.
+	css, attrs int
+	styles     map[string]textStyle
+	classes    map[[2]string]bool // element name and class: hidden
+}
+
+type textStyle struct {
+	hidden     bool
+	whiteSpace string
 }
 
 func (w *textWriter) prefixNow(marker string) string {
@@ -182,6 +215,11 @@ func (w *textWriter) finishLine() {
 			cut := wrapAt(text, room, false)
 			if cut >= len(text) {
 				break
+			}
+			// A prefix wider than the line puts every word on its own.
+			if w.out.Len() >= w.max {
+				w.truncated, w.open = true, false
+				return
 			}
 			w.out.WriteString(strings.TrimRight(prefix+text[:cut], " ") + "\n")
 			text = text[cut:]
@@ -345,7 +383,7 @@ type textFrame struct {
 // hiddenDeclarations reports whether declarations hide their element, and the
 // white-space they set.
 func hiddenDeclarations(style string) (hidden bool, whiteSpace string) {
-	if len(style) > 100_000 {
+	if len(style) > maxStyleAttribute {
 		return false, ""
 	}
 	tree, err := css.ParseBlockContents(style, cssOptions()...)
@@ -371,20 +409,40 @@ func hiddenDeclarations(style string) (hidden bool, whiteSpace string) {
 	return hidden, whiteSpace
 }
 
+// styleOf is hiddenDeclarations for a style attribute, read once for each
+// different value and within the CSS budget.
+func (w *textWriter) styleOf(style string) textStyle {
+	if s, ok := w.styles[style]; ok || len(style) > maxStyleAttribute {
+		return s
+	}
+	var s textStyle
+	if len(style) > w.css {
+		w.truncated = true
+	} else {
+		w.css -= len(style)
+		s.hidden, s.whiteSpace = hiddenDeclarations(style)
+	}
+	w.styles[style] = s
+	return s
+}
+
 // hiddenRules collects the selectors of one type, class or ID that style sheets
 // hide.
-func hiddenRules(root onehtml.Node) map[string]bool {
+func (w *textWriter) hiddenRules(root onehtml.Node) map[string]bool {
 	hidden := map[string]bool{}
-	budget := 1_000_000
 	for n := range root.Descendants() {
 		if n.Kind() != onehtml.ElementNode || n.Name() != "style" {
 			continue
 		}
 		text, ok := styleSheet(n)
-		if !ok || len(text) > budget {
+		if !ok {
 			continue
 		}
-		budget -= len(text)
+		if len(text) > w.css {
+			w.truncated = true
+			continue
+		}
+		w.css -= len(text)
 		tree, err := css.ParseStylesheet(text, cssOptions()...)
 		if err != nil {
 			continue
@@ -423,16 +481,36 @@ func (w *textWriter) isHidden(n onehtml.Node, name string) bool {
 	if id := n.ID(); id != "" && (w.hidden["#"+id] || w.hidden[name+"#"+id]) {
 		return true
 	}
-	class, _ := n.Get("class")
-	for i, c := range strings.Fields(class) {
-		if i == 32 {
+	class, ok := n.Get("class")
+	if !ok {
+		return false
+	}
+	key := [2]string{name, class}
+	if hidden, ok := w.classes[key]; ok {
+		return hidden
+	}
+	hidden := false
+	i := 0
+	for c := range strings.FieldsSeq(class) {
+		if i++; i > 32 || hidden {
 			break
 		}
-		if w.hidden["."+c] || w.hidden[name+"."+c] {
-			return true
+		hidden = w.hidden["."+c] || w.hidden[name+"."+c]
+	}
+	w.classes[key] = hidden
+	return hidden
+}
+
+// read takes an element's attributes from the budget. Each one is charged a
+// byte more than it holds, so that many empty ones count too.
+func (w *textWriter) read(n onehtml.Node) bool {
+	for a := range n.Attrs() {
+		if w.attrs -= len(a.Name()) + len(a.Value()) + 1; w.attrs < 0 {
+			w.truncated = true
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 func (w *textWriter) walk(root onehtml.Node) {
@@ -460,6 +538,9 @@ func (w *textWriter) walk(root onehtml.Node) {
 		if n.Kind() != onehtml.ElementNode || n.Namespace() != onehtml.HTML {
 			continue
 		}
+		if !w.read(n) {
+			break
+		}
 		name := n.Name()
 		if textSkipped[name] || n.Has("hidden") || w.isHidden(n, name) {
 			continue
@@ -469,11 +550,11 @@ func (w *textWriter) walk(root onehtml.Node) {
 			keepLines, keepSpaces = true, true
 		}
 		if style, ok := n.Get("style"); ok {
-			hidden, whiteSpace := hiddenDeclarations(style)
-			if hidden {
+			read := w.styleOf(style)
+			if read.hidden {
 				continue
 			}
-			switch whiteSpace {
+			switch read.whiteSpace {
 			case "pre", "pre-wrap", "break-spaces":
 				keepLines, keepSpaces = true, true
 			case "pre-line":
@@ -494,7 +575,7 @@ func (w *textWriter) walk(root onehtml.Node) {
 			w.lineBreak(block)
 			leave = append(leave, func() { w.lineBreak(block) })
 		}
-		if name == "blockquote" || asciiLower(attribute(n, "type")) == "cite" {
+		if name == "blockquote" || strings.EqualFold(attribute(n, "type"), "cite") {
 			w.lineBreak(1)
 			w.quotes++
 			leave = append(leave, func() { w.quotes--; w.lineBreak(1) })
@@ -601,9 +682,12 @@ func (w *textWriter) anchor(n onehtml.Node) func() {
 		case "", "javascript", "vbscript", "data", "cid", "file", "http", "https":
 			return nil
 		}
-		if len(u) > maxURL || strings.IndexFunc(u, unwritable) >= 0 {
+		if strings.IndexFunc(u, unwritable) >= 0 {
 			return nil
 		}
+	}
+	if len(u) > maxURL {
+		return nil
 	}
 	text := &strings.Builder{}
 	w.link = text
@@ -613,6 +697,7 @@ func (w *textWriter) anchor(n onehtml.Node) func() {
 		if comparable(shown) == comparable(u) {
 			return
 		}
+		u := showURL(u)
 		if shown == "" {
 			w.word("<" + u + ">")
 			return

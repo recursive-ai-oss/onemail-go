@@ -201,7 +201,9 @@ func (s *sanitizer) walk(root onehtml.Node) {
 				s.out = append(s.out, '\n')
 			}
 			preOpen = false
+			mark := len(s.out)
 			s.out = appendText(s.out, text)
+			s.fits(mark)
 		case onehtml.ElementNode:
 			name := n.Name()
 			if n.Namespace() != onehtml.HTML {
@@ -233,7 +235,11 @@ func (s *sanitizer) walk(root onehtml.Node) {
 				if !s.count() {
 					continue
 				}
+				mark := len(s.out)
 				s.startTag(n, name)
+				if !s.fits(mark) {
+					continue
+				}
 				preOpen = name == "pre"
 				if !voidElements[name] {
 					stack = append(stack, frame{end: name})
@@ -242,6 +248,18 @@ func (s *sanitizer) walk(root onehtml.Node) {
 			}
 		}
 	}
+}
+
+// fits takes back what was written after mark if it passed the output limit,
+// and stops there.
+func (s *sanitizer) fits(mark int) bool {
+	if len(s.out) <= s.o.limits.MaxOutput {
+		return true
+	}
+	s.out = s.out[:mark]
+	s.limit("output")
+	s.stop = true
+	return false
 }
 
 // count takes one node from the budget, and the output written so far.
@@ -283,7 +301,11 @@ func (s *sanitizer) textOnly(root onehtml.Node) {
 		stack = stack[:len(stack)-1]
 		switch n.Kind() {
 		case onehtml.TextNode:
-			s.out = appendText(s.out, n.Data())
+			mark := len(s.out)
+			if s.out = appendText(s.out, n.Data()); len(s.out) > s.o.limits.MaxOutput {
+				s.out = s.out[:mark]
+				return
+			}
 		case onehtml.ElementNode:
 			if name := n.Name(); n.Namespace() == onehtml.HTML && !droppedElements[name] && name != "style" {
 				stack = children(stack, n, 0)
