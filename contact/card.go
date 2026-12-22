@@ -7,6 +7,7 @@ import (
 	"time"
 
 	cl "recursiveai.org/go/onemail/contentline"
+	"recursiveai.org/go/onemail/internal/memo"
 )
 
 // Version is a vCard version.
@@ -36,11 +37,36 @@ func (c *Card) Version() Version {
 }
 
 // VersionText returns VERSION as written.
-func (c *Card) VersionText() string {
-	if p := c.Property("VERSION"); p != nil {
-		return p.Value()
+func (c *Card) VersionText() string { return c.derived().version }
+
+// derived is what is read from the whole card. Every value asks for the
+// version and callers ask for every group in turn, so neither is searched for
+// each time.
+type derived struct {
+	version string
+	groups  map[string][]*cl.Property
+}
+
+func (c *Card) derived() *derived {
+	slot := memo.Of(c.Component)
+	if kept := slot.Load(); kept != nil {
+		if d, ok := (*kept).(*derived); ok {
+			return d
+		}
 	}
-	return ""
+	d := &derived{groups: map[string][]*cl.Property{}}
+	if p := c.Property("VERSION"); p != nil {
+		d.version = p.Value()
+	}
+	for _, p := range c.Properties("") {
+		if g := p.Group(); g != "" {
+			g = cl.UpperASCII(g)
+			d.groups[g] = append(d.groups[g], p)
+		}
+	}
+	v := any(d)
+	slot.Store(&v)
+	return d
 }
 
 func (c *Card) unescape(s string) string {
@@ -420,13 +446,7 @@ func (c *Card) Groups() []string {
 	return out
 }
 
-// Group returns the properties of a group.
+// Group returns the properties of a group, compared without letter case.
 func (c *Card) Group(name string) []*cl.Property {
-	var out []*cl.Property
-	for _, p := range c.Properties("") {
-		if p.Group() != "" && strings.EqualFold(p.Group(), name) {
-			out = append(out, p)
-		}
-	}
-	return out
+	return slices.Clone(c.derived().groups[cl.UpperASCII(name)])
 }

@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	cl "recursiveai.org/go/onemail/contentline"
+	"recursiveai.org/go/onemail/internal/memo"
 	"recursiveai.org/go/onemail/item"
 )
 
@@ -70,6 +71,57 @@ func (c *Calendar) Component(x *cl.Component) *Component { return c.wrap(x) }
 // Calendars returns the VCALENDAR objects in order.
 func (c *Calendar) Calendars() []*Component {
 	return c.wrapAll(c.doc.Root.Components("VCALENDAR"))
+}
+
+// index is what the whole calendar is searched for again and again. It is kept
+// on the root component, which forgets it when anything below changes.
+type index struct {
+	// zones holds the first VTIMEZONE of each TZID, and order their TZIDs.
+	zones map[string]*cl.Component
+	order []string
+	// parent is the VCALENDAR, or the root, that holds each component.
+	parent map[*cl.Component]*cl.Component
+	// series holds the events, to-dos and journals of one name and UID, and
+	// listed every one of them.
+	series map[[2]string][]*cl.Component
+	listed map[*cl.Component]bool
+}
+
+func (c *Calendar) index() *index {
+	slot := memo.Of(c.doc.Root)
+	if kept := slot.Load(); kept != nil {
+		if x, ok := (*kept).(*index); ok {
+			return x
+		}
+	}
+	x := &index{zones: map[string]*cl.Component{}, parent: map[*cl.Component]*cl.Component{},
+		series: map[[2]string][]*cl.Component{}, listed: map[*cl.Component]bool{}}
+	for _, v := range c.all("VTIMEZONE") {
+		id := v.TimeZoneID()
+		if _, ok := x.zones[id]; !ok && id != "" {
+			x.zones[id] = v.Component
+			x.order = append(x.order, id)
+		}
+	}
+	for _, m := range c.Items() {
+		x.listed[m.Component] = true
+		if uid := m.UID(); uid != "" {
+			k := [2]string{cl.UpperASCII(m.Name()), uid}
+			x.series[k] = append(x.series[k], m.Component)
+		}
+	}
+	for _, top := range c.doc.Root.Components("") {
+		if !top.Is("VCALENDAR") {
+			x.parent[top] = c.doc.Root
+			continue
+		}
+		for _, m := range top.Components("") {
+			x.parent[m] = top
+		}
+	}
+	v := any(x)
+	slot.Store(&v)
+	return x
 }
 
 // all returns the components of the given names, in the top level and inside

@@ -93,7 +93,7 @@ func read(src source, size int64, cfg *config) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
-	f := &File{doc: doc, message: mapi.NewMessage(provenance(0, size)),
+	f := &File{doc: doc, message: mapi.NewMessage(provenance(0, size), mapi.WithMaxDefects(cfg.limits.MaxDefects)),
 		defects: defects{max: cfg.limits.MaxDefects}, offsets: map[*mapi.Attachment]int64{}}
 	r := &reader{cfg: cfg, f: f, queue: []job{{doc: doc, m: f.message}}}
 	// Embedded messages join the queue, so that nesting costs no stack.
@@ -761,7 +761,7 @@ func (r *reader) embedded(j job, a *mapi.Attachment, l list) error {
 	if err != nil {
 		return err
 	}
-	child := mapi.NewMessage(provenance(off, n))
+	child := mapi.NewMessage(provenance(off, n), mapi.WithMaxDefects(r.cfg.limits.MaxDefects))
 	a.SetMessage(child)
 	a.Props.Delete(mapi.PidTagAttachDataObject)
 	r.queue = append(r.queue, job{doc: doc, m: child, depth: j.depth + 1})

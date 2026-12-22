@@ -61,6 +61,36 @@ type MHTML struct {
 	// outer are the enclosing multipart/related entities, nearest first, which
 	// a reference not found here is looked up in.
 	outer []*MHTML
+	// lookup is made from Resources when a reference is first resolved.
+	lookup *resourceIndex
+}
+
+// resourceIndex gives the first of Resources under each of its names.
+type resourceIndex struct {
+	absolute, written, normal, id, foldedID map[string]int
+}
+
+func (m *MHTML) index() *resourceIndex {
+	if m.lookup != nil {
+		return m.lookup
+	}
+	x := &resourceIndex{map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}}
+	first := func(names map[string]int, name string, i int) {
+		if _, ok := names[name]; !ok {
+			names[name] = i
+		}
+	}
+	for i, r := range m.Resources {
+		if r.AbsoluteLocation != "" {
+			first(x.absolute, r.AbsoluteLocation, i)
+			first(x.written, r.ContentLocation, i)
+			first(x.normal, r.normal, i)
+		}
+		first(x.id, r.ContentID, i)
+		first(x.foldedID, authLower(r.ContentID), i)
+	}
+	m.lookup = x
+	return x
 }
 
 // mhtmlScope is what an entity takes from those around it.
@@ -274,45 +304,52 @@ func (m *MHTML) ResolveURI(reference, htmlBase string) string {
 func (m *MHTML) Resolve(reference, htmlBase string) (*Resource, bool) {
 	reference = strings.Trim(reference, " \t\r\n")
 	target := m.ResolveURI(reference, htmlBase)
-	var match []func(*Resource) bool
+	var find func(x *resourceIndex) (int, bool)
 	switch URIScheme(reference) {
 	case "cid":
-		id := UnescapeURI(reference[len("cid:"):])
-		match = contentIDMatch(id)
+		find = findContentID(UnescapeURI(reference[len("cid:"):]))
 	case "mid":
 		message, id, _ := strings.Cut(reference[len("mid:"):], "/")
 		if id != "" && UnescapeURI(message) == m.messageID {
-			match = contentIDMatch(UnescapeURI(id))
+			find = findContentID(UnescapeURI(id))
 		}
 	default:
 		normal := NormalizeURI(target)
-		match = []func(*Resource) bool{
-			func(r *Resource) bool {
-				return r.AbsoluteLocation != "" && (r.AbsoluteLocation == target || r.ContentLocation == reference)
-			},
-			func(r *Resource) bool {
-				return r.AbsoluteLocation != "" && r.normal == normal
-			},
-		}
-	}
-	for _, scope := range append([]*MHTML{m}, m.outer...) {
-		for _, is := range match {
-			if i := slices.IndexFunc(scope.Resources, is); i >= 0 {
-				return scope.Resources[i], true
+		find = func(x *resourceIndex) (int, bool) {
+			i, ok := x.absolute[target]
+			if k, too := x.written[reference]; too && (!ok || k < i) {
+				i, ok = k, true
 			}
+			if !ok {
+				i, ok = x.normal[normal]
+			}
+			return i, ok
 		}
 	}
-	return nil, false
+	if find == nil {
+		return nil, false
+	}
+	for at, n := m, 0; ; n++ {
+		if i, ok := find(at.index()); ok {
+			return at.Resources[i], true
+		}
+		if n == len(m.outer) {
+			return nil, false
+		}
+		at = m.outer[n]
+	}
 }
 
-func contentIDMatch(id string) []func(*Resource) bool {
+func findContentID(id string) func(*resourceIndex) (int, bool) {
 	if id == "" {
 		return nil
 	}
-	folded := authLower(id)
-	return []func(*Resource) bool{
-		func(r *Resource) bool { return r.ContentID == id },
-		func(r *Resource) bool { return authLower(r.ContentID) == folded },
+	return func(x *resourceIndex) (int, bool) {
+		if i, ok := x.id[id]; ok {
+			return i, true
+		}
+		i, ok := x.foldedID[authLower(id)]
+		return i, ok
 	}
 }
 

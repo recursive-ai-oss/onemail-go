@@ -3,9 +3,11 @@ package contentline
 import (
 	"errors"
 	"slices"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"recursiveai.org/go/onemail/charset"
+	"recursiveai.org/go/onemail/internal/memo"
 	"recursiveai.org/go/onemail/item"
 )
 
@@ -189,6 +191,7 @@ func checkToken(s, extra string) bool {
 }
 
 func (p *Property) change() {
+	p.parent.forget()
 	p.raw = nil
 	if p.kind != LineProperty {
 		p.kind = LineProperty
@@ -292,10 +295,23 @@ type Component struct {
 	begin, end *Property // end is nil when the component was not closed
 	items      []Item
 	root       bool
+	memo       atomic.Pointer[any] // derived from the lines, see internal/memo
+}
+
+func init() {
+	memo.Of = func(c any) *atomic.Pointer[any] { return &c.(*Component).memo }
 }
 
 func (c *Component) owner() *Component     { return c.parent }
 func (c *Component) setOwner(p *Component) { c.parent = p }
+
+// forget drops what typed views derived from c or from a component holding
+// it.
+func (c *Component) forget() {
+	for ; c != nil; c = c.parent {
+		c.memo.Store(nil)
+	}
+}
 
 // NewComponent returns an empty component.
 func NewComponent(name string) (*Component, error) {
@@ -335,6 +351,7 @@ func (c *Component) Is(name string) bool { return equalFold(c.Name(), name) }
 
 // SetName renames the component, rewriting its BEGIN and END lines.
 func (c *Component) SetName(name string) error {
+	c.forget()
 	if c.begin == nil || name == "" || !checkToken(name, " \"=,") {
 		return ErrInvalid
 	}
@@ -400,6 +417,7 @@ func (c *Component) Add(it Item) error { return c.Insert(len(c.items), it) }
 
 // Insert places an item before the item at index i.
 func (c *Component) Insert(i int, it Item) error {
+	c.forget()
 	if it == nil || it.owner() != nil || i < 0 || i > len(c.items) {
 		return ErrInvalid
 	}
@@ -420,6 +438,7 @@ func (c *Component) Insert(i int, it Item) error {
 
 // Remove removes the item at index i.
 func (c *Component) Remove(i int) error {
+	c.forget()
 	if i < 0 || i >= len(c.items) {
 		return ErrInvalid
 	}
@@ -430,6 +449,7 @@ func (c *Component) Remove(i int) error {
 
 // RemoveProperties removes every property of this name.
 func (c *Component) RemoveProperties(name string) {
+	c.forget()
 	c.items = slices.DeleteFunc(c.items, func(it Item) bool {
 		p, ok := it.(*Property)
 		if ok && p.Is(name) {
@@ -597,6 +617,7 @@ func Parse(data []byte, opts ...Option) (*Document, error) {
 }
 
 func (c *Component) append(it Item) {
+	c.memo.Store(nil)
 	it.setOwner(c)
 	c.items = append(c.items, it)
 }

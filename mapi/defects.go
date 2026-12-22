@@ -51,23 +51,25 @@ func (m *Message) Defects() []item.Defect {
 	}
 	stack := []entry{{m, 0}}
 	seen := 0
-	for len(stack) > 0 && len(out) <= m.maxDefects {
+	for len(stack) > 0 && (m.maxDefects < 0 || len(out) <= m.maxDefects) {
 		e := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		if seen++; seen > maxDefectMessages {
 			add(DefectEmbeddingTooDeep)
 			break
 		}
-		out = e.m.Object.defects(out)
 		recipients, err := e.m.RecipientTable()
 		if err != nil {
 			add(DefectLowerLayerDefect)
 		}
+		attachments, attachmentsErr := e.m.AttachmentTable()
+		// Reading a table can add defects to the message, so its own come
+		// after both.
+		out = e.m.Object.defects(out)
 		for _, r := range recipients {
 			out = r.Object.defects(out)
 		}
-		attachments, err := e.m.AttachmentTable()
-		if err != nil {
+		if attachmentsErr != nil {
 			add(DefectLowerLayerDefect)
 		}
 		var inner []entry
@@ -91,7 +93,7 @@ func (m *Message) Defects() []item.Defect {
 		slices.Reverse(inner)
 		stack = append(stack, inner...)
 	}
-	if n := m.maxDefects; len(out) > n {
+	if n := m.maxDefects; n >= 0 && len(out) > n {
 		out = append(out[:n], item.Defect{Family: Family, Code: item.DefectLimitExceeded, Offset: -1})
 	}
 	return out

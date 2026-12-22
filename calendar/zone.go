@@ -133,15 +133,10 @@ func (c *Calendar) Zones(opts ...Option) *Zones {
 }
 
 func newZones(c *Calendar, cfg config) *Zones {
-	z := &Zones{cfg: cfg, defined: map[string]*cl.Component{}, cache: map[string]*Zone{}}
+	z := &Zones{cfg: cfg, cache: map[string]*Zone{}}
 	if c != nil {
-		for _, v := range c.all("VTIMEZONE") {
-			id := v.TimeZoneID()
-			if _, ok := z.defined[id]; !ok && id != "" {
-				z.defined[id] = v.Component
-				z.order = append(z.order, id)
-			}
-		}
+		x := c.index()
+		z.defined, z.order = x.zones, x.order
 	}
 	return z
 }

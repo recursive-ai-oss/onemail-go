@@ -3,11 +3,11 @@ package pst
 import (
 	"io"
 	"iter"
-	"os"
 	"slices"
 
 	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/mapi"
+	"recursiveai.org/go/onemail/pst/internal/filelock"
 	"recursiveai.org/go/onemail/pst/ndb"
 )
 
@@ -31,7 +31,7 @@ type Store struct {
 
 // Open opens the named store for reading. Close it when done.
 func Open(name string, opts ...Option) (*Store, error) {
-	file, err := os.Open(name)
+	file, err := filelock.OpenReader(name)
 	if err != nil {
 		return nil, err
 	}
@@ -61,6 +61,11 @@ func NewFile(r io.ReaderAt, size int64, opts ...Option) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	return newStore(f, limits)
+}
+
+// newStore reads a store from its node database.
+func newStore(f *ndb.File, limits Limits) (*Store, error) {
 	s := &Store{f: f, limits: limits, log: defectLog{max: limits.MaxDefects},
 		folderBudget: budget{limits.MaxFolderBytes}}
 	if err := s.readNames(); err != nil {

@@ -15,6 +15,8 @@ type Bag struct {
 	byID    map[ID][]int
 	byName  map[PropertyName][]int
 	indexed bool
+	// last is the position of the last property of each key and type.
+	last map[typedKey]int
 }
 
 // NewBag returns a bag of the given properties. The slice is retained.
@@ -67,7 +69,12 @@ func (b *Bag) Delete(k Key) bool {
 	return len(b.props) != n
 }
 
-func (b *Bag) drop() { b.byID, b.byName, b.indexed = nil, nil, false }
+func (b *Bag) drop() { b.byID, b.byName, b.last, b.indexed = nil, nil, nil, false }
+
+type typedKey struct {
+	key Key
+	t   PropType
+}
 
 // small is the size up to which a bag is searched directly.
 const small = 32
@@ -84,12 +91,15 @@ func (b *Bag) positions(k Key, buf []int) []int {
 	}
 	if !b.indexed {
 		b.byID, b.byName, b.indexed = map[ID][]int{}, map[PropertyName][]int{}, true
+		b.last = map[typedKey]int{}
 		for i, p := range b.props {
 			if p.Name == nil || p.ID() != 0 {
 				b.byID[p.ID()] = append(b.byID[p.ID()], i)
+				b.last[typedKey{p.ID(), p.Type()}] = i
 			}
 			if p.Name != nil {
 				b.byName[*p.Name] = append(b.byName[*p.Name], i)
+				b.last[typedKey{*p.Name, p.Type()}] = i
 			}
 		}
 	}
@@ -129,6 +139,14 @@ func (b *Bag) Find(k Key, types ...PropType) (Property, bool) {
 	var buf [4]int
 	at := b.positions(k, buf[:0])
 	for _, t := range types {
+		// A bag with many properties of one key would otherwise be searched
+		// through for each of them.
+		if b.indexed {
+			if i, ok := b.last[typedKey{k, t}]; ok {
+				return b.props[i], true
+			}
+			continue
+		}
 		for _, i := range slices.Backward(at) {
 			if b.props[i].Type() == t {
 				return b.props[i], true

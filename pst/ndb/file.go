@@ -3,11 +3,11 @@ package ndb
 import (
 	"io"
 	"iter"
-	"os"
 	"slices"
 	"sync"
 
 	"recursiveai.org/go/onemail/item"
+	"recursiveai.org/go/onemail/pst/internal/filelock"
 )
 
 // File is the node database of one store. It is safe for concurrent use if its
@@ -19,6 +19,9 @@ type File struct {
 	header Header
 	limits Limits
 	log    *defectLog
+
+	// live is the editor whose changes this view shows, or nil.
+	live *Editor
 
 	mu    sync.Mutex
 	pages map[pageKey]*BTreePage
@@ -35,7 +38,7 @@ type pageKey struct {
 
 // Open opens the named store for reading. Close it when done.
 func Open(name string, opts ...Option) (*File, error) {
-	o, err := os.Open(name)
+	o, err := filelock.OpenReader(name)
 	if err != nil {
 		return nil, err
 	}
@@ -314,6 +317,10 @@ func (f *File) walk(typ PageType, from uint64, yield func(*BTreePage, int) bool)
 
 // Node looks up a node. ok is false when the node B-tree does not list it.
 func (f *File) Node(id NID) (n Node, ok bool, err error) {
+	if f.live != nil {
+		v, ok, err := f.live.nbt.get(uint64(id))
+		return v.node, ok, err
+	}
 	p, i, err := f.find(PageNodeBTree, uint64(id))
 	if p == nil || err != nil {
 		return Node{}, false, err
@@ -323,6 +330,10 @@ func (f *File) Node(id NID) (n Node, ok bool, err error) {
 
 // Block looks up a block. ok is false when the block B-tree does not list it.
 func (f *File) Block(id BID) (b Block, ok bool, err error) {
+	if f.live != nil {
+		v, ok, err := f.live.bbt.get(id.key())
+		return v.block, ok, err
+	}
 	p, i, err := f.find(PageBlockBTree, id.key())
 	if p == nil || err != nil {
 		return Block{}, false, err
@@ -334,6 +345,12 @@ func (f *File) Block(id BID) (b Block, ok bool, err error) {
 // I/O failure and ends the sequence.
 func (f *File) Nodes(from NID) iter.Seq2[Node, error] {
 	return func(yield func(Node, error) bool) {
+		if f.live != nil {
+			if err := f.live.nbt.walk(uint64(from), func(v leafEntry) bool { return yield(v.node, nil) }); err != nil {
+				yield(Node{}, err)
+			}
+			return
+		}
 		err := f.walk(PageNodeBTree, uint64(from), func(p *BTreePage, i int) bool {
 			return yield(p.Nodes[i], nil)
 		})
@@ -347,6 +364,12 @@ func (f *File) Nodes(from NID) iter.Seq2[Node, error] {
 // an I/O failure and ends the sequence.
 func (f *File) Blocks(from BID) iter.Seq2[Block, error] {
 	return func(yield func(Block, error) bool) {
+		if f.live != nil {
+			if err := f.live.bbt.walk(from.key(), func(v leafEntry) bool { return yield(v.block, nil) }); err != nil {
+				yield(Block{}, err)
+			}
+			return
+		}
 		err := f.walk(PageBlockBTree, from.key(), func(p *BTreePage, i int) bool {
 			return yield(p.Blocks[i], nil)
 		})

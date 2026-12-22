@@ -1,6 +1,6 @@
 // Package pst reads the folders and messages of PST and OST files (MS-PST
 // section 2.4): ANSI, Unicode and the 4 KiB page form of Outlook 2013 and
-// later.
+// later. It writes new Unicode stores and changes existing ones in place.
 //
 // [Open] reads the folder tree. Messages are read as they are listed, one at a
 // time, so memory does not grow with the size of a folder:
@@ -21,6 +21,23 @@
 // Damage never stops reading: what is wrong is recorded, in [Store.Defects]
 // and on the message concerned, and what can still be read is returned. Errors
 // are failures to read the underlying bytes, and [ErrFormat].
+//
+// [Create] returns a [Builder] that writes a new store: folders, and in them
+// messages, each written as it is added, so memory does not grow with their
+// number. A property is written with its type and bytes, a named one under an
+// identifier of the new file; [Builder.Defects] says what was added, changed or
+// left out. The file is a store once [Builder.Complete] has written its header.
+//
+// [Edit] opens a Unicode PST to add, replace, move and delete messages and
+// folders and to set their properties. Nothing is the state of the file until
+// [Editor.Commit], which leaves the old state or the new one whenever the
+// process or the power fails. ANSI files, OST files and damaged files are
+// refused; see [ndb.RefusedError] for what a caller may accept. Keep a copy of
+// a file that cannot be replaced.
+//
+// An open store is locked: reading a file that is being written fails with
+// ndb.ErrLocked. The lock is enforced by Windows; elsewhere it is advisory and
+// holds only against programs that take it.
 //
 // The layers below are public: recursiveai.org/go/onemail/pst/ltp (heaps,
 // tables and properties) and recursiveai.org/go/onemail/pst/ndb (nodes and
