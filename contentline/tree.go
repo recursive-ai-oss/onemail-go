@@ -1,6 +1,7 @@
 package contentline
 
 import (
+	"bytes"
 	"errors"
 	"slices"
 	"sync/atomic"
@@ -433,6 +434,9 @@ func (c *Component) Insert(i int, it Node) error {
 		}
 	}
 	it.setOwner(c)
+	if c.items == nil {
+		c.items = make([]Node, 0, 8)
+	}
 	c.items = slices.Insert(c.items, i, it)
 	return nil
 }
@@ -541,6 +545,7 @@ func Parse(data []byte, opts ...Option) (*Document, error) {
 	open := map[string]int{}    // names on the open stack
 	ignored := map[string]int{} // BEGIN lines kept as properties
 	first := true
+	var props properties
 	for {
 		if lines >= lim.MaxProperties && r.pos < len(data) {
 			r.defects.add(DefectPropertyLimitExceeded, r.pos)
@@ -556,7 +561,8 @@ func Parse(data []byte, opts ...Option) (*Document, error) {
 			first = false
 			d.newline = newlineOf(l.Raw)
 		}
-		p := d.property(l, &r.defects)
+		p := props.new()
+		d.property(p, l, &r.defects)
 		switch {
 		case l.Kind == LineProperty && len(l.Group) == 0 && equalFold(p.name, "BEGIN"):
 			name := ascii.UpperASCII(trimSpace(p.value))
@@ -620,6 +626,9 @@ func Parse(data []byte, opts ...Option) (*Document, error) {
 func (c *Component) append(it Node) {
 	c.memo.Store(nil)
 	it.setOwner(c)
+	if c.items == nil {
+		c.items = make([]Node, 0, 8)
+	}
 	c.items = append(c.items, it)
 }
 
@@ -642,41 +651,72 @@ func newlineOf(raw []byte) string {
 	return "\r\n"
 }
 
-func (d *Document) property(l Line, defects *defectList) *Property {
-	p := &Property{raw: l.Raw, offset: l.Offset, kind: l.Kind, cut: l.Truncated}
+// properties hands out Property values a block at a time, since a document has
+// one for every line.
+type properties struct{ free []Property }
+
+func (a *properties) new() *Property {
+	if len(a.free) == 0 {
+		a.free = make([]Property, 32)
+	}
+	p := &a.free[0]
+	a.free = a.free[1:]
+	return p
+}
+
+func (d *Document) property(p *Property, l Line, defects *defectList) {
+	*p = Property{raw: l.Raw, offset: l.Offset, kind: l.Kind, cut: l.Truncated}
 	if l.Kind != LineProperty {
-		return p
+		return
 	}
 	charsetName := ""
-	if len(l.params) > 0 {
+	// Every spelling of CHARSET has an H, which spares most lines the search.
+	if bytes.ContainsAny(l.params, "Hh") {
 		scanParams(l.params, 0, nil, func(name []byte, values [][]byte) {
 			if charsetName == "" && len(values) > 0 && equalFold(string(name), "CHARSET") {
 				charsetName = string(values[0])
 			}
 		})
 	}
+	if charsetName != "" {
+		if _, ok := charset.Lookup(charsetName); !ok {
+			defects.add(DefectUnknownCharset, int(l.Offset))
+		}
+	}
+	// A line that is UTF-8 throughout and names no charset is converted once,
+	// and its parts are pieces of that one string.
+	line := ""
+	if charsetName == "" && utf8.Valid(l.text) {
+		line = string(l.text)
+	}
 	decode := func(b []byte) string {
+		if at := cap(l.text) - cap(b); len(b) > 0 && at >= 0 && at+len(b) <= len(line) && &l.text[at] == &b[0] {
+			return line[at : at+len(b)]
+		}
 		s, _, guessed := decodeText(b, charsetName)
 		if guessed {
 			defects.addOnce(DefectAmbiguousNonUTF8Text, int(l.Offset))
 		}
 		return s
 	}
-	if charsetName != "" {
-		if _, ok := charset.Lookup(charsetName); !ok {
-			defects.add(DefectUnknownCharset, int(l.Offset))
-		}
-	}
 	p.group, p.name = decode(l.Group), decode(l.Name)
 	p.value = decode(l.Value)
+	if len(l.params) == 0 {
+		return
+	}
 	scanParams(l.params, 0, nil, func(name []byte, values [][]byte) {
 		q := Param{Name: decode(name)}
-		for _, v := range values {
-			q.Values = append(q.Values, DecodeCaret(decode(v)))
+		if len(values) > 0 {
+			q.Values = make([]string, len(values))
+			for i, v := range values {
+				q.Values[i] = DecodeCaret(decode(v))
+			}
+		}
+		if p.params == nil {
+			p.params = make([]Param, 0, 2)
 		}
 		p.params = append(p.params, q)
 	})
-	return p
 }
 
 // Range returns where the component was stored in the input, from its BEGIN

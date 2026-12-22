@@ -229,6 +229,7 @@ type series struct {
 	lastWall    int64
 	emitted     bool
 	head        *pending
+	free        []*pending // given out or dropped, to be used again
 }
 
 // ruleSet is an EXRULE, generated as far as it has been needed.
@@ -576,7 +577,13 @@ func (s *series) push(c *Component, f frame, wall, local int64, l length, origin
 			return
 		}
 	}
-	p := &pending{instant: start, wall: wall, prio: prio, Occurrence: Occurrence{
+	var p *pending
+	if n := len(s.free); n > 0 {
+		p, s.free = s.free[n-1], s.free[:n-1]
+	} else {
+		p = new(pending)
+	}
+	*p = pending{instant: start, wall: wall, prio: prio, Occurrence: Occurrence{
 		Start: f.time(local), End: endFrame.time(endWall), StartUTC: f.utc(start), EndUTC: endFrame.utc(end),
 		Origin: origin, RecurrenceID: rid, Component: c,
 	}}
@@ -646,7 +653,12 @@ func (s *series) advance() bool {
 		if len(s.queue) > 0 && (s.queue[0].instant < bound || len(s.queue) >= maxQueued) {
 			p := heap.Pop(&s.queue).(*pending)
 			if s.emitted && p.instant == s.lastInstant && p.wall == s.lastWall && p.Origin != OriginOverride {
+				s.free = append(s.free, p)
 				continue // the same instance from two sources
+			}
+			if s.head != nil {
+				// The caller was given a copy.
+				s.free = append(s.free, s.head)
 			}
 			s.emitted, s.lastInstant, s.lastWall, s.head = true, p.instant, p.wall, p
 			return true

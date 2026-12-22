@@ -97,7 +97,7 @@ func styleSheet(n onehtml.Node) (string, bool) {
 func (s *sanitizer) collectFaces(root onehtml.Node) {
 	budget := s.o.limits.MaxCSS
 	for n := range root.Descendants() {
-		if n.Kind() != onehtml.ElementNode || n.Name() != "style" || n.Namespace() != onehtml.HTML {
+		if !n.Is("style") {
 			continue
 		}
 		text, ok := styleSheet(n)

@@ -92,6 +92,7 @@ func (x *Expansion) All() iter.Seq[Occurrence] {
 	return func(yield func(Occurrence) bool) {
 		x.report = report{}
 		run := &run{x: x, zones: newZones(x.source, x.cfg), budget: x.cfg.limits.MaxInstancesScanned}
+		run.zones.private = true
 		defer func() {
 			for _, d := range run.zones.report.list {
 				x.report.add(d.Code, d.Offset)

@@ -446,13 +446,16 @@ func buildCardsOurs(list []card) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		err = v.SetText("FN", c.Name)
 		for _, p := range [][2]string{
-			{"FN", vcEscaper.Replace(c.Name)}, {"N", cl.EscapeText(c.Family) + ";" + cl.EscapeText(c.Given) + ";;;"},
-			{"EMAIL", c.Email}, {"TEL", c.Phone}, {"ORG", cl.EscapeText(c.Org)}, {"NOTE", vcEscaper.Replace(c.Note)},
+			{"N", cl.EscapeText(c.Family) + ";" + cl.EscapeText(c.Given) + ";;;"}, {"EMAIL", c.Email}, {"TEL", c.Phone},
 		} {
-			if _, err := v.Set(p[0], p[1]); err != nil {
-				return nil, err
+			if _, e := v.Set(p[0], p[1]); e != nil {
+				err = e
 			}
+		}
+		if err = errors.Join(err, v.SetText("ORG", c.Org), v.SetText("NOTE", c.Note)); err != nil {
+			return nil, err
 		}
 	}
 	var b bytes.Buffer

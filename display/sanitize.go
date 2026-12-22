@@ -136,7 +136,7 @@ func parse(html string, maxDepth int) (doc *onehtml.Document, cut bool) {
 
 // assemble puts the kept rules and the body into the box.
 func (s *sanitizer) assemble() string {
-	var b []byte
+	b := make([]byte, 0, len(s.css)+len(s.out)+512)
 	b = append(b, "<style>"...)
 	b = append(b, boxRule...)
 	// The rules hold no "<": see cssString.
@@ -176,7 +176,7 @@ func children(stack []frame, n onehtml.Node, depth int) []frame {
 
 // walk writes the tree. It keeps its own stack, so depth costs no recursion.
 func (s *sanitizer) walk(root onehtml.Node) {
-	stack := children(nil, root, 0)
+	stack := children(make([]frame, 0, 64), root, 0)
 	preOpen := false
 	for len(stack) > 0 {
 		f := stack[len(stack)-1]
@@ -391,7 +391,15 @@ func appendText(b []byte, t string) []byte { return appendEscaped(b, t, false) }
 func appendAttrValue(b []byte, t string) []byte { return appendEscaped(b, t, true) }
 
 func appendEscaped(b []byte, t string, inAttr bool) []byte {
-	for i, r := range t {
+	copied := 0 // t before this has been dealt with
+	for i := 0; i < len(t); {
+		// Printable ASCII is copied in runs.
+		if c := t[i]; c >= 0x20 && c < 0x7F && c != '&' && c != '<' && c != '>' && (c != '"' || !inAttr) {
+			i++
+			continue
+		}
+		b = append(b, t[copied:i]...)
+		r, size := utf8.DecodeRuneInString(t[i:])
 		switch {
 		case r == '&':
 			b = append(b, "&amp;"...)
@@ -415,8 +423,10 @@ func appendEscaped(b []byte, t string, inAttr bool) []byte {
 		default:
 			b = utf8.AppendRune(b, r)
 		}
+		i += size
+		copied = i
 	}
-	return b
+	return append(b, t[copied:]...)
 }
 
 func unwritable(r rune) bool {
@@ -465,15 +475,17 @@ const (
 // allowed elements and attribute names, with the box written around whatever
 // was found. inside reports that the parse had everything in the box already.
 func reserialize(doctype, html string) (out string, inside, ok bool) {
-	doc, err := onehtml.ParseBytes([]byte(doctype+html), onehtml.WithEncoding("utf-8"), onehtml.WithScripting(true),
+	src := append(append(make([]byte, 0, len(doctype)+len(html)), doctype...), html...)
+	doc, err := onehtml.ParseBytes(src, onehtml.WithEncoding("utf-8"), onehtml.WithScripting(true),
 		onehtml.WithLimits(onehtml.Limits{MaxInputBytes: -1, MaxAttributes: -1, MaxTotalAttributes: -1,
 			MaxDepth: 1 << 16, MaxNodes: 1 << 23, MaxErrors: 1}))
 	if err != nil {
 		return "", false, false
 	}
-	var style, scope []byte
+	style, styled := "", false
+	var scope []byte
 	b := make([]byte, 0, len(html))
-	stack := children(nil, doc.Root(), atTop)
+	stack := children(make([]frame, 0, 64), doc.Root(), atTop)
 	preOpen, boxes, scopes := false, 0, 0
 	inside = true
 	for len(stack) > 0 {
@@ -496,7 +508,10 @@ func reserialize(doctype, html string) (out string, inside, ok bool) {
 			b = appendText(b, t)
 		case onehtml.ElementNode:
 			name := n.Name()
-			class, _ := n.Get("class")
+			class := ""
+			if name == "div" {
+				class, _ = n.Get("class")
+			}
 			switch {
 			case n.Namespace() != onehtml.HTML:
 				return "", false, false
@@ -504,10 +519,10 @@ func reserialize(doctype, html string) (out string, inside, ok bool) {
 				stack = children(stack, n, atTop)
 			case name == "style":
 				css := n.TextContent()
-				if strings.Contains(css, "<") || style != nil {
+				if strings.Contains(css, "<") || styled {
 					return "", false, false
 				}
-				style = []byte(css)
+				style, styled = css, true
 			// The message's own class names are prefixed, so these two are
 			// the box.
 			case name == "div" && class == boxClass:
@@ -547,7 +562,16 @@ func reserialize(doctype, html string) (out string, inside, ok bool) {
 	if scope == nil {
 		scope = appendAttr(nil, "class", scopeClass)
 	}
-	out = "<style>" + string(style) + `</style><div class="` + boxClass + `"><div` + string(scope) + ">" + string(b) + "</div></div>"
+	boxed := make([]byte, 0, len(style)+len(scope)+len(b)+64)
+	boxed = append(append(append(boxed, "<style>"...), style...), `</style><div class="`+boxClass+`"><div`...)
+	boxed = append(append(append(boxed, scope...), '>'), b...)
+	boxed = append(boxed, "</div></div>"...)
+	// What has settled is not copied again.
+	if string(boxed) == html {
+		out = html
+	} else {
+		out = string(boxed)
+	}
 	return out, inside && boxes == 1 && scopes == 1, true
 }
 

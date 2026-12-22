@@ -14,6 +14,12 @@ type formWriter struct {
 	index  map[item.Code]int
 }
 
+var (
+	unescapeBreaks = strings.NewReplacer(`\n`, "\n", `\N`, "\n")
+	escapeBreaks   = strings.NewReplacer("\n", `\n`, "\r", `\n`)
+	oneLine        = strings.NewReplacer("\r\n", `\n`, "\r", `\n`, "\n", `\n`, "\x00", "")
+)
+
 func (w *formWriter) lose(code item.Code, path string) {
 	if i, ok := w.index[code]; ok {
 		w.losses[i].Count++
@@ -167,7 +173,7 @@ func (w *formWriter) property(p *Property, path string, card bool, version strin
 		if card && name == "label" {
 			// RFC 6350 section 6.3.1 writes a label's line breaks as "\n".
 			for i, v := range values {
-				values[i] = strings.NewReplacer(`\n`, "\n", `\N`, "\n").Replace(v)
+				values[i] = unescapeBreaks.Replace(v)
 			}
 		}
 		if i, ok := seen[name]; ok {
@@ -199,7 +205,7 @@ func (w *formWriter) property(p *Property, path string, card bool, version strin
 		raw = strings.ReplaceAll(p.Decoded(), "\r\n", "\n")
 		// Line breaks of the decoded text become escapes, to be read as the
 		// other values are.
-		raw = strings.NewReplacer("\n", `\n`, "\r", `\n`).Replace(raw)
+		raw = escapeBreaks.Replace(raw)
 		w.lose(LossTransferEncodingRemoved, path)
 		out.removeParam("encoding")
 	case enc == encBase64 && card:
@@ -507,7 +513,7 @@ func textProperty(p *fprop, card bool, version string) (*Property, bool) {
 		add("CHARSET", "UTF-8")
 	}
 	escaped := strings.ContainsAny(value, "\r\n")
-	value = strings.NewReplacer("\r\n", `\n`, "\r", `\n`, "\n", `\n`, "\x00", "").Replace(value)
+	value = oneLine.Replace(value)
 	line.value = value
 	return line, escaped
 }

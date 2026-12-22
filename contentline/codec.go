@@ -12,30 +12,44 @@ func EscapeText(s string) string {
 		return s
 	}
 	var b strings.Builder
+	b.Grow(len(s) + len(s)/8 + 8)
+	copied := 0 // s before this is in b
 	for i := 0; i < len(s); i++ {
-		switch c := s[i]; c {
-		case '\\', ';', ',':
-			b.WriteByte('\\')
-			b.WriteByte(c)
+		var escaped string
+		from := i
+		switch s[i] {
+		case '\\':
+			escaped = `\\`
+		case ';':
+			escaped = `\;`
+		case ',':
+			escaped = `\,`
 		case '\r':
 			if i+1 < len(s) && s[i+1] == '\n' {
 				i++
 			}
-			b.WriteString(`\n`)
+			escaped = `\n`
 		case '\n':
-			b.WriteString(`\n`)
+			escaped = `\n`
 		default:
-			b.WriteByte(c)
+			continue
 		}
+		b.WriteString(s[copied:from])
+		b.WriteString(escaped)
+		copied = i + 1
 	}
+	b.WriteString(s[copied:])
 	return b.String()
 }
 
 // EscapeText21 escapes a text value as vCard 2.1 does, which escapes only the
 // semicolon and the backslash. Line breaks need quoted-printable there.
-func EscapeText21(s string) string {
-	return strings.NewReplacer(`\`, `\\`, `;`, `\;`).Replace(s)
-}
+func EscapeText21(s string) string { return escape21.Replace(s) }
+
+var (
+	escape21    = strings.NewReplacer(`\`, `\\`, `;`, `\;`)
+	caretWriter = strings.NewReplacer("^", "^^", "\r\n", "^n", "\n", "^n", "\r", "^n", `"`, "^'")
+)
 
 // UnescapeText resolves the escapes "\\", "\;", "\,", "\n" and "\N". Any other
 // backslash is kept, with the character after it.
@@ -50,6 +64,7 @@ func unescape(s, literal string, newline bool) string {
 		return s
 	}
 	var b strings.Builder
+	b.Grow(len(s))
 	b.WriteString(s[:i])
 	for ; i < len(s); i++ {
 		c := s[i]
@@ -73,7 +88,7 @@ func unescape(s, literal string, newline bool) string {
 // SplitEscaped splits s at every sep that no backslash escapes. The parts keep
 // their escapes.
 func SplitEscaped(s string, sep byte) []string {
-	var out []string
+	out := make([]string, 0, 1+strings.Count(s, string(rune(sep))))
 	start := 0
 	for i := 0; i < len(s); i++ {
 		switch s[i] {
@@ -93,7 +108,7 @@ func EncodeCaret(s string) string {
 	if !strings.ContainsAny(s, "^\"\r\n") {
 		return s
 	}
-	return strings.NewReplacer("^", "^^", "\r\n", "^n", "\n", "^n", "\r", "^n", `"`, "^'").Replace(s)
+	return caretWriter.Replace(s)
 }
 
 // DecodeCaret decodes the RFC 6868 sequences of a parameter value. A caret

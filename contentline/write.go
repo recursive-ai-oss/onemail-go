@@ -50,6 +50,9 @@ type writer struct {
 	n     int64
 	err   error
 	ended bool // the output so far ends a line
+	// The line being written and its folded form, kept from one line to the
+	// next so that writing does not allocate for each.
+	text, folded []byte
 }
 
 func (w *writer) write(b []byte) {
@@ -65,54 +68,57 @@ func (w *writer) write(b []byte) {
 func (w *writer) line(p *Property) {
 	// A stored last line may have no line end; more cannot follow it unbroken.
 	if !w.ended {
-		w.write([]byte(w.cfg.newline))
+		w.newline()
 	}
 	if p.raw != nil {
 		w.write(p.raw)
 		return
 	}
 	if p.kind != LineProperty {
-		w.write([]byte(w.cfg.newline))
+		w.newline()
 		return
 	}
-	w.write(formatProperty(p, &w.cfg))
+	w.format(p)
 }
 
-// formatProperty writes a line from its parts, folded.
-func formatProperty(p *Property, cfg *writeConfig) []byte {
-	var b strings.Builder
+func (w *writer) newline() {
+	w.text = append(w.text[:0], w.cfg.newline...)
+	w.write(w.text)
+}
+
+var plainCaret = strings.NewReplacer(`"`, `'`, "\r\n", " ", "\r", " ", "\n", " ")
+
+// format writes a line from its parts, folded.
+func (w *writer) format(p *Property) {
+	cfg := &w.cfg
+	b := w.text[:0]
 	if p.group != "" {
-		b.WriteString(p.group)
-		b.WriteByte('.')
+		b = append(append(b, p.group...), '.')
 	}
-	b.WriteString(p.name)
+	b = append(b, p.name...)
 	for _, q := range p.params {
-		b.WriteByte(';')
-		b.WriteString(q.Name)
+		b = append(append(b, ';'), q.Name...)
 		for i, v := range q.Values {
 			if i == 0 {
-				b.WriteByte('=')
+				b = append(b, '=')
 			} else {
-				b.WriteByte(',')
+				b = append(b, ',')
 			}
 			if cfg.noCaret {
-				v = strings.NewReplacer(`"`, `'`, "\r\n", " ", "\r", " ", "\n", " ").Replace(v)
+				v = plainCaret.Replace(v)
 			} else {
 				v = EncodeCaret(v)
 			}
 			if strings.ContainsAny(v, ",;:") {
-				b.WriteByte('"')
-				b.WriteString(v)
-				b.WriteByte('"')
+				b = append(append(append(b, '"'), v...), '"')
 			} else {
-				b.WriteString(v)
+				b = append(b, v...)
 			}
 		}
 	}
-	b.WriteByte(':')
-	b.WriteString(p.value)
+	b = append(append(b, ':'), p.value...)
+	w.text = b
 
-	text := []byte(b.String())
 	enc, encoded := charset.UTF8, false
 	if name := p.Charset(); name != "" {
 		if e, ok := charset.Lookup(name); ok {
@@ -121,39 +127,78 @@ func formatProperty(p *Property, cfg *writeConfig) []byte {
 	} else if cfg.recoding {
 		enc, encoded = cfg.charset, true
 	}
+	recode := encoded && enc != charset.UTF8
+	// A line that fits is written as it is.
+	if !recode && (cfg.width <= 0 || len(b) <= cfg.width) {
+		w.text = append(b, cfg.newline...)
+		w.write(w.text)
+		return
+	}
 	qp := encodingName(p.Encoding()) == encQP
-	return fold(text, enc, encoded && enc != charset.UTF8, qp, cfg)
+	if !recode && !qp && cfg.width >= utf8.UTFMax*2 && utf8.Valid(b) {
+		w.folded = foldUTF8(w.folded[:0], b, cfg)
+	} else {
+		w.folded = fold(w.folded[:0], b, enc, recode, qp, cfg)
+	}
+	w.write(w.folded)
 }
 
-// fold encodes a UTF-8 line and folds it without splitting a character.
-func fold(text []byte, enc charset.Encoding, recode, qp bool, cfg *writeConfig) []byte {
-	width := cfg.width
-	var out bytes.Buffer
-	used := 0
-	for i := 0; i < len(text); {
-		_, size := utf8.DecodeRune(text[i:])
-		unit := text[i : i+size]
-		if recode {
-			unit, _ = enc.Encode(string(unit))
+// foldUTF8 does what fold does for a line of valid UTF-8 that is written as it
+// is, at a width that holds any character: it goes from fold to fold.
+func foldUTF8(out, text []byte, cfg *writeConfig) []byte {
+	for room := cfg.width; len(text) > room; room = cfg.width - 1 {
+		cut := room
+		for !utf8.RuneStart(text[cut]) {
+			cut--
 		}
+		out = append(append(append(out, text[:cut]...), cfg.newline...), ' ')
+		text = text[cut:]
+	}
+	return append(append(out, text...), cfg.newline...)
+}
+
+// fold appends a UTF-8 line to out, encoded and folded without splitting a
+// character.
+func fold(out, text []byte, enc charset.Encoding, recode, qp bool, cfg *writeConfig) []byte {
+	width := cfg.width
+	used := 0
+	copied := 0 // text before this is in out
+	for i := 0; i < len(text); {
+		size := 1
+		if text[i] >= utf8.RuneSelf {
+			_, size = utf8.DecodeRune(text[i:])
+		}
+		need := size
+		var unit []byte
+		if recode {
+			unit, _ = enc.Encode(string(text[i : i+size]))
+			need = len(unit)
+		}
+		n := need
 		// A fold right after "=" would read as a soft break to a vCard 2.1
 		// reader, so quoted-printable is folded earlier.
-		need := len(unit)
 		if qp && text[i] == '=' && i+2 < len(text) {
 			need = 3
 		}
 		inEscape := qp && (i > 0 && text[i-1] == '=' || i > 1 && text[i-2] == '=')
 		if width > 0 && used > 1 && used+need > width && !inEscape {
-			out.WriteString(cfg.newline)
-			out.WriteByte(' ')
+			if !recode {
+				out = append(out, text[copied:i]...)
+				copied = i
+			}
+			out = append(append(out, cfg.newline...), ' ')
 			used = 1
 		}
-		out.Write(unit)
-		used += len(unit)
+		if recode {
+			out = append(out, unit...)
+		}
+		used += n
 		i += size
 	}
-	out.WriteString(cfg.newline)
-	return out.Bytes()
+	if !recode {
+		out = append(out, text[copied:]...)
+	}
+	return append(out, cfg.newline...)
 }
 
 // WriteTo writes the document. An unchanged document is written byte for byte

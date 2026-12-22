@@ -1,9 +1,12 @@
 package calendar
 
 import (
+	"math"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	cl "recursiveai.org/go/onemail/contentline"
@@ -54,13 +57,34 @@ type Zone struct {
 	Source ZoneSource
 	loc    *time.Location
 	file   *fileZone
+	// seen remembers one stretch of a single offset. Only zones that one
+	// expansion owns have it, since it changes as the zone is read.
+	seen *stretch
 }
+
+// stretch is the instants from lo up to hi, which share an offset.
+type stretch struct{ lo, hi, offset int64 }
 
 func (z *Zone) offsetAt(instant int64) int64 {
 	if z.file != nil {
 		return z.file.offsetAt(instant)
 	}
-	_, o := time.Unix(instant, 0).In(z.loc).Zone()
+	s := z.seen
+	if s != nil && instant >= s.lo && instant < s.hi {
+		return s.offset
+	}
+	t := time.Unix(instant, 0).In(z.loc)
+	_, o := t.Zone()
+	if s != nil {
+		// Only what follows the instant is kept. Past the last transition
+		// the start that ZoneBounds gives can lie before it, among times
+		// with another offset.
+		hi := int64(math.MaxInt64)
+		if _, end := t.ZoneBounds(); !end.IsZero() {
+			hi = end.Unix()
+		}
+		*s = stretch{lo: instant, hi: hi, offset: int64(o)}
+	}
 	return int64(o)
 }
 
@@ -70,9 +94,14 @@ const day = 24 * 60 * 60
 // the length of the jump over a skipped time.
 func (z *Zone) resolve(wall int64) (instant int64, state LocalState, gap int64) {
 	before, after := z.offsetAt(wall-day), z.offsetAt(wall+day)
-	var found []int64
-	for _, o := range [3]int64{before, after, z.offsetAt(wall)} {
-		if t := wall - o; z.offsetAt(t) == o && !slices.Contains(found, t) {
+	var buf [3]int64
+	found := buf[:0]
+	offsets := [3]int64{before, after, z.offsetAt(wall)}
+	for i, o := range offsets {
+		if slices.Contains(offsets[:i], o) {
+			continue
+		}
+		if t := wall - o; z.offsetAt(t) == o {
 			found = append(found, t)
 		}
 	}
@@ -113,6 +142,7 @@ type Zones struct {
 	defined map[string]*cl.Component
 	order   []string
 	cache   map[string]*Zone
+	private bool // the zones resolved here never leave one expansion
 	report  report
 }
 
@@ -154,6 +184,9 @@ func (z *Zones) Resolve(tzid string) (*Zone, bool) {
 		zone = z.find(tzid)
 		if zone == nil {
 			z.report.add(DefectUnknownTimeZone, -1)
+		}
+		if z.private && zone != nil && zone.loc != nil && zone.loc != time.UTC {
+			zone.seen = &stretch{}
 		}
 		z.cache[tzid] = zone
 	}
@@ -227,12 +260,29 @@ func load(name string) *time.Location {
 			return nil
 		}
 	}
+	if loc, ok := locations.Load(name); ok {
+		return loc.(*time.Location)
+	}
+	// LoadLocation reads and parses the database on every call.
 	loc, err := time.LoadLocation(name)
 	if err != nil {
 		return nil
 	}
+	// Bounded, because a file system that ignores case gives every spelling
+	// of a name its own entry.
+	if stored.Add(1) <= maxLocations {
+		locations.Store(name, loc)
+	}
 	return loc
 }
+
+// The zones of the database read so far, by the name asked for.
+const maxLocations = 1024
+
+var (
+	locations sync.Map
+	stored    atomic.Int64
+)
 
 // IANAZone returns the IANA zone CLDR gives a Windows zone name for its
 // default territory, compared without letter case.

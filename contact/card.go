@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	cl "recursiveai.org/go/onemail/contentline"
 	"recursiveai.org/go/onemail/internal/ascii"
@@ -79,17 +80,81 @@ func (c *Card) unescape(s string) string {
 		return s
 	}
 	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\\' && i+1 < len(s) {
-			i++
-			if s[i] == 'n' || s[i] == 'N' {
-				b.WriteByte('\n')
-				continue
-			}
+	b.Grow(len(s))
+	for {
+		i := strings.IndexByte(s, '\\')
+		if i < 0 || i+1 == len(s) {
+			b.WriteString(s)
+			return b.String()
 		}
-		b.WriteByte(s[i])
+		b.WriteString(s[:i])
+		if s[i+1] == 'n' || s[i+1] == 'N' {
+			b.WriteByte('\n')
+		} else {
+			b.WriteByte(s[i+1])
+		}
+		s = s[i+2:]
 	}
-	return b.String()
+}
+
+// compound is the properties whose value is components divided by semicolons
+// (RFC 6350 sections 6.2.2, 6.2.7, 6.3.1, 6.6.4 and 6.7.7).
+var compound = []string{"N", "ADR", "ORG", "GENDER", "CLIENTPIDMAP"}
+
+// SetText gives the first property of this name the text, escaped as the
+// card's version requires, or adds one. It is for one text, such as FN, NOTE
+// or TITLE: in a property of several components, such as N or ORG, it sets one
+// component, and a list such as CATEGORIES gets one item. An existing property
+// keeps its parameters, except that a charset or transfer encoding is replaced.
+//
+// A vCard 4.0 text keeps its semicolons as they are unless the property has
+// components (RFC 6350 section 3.4); 3.0 and a card of no known version escape
+// them. A 2.1 text that has a line break or is not ASCII is written as UTF-8 in
+// quoted-printable, its line breaks as CRLF, which is how they read back.
+// The error is contentline.ErrInvalid for a name that cannot be written or a
+// text holding NUL.
+func (c *Card) SetText(name, value string) error {
+	if strings.IndexByte(value, 0) >= 0 {
+		return cl.ErrInvalid
+	}
+	raw, quoted := "", false
+	// Read from the line: what Version keeps is dropped by every change.
+	version := Version("")
+	if p := c.Property("VERSION"); p != nil {
+		version = Version(strings.TrimSpace(p.Value()))
+	}
+	switch version {
+	case Version21:
+		raw = cl.EscapeText21(value)
+		if strings.ContainsFunc(value, func(r rune) bool { return r == '\r' || r == '\n' || r >= utf8.RuneSelf }) {
+			raw = strings.ReplaceAll(strings.ReplaceAll(raw, "\r\n", "\n"), "\r", "\n")
+			raw = cl.EncodeQuotedPrintable([]byte(strings.ReplaceAll(raw, "\n", "\r\n")))
+			quoted = true
+		}
+	case Version40:
+		raw = cl.EscapeText(value)
+		if !slices.ContainsFunc(compound, func(n string) bool { return strings.EqualFold(n, name) }) && strings.IndexByte(value, ';') >= 0 {
+			// Every semicolon there is escaped, and a backslash of the text is
+			// doubled, so this finds those escapes and nothing else.
+			raw = strings.ReplaceAll(raw, `\;`, ";")
+		}
+	default:
+		raw = cl.EscapeText(value)
+	}
+	p, err := c.Set(name, raw)
+	if err != nil {
+		return err
+	}
+	for _, n := range [...]string{"CHARSET", "ENCODING", "QUOTED-PRINTABLE", "BASE64"} {
+		p.RemoveParam(n)
+	}
+	if quoted {
+		if err := p.SetParam("CHARSET", "UTF-8"); err != nil {
+			return err
+		}
+		return p.SetParam("ENCODING", "QUOTED-PRINTABLE")
+	}
+	return nil
 }
 
 // Text returns a property of this card as text: transfer encoding, charset
@@ -195,6 +260,8 @@ func types(p *cl.Property) []string {
 	return out
 }
 
+var labelBreaks = strings.NewReplacer(`\n`, "\n", `\N`, "\n")
+
 func (c *Card) value(p *cl.Property) Value {
 	param := func(n string) string {
 		s, _ := p.Param(n)
@@ -202,7 +269,7 @@ func (c *Card) value(p *cl.Property) Value {
 	}
 	v := Value{
 		Value: c.Text(p), Types: types(p), AltID: param("ALTID"), Language: param("LANGUAGE"),
-		ValueType: param("VALUE"), Label: strings.NewReplacer(`\n`, "\n", `\N`, "\n").Replace(param("LABEL")), Property: p,
+		ValueType: param("VALUE"), Label: labelBreaks.Replace(param("LABEL")), Property: p,
 	}
 	for _, s := range p.ParamValues("PID") {
 		v.PID = append(v.PID, strings.Split(s, ",")...)

@@ -56,6 +56,7 @@ type Line struct {
 	Truncated bool
 
 	params []byte // from the ";" after the name up to the ":"
+	text   []byte // the line unfolded, which the parts above point into
 }
 
 // Params returns the parameters in the order written. Their names and values
@@ -78,6 +79,24 @@ type Reader struct {
 	pos     int
 	cfg     config
 	defects defectList
+	lf, cr  finder
+}
+
+// finder remembers where a byte next occurs, so that a file which ends its
+// lines with only one of CR and LF is not searched over again for the other.
+type finder struct {
+	from, at int // at is the first occurrence from from on, or the length
+	set      bool
+}
+
+func (f *finder) next(d []byte, pos int, c byte) int {
+	if !f.set || pos < f.from || pos > f.at {
+		f.from, f.at, f.set = pos, len(d), true
+		if i := bytes.IndexByte(d[pos:], c); i >= 0 {
+			f.at = pos + i
+		}
+	}
+	return f.at
 }
 
 // NewReader returns a reader of data, which is retained and must not be
@@ -117,13 +136,10 @@ func (r *Reader) Lines() iter.Seq[Line] {
 // feed is one line end.
 func (r *Reader) physical(pos int) (end, next int) {
 	d := r.data
-	// One search for either byte: looking for each in turn would rescan a file
-	// that uses only one of them.
-	i := bytes.IndexAny(d[pos:], "\r\n")
-	if i < 0 {
+	end = min(r.lf.next(d, pos, '\n'), r.cr.next(d, pos, '\r'))
+	if end == len(d) {
 		return len(d), len(d)
 	}
-	end = pos + i
 	if d[end] == '\n' {
 		r.defects.addOnce(DefectBareLineFeed, end)
 		return end, end + 1
@@ -289,7 +305,7 @@ func (r *Reader) Next() (Line, bool) {
 
 // peek is physical without recording defects.
 func (r *Reader) peek(pos int) (end, next int) {
-	q := Reader{data: r.data}
+	q := Reader{data: r.data, lf: r.lf, cr: r.cr}
 	q.defects.full = true
 	return q.physical(pos)
 }
@@ -320,6 +336,7 @@ func (r *Reader) finish(l *Line, text []byte, scan lineScan, start int) {
 		r.defects.add(DefectInvalidNameCharacter, start)
 	}
 	l.Kind = LineProperty
+	l.text = text
 	l.params = text[scan.nameEnd:scan.colon]
 	l.Value = text[scan.colon+1:]
 	scanParams(l.params, start, &r.defects, nil)

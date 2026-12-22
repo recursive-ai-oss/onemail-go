@@ -18,7 +18,8 @@
 // Windows zone name. This package does not import time/tzdata: on a system
 // without a zone database, such as most Windows installations, import it in
 // your program. A TZID that cannot be resolved leaves its times as wall-clock
-// times with no instant, and is reported as a defect.
+// times with no instant, and is reported as a defect. A zone of the database is
+// read once and kept while the program runs.
 //
 // The jCal and xCal forms are in the contentline package.
 package calendar

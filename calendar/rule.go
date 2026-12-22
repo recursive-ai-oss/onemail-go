@@ -27,7 +27,14 @@ type ruleGen struct {
 	hs, ms, ss []int
 	saved      [3][]int // the full sets while a short period narrows them
 	pick       []int    // positions chosen by BYSETPOS
-	i, n       int
+	// The weekdays BYDAY names without and with a number, one bit each, so that
+	// most days are settled without searching the list.
+	everyWeek, numbered uint8
+	// For each weekday, a bit for each number BYDAY gives it, counted from the
+	// front and from the back. No day has a number past 53.
+	fromStart, fromEnd [7]uint64
+	weekdaysOnly       bool // BYDAY without numbers is the only day part
+	i, n               int
 
 	empty, maxEmpty int
 	budget          *int // shared allowance of empty work, when not nil
@@ -84,6 +91,22 @@ func newRuleGen(r cl.Rule, start int64, isDate bool, maxEmpty int) ruleGen {
 	r.ByMonthDay, r.ByYearDay, r.ByWeekNo = sorted(r.ByMonthDay), sorted(r.ByYearDay), sorted(r.ByWeekNo)
 	r.ByDay = slices.Clone(r.ByDay)
 	slices.SortFunc(r.ByDay, compareDays)
+	for _, d := range r.ByDay {
+		if d.Ordinal == 0 {
+			g.everyWeek |= 1 << uint(d.Day)
+		} else {
+			g.numbered |= 1 << uint(d.Day)
+			if uint(d.Day) < 7 && d.Ordinal > -64 && d.Ordinal < 64 {
+				if d.Ordinal > 0 {
+					g.fromStart[d.Day] |= 1 << d.Ordinal
+				} else {
+					g.fromEnd[d.Day] |= 1 << -d.Ordinal
+				}
+			}
+		}
+	}
+	g.weekdaysOnly = g.everyWeek != 0 && g.numbered == 0 &&
+		len(r.ByMonth)+len(r.ByMonthDay)+len(r.ByYearDay)+len(r.ByWeekNo) == 0
 	if !r.HasWeekStart {
 		r.WeekStart = time.Monday
 	}
@@ -238,8 +261,13 @@ func (g *ruleGen) fill() bool {
 	}
 	t := time.Unix(g.start, 0).UTC()
 	n := int64(r.Interval)
+	// named is the weekdays a day must be one of.
+	named := g.everyWeek | g.numbered
+	if named == 0 {
+		named = 0x7f
+	}
 	try := func(d int64) {
-		if g.match(d) {
+		if named&(1<<uint(weekdayOf(d))) != 0 && (g.weekdaysOnly || g.match(d, dateOf(d))) {
 			g.days = append(g.days, d)
 		}
 	}
@@ -248,9 +276,20 @@ func (g *ruleGen) fill() bool {
 			return
 		}
 		first := time.Date(y, time.Month(m), 1, 0, 0, 0, 0, time.UTC)
-		last := first.AddDate(0, 1, -1).Day()
-		for d := range last {
-			try(first.Unix() + int64(d)*day)
+		// The dates of a month follow from its first, without converting each.
+		c := dateOf(first.Unix())
+		yearDay, weekday := c.yearDay, c.weekday
+		for i := range c.monthDays {
+			if named&(1<<uint(weekday)) != 0 {
+				d := first.Unix() + int64(i)*day
+				c.monthDay, c.yearDay, c.weekday = i+1, yearDay+i, weekday
+				if g.weekdaysOnly || g.match(d, c) {
+					g.days = append(g.days, d)
+				}
+			}
+			if weekday++; weekday > time.Saturday {
+				weekday = time.Sunday
+			}
 		}
 	}
 	switch r.Freq {
@@ -300,7 +339,7 @@ func (g *ruleGen) fillShort(k int64) bool {
 	}
 	skipTo := func(next int64) { g.k = max(g.k, (next-base+step-1)/step) }
 	d := dayOf(t)
-	if !g.match(d) {
+	if !g.match(d, dateOf(d)) {
 		skipTo(d + day)
 		return true
 	}
@@ -364,26 +403,56 @@ func (g *ruleGen) count() {
 	g.n = len(g.pick)
 }
 
-// match applies the day parts to one day.
-func (g *ruleGen) match(d int64) bool {
-	r := &g.r
+// weekdayOf is the weekday of the day starting at d; 1 January 1970 was a
+// Thursday.
+func weekdayOf(d int64) time.Weekday {
+	return time.Weekday((floorDiv(d, day)%7 + 11) % 7)
+}
+
+// date is what the day parts of a rule ask about one day.
+type date struct {
+	year, month, monthDay, yearDay, monthDays, yearDays int
+	weekday                                             time.Weekday
+}
+
+func dateOf(d int64) date {
 	t := time.Unix(d, 0).UTC()
 	y, m, md := t.Date()
-	if len(r.ByMonth) > 0 && !slices.Contains(r.ByMonth, int(m)) {
+	c := date{year: y, month: int(m), monthDay: md, yearDay: t.YearDay(), weekday: t.Weekday(), monthDays: 31, yearDays: 365}
+	leap := y%4 == 0 && (y%100 != 0 || y%400 == 0)
+	if leap {
+		c.yearDays = 366
+	}
+	switch m {
+	case time.April, time.June, time.September, time.November:
+		c.monthDays = 30
+	case time.February:
+		c.monthDays = 28
+		if leap {
+			c.monthDays = 29
+		}
+	}
+	return c
+}
+
+// either reports whether a list names the n-th of count, from either end. An
+// empty list names them all.
+func either(list []int, n, count int) bool {
+	if len(list) == 0 {
+		return true
+	}
+	_, fromStart := slices.BinarySearch(list, n)
+	_, fromEnd := slices.BinarySearch(list, n-count-1)
+	return fromStart || fromEnd
+}
+
+// match applies the day parts to one day, c being the date of d.
+func (g *ruleGen) match(d int64, c date) bool {
+	r := &g.r
+	if len(r.ByMonth) > 0 && !slices.Contains(r.ByMonth, c.month) {
 		return false
 	}
-	// either reports whether a list names the n-th of count, from either end.
-	either := func(list []int, n, count int) bool {
-		if len(list) == 0 {
-			return true
-		}
-		_, fromStart := slices.BinarySearch(list, n)
-		_, fromEnd := slices.BinarySearch(list, n-count-1)
-		return fromStart || fromEnd
-	}
-	yd, yearDays := t.YearDay(), time.Date(y, 12, 31, 0, 0, 0, 0, time.UTC).YearDay()
-	monthDays := time.Date(y, m+1, 0, 0, 0, 0, 0, time.UTC).Day()
-	if !either(r.ByMonthDay, md, monthDays) || !either(r.ByYearDay, yd, yearDays) {
+	if !either(r.ByMonthDay, c.monthDay, c.monthDays) || !either(r.ByYearDay, c.yearDay, c.yearDays) {
 		return false
 	}
 	if len(r.ByWeekNo) > 0 {
@@ -401,16 +470,18 @@ func (g *ruleGen) match(d int64) bool {
 	if len(r.ByDay) == 0 {
 		return true
 	}
+	bit := uint8(1) << uint(c.weekday)
+	if g.everyWeek&bit != 0 {
+		return true
+	}
+	if g.numbered&bit == 0 {
+		return false
+	}
 	// Numbered weekdays count within the month, or the year for a yearly rule
 	// without BYMONTH.
-	pos, count := md, monthDays
+	pos, count := c.monthDay, c.monthDays
 	if r.Freq == cl.Yearly && len(r.ByMonth) == 0 {
-		pos, count = yd, yearDays
+		pos, count = c.yearDay, c.yearDays
 	}
-	for _, ordinal := range [3]int{0, (pos-1)/7 + 1, -((count-pos)/7 + 1)} {
-		if _, ok := slices.BinarySearchFunc(r.ByDay, cl.WeekdayNum{Ordinal: ordinal, Day: t.Weekday()}, compareDays); ok {
-			return true
-		}
-	}
-	return false
+	return g.fromStart[c.weekday]&(1<<((pos-1)/7+1)) != 0 || g.fromEnd[c.weekday]&(1<<((count-pos)/7+1)) != 0
 }

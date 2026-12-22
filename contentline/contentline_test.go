@@ -4,7 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
-	"time"
+
+	"recursiveai.org/go/onemail/internal/scaling"
 )
 
 func TestUnchangedWritesBack(t *testing.T) {
@@ -61,25 +62,24 @@ func TestFoldKeepsCharactersWhole(t *testing.T) {
 
 // Each input would take quadratic time or unbounded memory if read naively.
 func TestHostileInputIsLinear(t *testing.T) {
-	const n = 200_000
-	start := time.Now()
-	for _, in := range []string{
-		strings.Repeat("A:\r", n),
-		strings.Repeat("\r", n),
-		"X" + strings.Repeat(`;a="`, n) + ":v",
-		"X" + strings.Repeat(";a=1", n) + ":v",
-		"X;ENCODING=QUOTED-PRINTABLE:" + strings.Repeat("=\r\n", n),
-		"X" + strings.Repeat("=\r\n ", n),
-		strings.Repeat("BEGIN:A\r\n", n) + strings.Repeat("END:B\r\n", n),
+	rep := strings.Repeat
+	for name, input := range map[string]func(n int) string{
+		"carriage returns":  func(n int) string { return rep("A:\r", n) },
+		"blank lines":       func(n int) string { return rep("\r", n) },
+		"open quotes":       func(n int) string { return "X" + rep(`;a="`, n) + ":v" },
+		"parameters":        func(n int) string { return "X" + rep(";a=1", n) + ":v" },
+		"soft breaks":       func(n int) string { return "X;ENCODING=QUOTED-PRINTABLE:" + rep("=\r\n", n) },
+		"folds":             func(n int) string { return "X" + rep("=\r\n ", n) },
+		"unmatched nesting": func(n int) string { return rep("BEGIN:A\r\n", n) + rep("END:B\r\n", n) },
 	} {
-		doc, _ := Parse([]byte(in))
-		if !bytes.Equal(doc.Encode(), []byte(in)) {
-			t.Errorf("%.20q... changed", in)
-		}
-		doc.JSON()
-	}
-	if d := time.Since(start); d > 20*time.Second {
-		t.Errorf("took %v", d)
+		scaling.Check(t, name, func(divisor int) {
+			in := input(200_000 / divisor)
+			doc, _ := Parse([]byte(in))
+			if !bytes.Equal(doc.Encode(), []byte(in)) {
+				t.Errorf("%.20q... changed", in)
+			}
+			doc.JSON()
+		})
 	}
 }
 
