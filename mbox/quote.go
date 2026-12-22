@@ -1,0 +1,121 @@
+package mbox
+
+import "io"
+
+// quoting adds or removes the ">" of quoted "From " lines, a piece at a time
+// and in constant memory.
+type quoting struct {
+	nested bool // mboxrd: lines of any number of ">" count
+	strip  bool
+
+	quotes  int // ">" seen at the start of the line
+	matched int // bytes of "From " seen after them
+	held    bool
+	mid     bool // past the part of the line that matters
+}
+
+// unquoting returns the transformation reading applies, nil for none.
+func unquoting(v Variant, lengthValid bool) *quoting {
+	switch {
+	case v == VariantMboxcl2, v == VariantUnknown && lengthValid:
+		return nil
+	case v == VariantMboxo, v == VariantMboxcl:
+		return &quoting{strip: true}
+	}
+	return &quoting{strip: true, nested: true}
+}
+
+// transform appends src, transformed, to dst. When stripping, one ">" is held
+// back until the line shows whether it goes; flush releases it at the end.
+func (q *quoting) transform(dst, src []byte) []byte {
+	for _, c := range src {
+		if !q.mid {
+			switch {
+			case c == '>' && q.matched == 0:
+				q.quotes++
+				if q.strip {
+					if q.held {
+						dst = append(dst, '>')
+					}
+					q.held = true
+					if !q.nested && q.quotes > 1 {
+						dst = q.release(dst)
+						q.mid = true
+					}
+					continue
+				}
+				if !q.nested {
+					q.mid = true
+				}
+				dst = append(dst, c)
+				continue
+			case c == from[q.matched]:
+				q.matched++
+				if q.matched < len(from) {
+					continue
+				}
+				switch {
+				case !q.strip:
+					dst = append(dst, '>')
+				case q.quotes > 0:
+					q.held = false
+				}
+				dst = append(dst, from...)
+				q.matched, q.mid = 0, true
+				continue
+			}
+			dst = q.flush(dst)
+			q.mid = true
+		}
+		dst = append(dst, c)
+		if c == '\n' {
+			q.mid, q.quotes = false, 0
+		}
+	}
+	return dst
+}
+
+func (q *quoting) release(dst []byte) []byte {
+	if q.held {
+		dst = append(dst, '>')
+		q.held = false
+	}
+	return dst
+}
+
+// flush appends what is held back.
+func (q *quoting) flush(dst []byte) []byte {
+	dst = append(q.release(dst), from[:q.matched]...)
+	q.matched = 0
+	return dst
+}
+
+// quotedReader applies a quoting to what it reads.
+type quotedReader struct {
+	r    io.Reader
+	q    quoting
+	in   []byte
+	out  []byte
+	rest []byte
+	err  error
+}
+
+func (t *quotedReader) Read(p []byte) (int, error) {
+	for len(t.rest) == 0 {
+		if t.err != nil {
+			return 0, t.err
+		}
+		if t.in == nil {
+			t.in = make([]byte, 16<<10)
+		}
+		n, err := t.r.Read(t.in)
+		t.out = t.q.transform(t.out[:0], t.in[:n])
+		if t.err = err; err == io.EOF {
+			t.out = t.q.flush(t.out)
+		}
+		t.rest = t.out
+	}
+	n := copy(p, t.rest)
+	t.rest = t.rest[n:]
+	return n, nil
+}
