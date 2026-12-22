@@ -410,3 +410,26 @@ func FuzzReply(f *testing.F) {
 		}
 	})
 }
+
+// A server's list of mechanisms is read in time proportional to its length.
+func TestManyMechanisms(t *testing.T) {
+	var line strings.Builder
+	line.WriteString("250 AUTH")
+	for i := range 120000 {
+		line.WriteString(" X" + strconv.Itoa(i))
+	}
+	a, b := net.Pipe()
+	go func() {
+		go io.Copy(io.Discard, b)
+		io.WriteString(b, "250-test\r\n"+line.String()+"\r\n")
+	}()
+	c := smtp.NewConn(a, "")
+	defer c.Close()
+	start := time.Now()
+	if _, err := c.Ehlo(ctx, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if n, took := len(c.Capabilities().Auth()), time.Since(start); n != 120000 || took > 5*time.Second {
+		t.Error(n, took)
+	}
+}

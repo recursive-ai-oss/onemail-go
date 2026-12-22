@@ -115,6 +115,7 @@ type Capabilities struct {
 
 func parseCapabilities(r Reply) *Capabilities {
 	c := &Capabilities{ext: map[string][]string{}}
+	known := map[string]bool{} // mechanisms listed: a server may send very many
 	for i, line := range r.Lines {
 		fields := strings.Fields(line)
 		if i == 0 {
@@ -136,7 +137,8 @@ func parseCapabilities(r Reply) *Capabilities {
 		}
 		if keyword == "AUTH" {
 			for _, p := range params {
-				if p = upper(p); !slices.Contains(c.auth, p) {
+				if p = upper(p); !known[p] {
+					known[p] = true
 					c.auth = append(c.auth, p)
 				}
 			}
