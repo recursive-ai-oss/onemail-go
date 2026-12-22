@@ -18,6 +18,9 @@ type Credentials struct {
 	AuthzID string
 	// Token is an OAuth 2.0 access token.
 	Token string
+	// GSS supplies security contexts for GSSAPI and GSS-SPNEGO, which are
+	// used only when it is set.
+	GSS GSSSource
 	// NoLegacy leaves out mechanisms marked [Info.Legacy].
 	NoLegacy bool
 }
@@ -38,9 +41,18 @@ type Target struct {
 
 // Select returns the mechanisms to try, strongest first, from the names the
 // server offers (compared without regard to ASCII case) and what the caller
-// holds. A mechanism that needs encryption is left out on an unencrypted
-// connection unless the target allows it. When nothing is left the error
-// matches [ErrNoMechanism] and names what was offered.
+// holds:
+//
+//  1. SCRAM-SHA-256-PLUS, SCRAM-SHA-1-PLUS (a password and a TLS session)
+//  2. OAUTHBEARER, XOAUTH2 (a user name and a token)
+//  3. SCRAM-SHA-256, SCRAM-SHA-1
+//  4. GSSAPI, GSS-SPNEGO (a GSS source)
+//  5. NTLM, CRAM-MD5 (legacy)
+//  6. PLAIN, LOGIN
+//
+// A mechanism that needs encryption is left out on an unencrypted connection
+// unless the target allows it. When nothing is left the error matches
+// [ErrNoMechanism] and names what was offered.
 //
 // EXTERNAL is never selected; ask for it by name.
 func Select(offered []string, cred Credentials, target Target) ([]Mechanism, error) {
@@ -48,9 +60,36 @@ func Select(offered []string, cred Credentials, target Target) ([]Mechanism, err
 		return slices.ContainsFunc(offered, func(o string) bool { return strings.EqualFold(o, name) })
 	}
 	var candidates []Mechanism
-	if cred.Username != "" && cred.Password != "" {
-		candidates = append(candidates, Plain(cred.AuthzID, cred.Username, cred.Password))
+	add := func(m ...Mechanism) { candidates = append(candidates, m...) }
+	user, pass := cred.Username, cred.Password
+	password := user != "" && pass != ""
+
+	binding, bound := TLSServerEndPoint(target.TLS)
+	// "y" tells the server that no -PLUS mechanism was seen.
+	var plain []SCRAMOption
+	if bound && !slices.ContainsFunc(offered, func(o string) bool {
+		return strings.HasPrefix(strings.ToUpper(o), "SCRAM-") && strings.HasSuffix(strings.ToUpper(o), "-PLUS")
+	}) {
+		plain = append(plain, WithBindingNotOffered())
 	}
+	if password && bound {
+		add(SCRAMSHA256(cred.AuthzID, user, pass, WithChannelBinding(binding)),
+			SCRAMSHA1(cred.AuthzID, user, pass, WithChannelBinding(binding)))
+	}
+	if user != "" && cred.Token != "" {
+		add(OAuthBearer(user, cred.Token, target.Host, target.Port), XOAuth2(user, cred.Token))
+	}
+	if password {
+		add(SCRAMSHA256(cred.AuthzID, user, pass, plain...), SCRAMSHA1(cred.AuthzID, user, pass, plain...))
+	}
+	if cred.GSS != nil {
+		add(GSSAPI(cred.GSS, target.Service, target.Host, cred.AuthzID),
+			GSSSPNEGO(cred.GSS, target.Service, target.Host))
+	}
+	if password {
+		add(NTLM("", user, pass), CRAMMD5(user, pass), Plain(cred.AuthzID, user, pass), Login(user, pass))
+	}
+
 	var out []Mechanism
 	for _, m := range candidates {
 		info := m.Info()

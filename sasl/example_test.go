@@ -20,3 +20,11 @@ func ExampleSelect() {
 	fmt.Printf("%s %q %v\n", mechanisms[0].Info().Name, first, err)
 	// Output: PLAIN "\x00alice\x00secret" <nil>
 }
+
+func ExampleSCRAMSHA256() {
+	// The nonce is fixed here only to make the output repeatable.
+	m := sasl.SCRAMSHA256("", "user", "pencil", sasl.WithNonce("rOprNGfwEbeRWgbNEkqO"))
+	first, err := m.Start()
+	fmt.Printf("%s %s %v\n", m.Info().Name, first, err)
+	// Output: SCRAM-SHA-256 n,,n=user,r=rOprNGfwEbeRWgbNEkqO <nil>
+}

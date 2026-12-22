@@ -21,6 +21,8 @@ var (
 	// ErrTLSRequired reports that encryption was required and the connection
 	// could not be encrypted.
 	ErrTLSRequired = errors.New("onemail: TLS is required")
+	// ErrTLS is matched by errors.Is for every [TLSError].
+	ErrTLS = errors.New("onemail: TLS handshake failed")
 	// ErrInsecureAuth reports that a secret would have been sent over an
 	// unencrypted connection. Nothing has been written.
 	ErrInsecureAuth = errors.New("onemail: refusing to send a secret without TLS")
@@ -37,6 +39,9 @@ func (e *TLSError) Error() string { return "onemail: TLS handshake failed: " + e
 
 // Unwrap returns the handshake's error.
 func (e *TLSError) Unwrap() error { return e.Err }
+
+// Is reports that target is ErrTLS.
+func (e *TLSError) Is(target error) bool { return target == ErrTLS }
 
 // CheckArgument returns ErrArgument when s holds CR, LF or NUL, which would
 // end a command early or start another one.
