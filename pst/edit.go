@@ -27,6 +27,13 @@ var (
 	// ErrLossy is returned by [Editor.ReplaceMessage] when something of the
 	// new message cannot be stored.
 	ErrLossy = errors.New("pst: the replacement cannot be stored whole")
+	// ErrMembership: a folder's tables and an item's own record of its folder
+	// disagree, so deleting or moving it could destroy or lose something that
+	// another folder lists. Nothing was changed.
+	ErrMembership = errors.New("pst: the folder tables and the item disagree about where it is")
+	// ErrCommitted is [ndb.ErrCommitted]: the changes are the state of the
+	// file, and finishing failed afterwards. Do not make them again.
+	ErrCommitted = ndb.ErrCommitted
 )
 
 // EditOption sets how a store is edited.
@@ -73,9 +80,23 @@ func WithAutoCommit(rows int) EditOption {
 // Editor changes an existing Unicode PST in place: it adds, replaces, moves and
 // deletes messages and folders and sets properties. Changes become the state of
 // the file at [Editor.Commit], all together, and a failure or power cut at any
-// point leaves the old state or the new one (see [ndb.Editor]). An operation
-// that returns an error has changed nothing, unless it was the automatic commit
-// after it that failed.
+// point leaves the old state or the new one, on the assumption that the header
+// write is not torn and that Sync is honoured (see [ndb.Editor]). A cut during
+// a commit can leave the allocation maps marked invalid: the next Edit then
+// refuses the file unless [ndb.RiskAllocationMaps] is allowed, which rebuilds
+// them.
+//
+// An operation that returns an error has changed nothing, unless it was the
+// automatic commit after it that failed: [Editor.AddMessage],
+// [Editor.AddAssociatedMessage] and [Editor.CreateFolder] then return the new
+// identifier with the error. An error matching [ErrCommitted] says the changes
+// are in the file. A panic from a caller's [item.Content] leaves nothing of the
+// operation behind.
+//
+// A message or folder is placed both by its own node and by the tables of the
+// folders. A file where the two disagree is damaged, and even when
+// [ndb.RiskDamage] is allowed, deleting or moving what they disagree about
+// gives [ErrMembership].
 //
 // So that memory stays bounded, an Editor also commits by itself at the end of
 // an operation when 20,000 changes of table rows are waiting: see
@@ -97,9 +118,14 @@ type Editor struct {
 	// nameBase is the number of name indexes the file's map has used.
 	nameBase int
 	pending  int
-	nidErr   error
-	lossy    bool
-	defects  []item.Defect
+	// astray holds the messages and folders whose own record of their folder
+	// and the tables that list them disagree, each with the folders involved.
+	astray map[ndb.NID][]ndb.NID
+	// applied is set once the operation under way has made its change.
+	applied bool
+	nidErr  error
+	lossy   bool
+	defects []item.Defect
 }
 
 type editFolder struct {
@@ -159,7 +185,11 @@ func newEditConfig(opts []EditOption) editConfig {
 
 func newEditor(db *ndb.Editor, cfg editConfig) (*Editor, error) {
 	e := &Editor{db: db, cfg: cfg, wcfg: newWriteConfig(cfg.write)}
-	if err := e.load(); err != nil {
+	err := e.load()
+	if err == nil {
+		err = e.checkMembership()
+	}
+	if err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -228,11 +258,19 @@ func (e *Editor) report(c item.Code) {
 // Defects returns what of the items written was added, changed or left out,
 // each kind once, and then what was found wrong in reading the store.
 func (e *Editor) Defects() []item.Defect {
-	return slices.Concat(e.defects, e.db.File().Defects(), e.store.Defects())
+	out := slices.Concat(e.defects, e.db.File().Defects(), e.store.Defects())
+	if len(e.astray) > 0 {
+		out = append(out, defect(DefectMembershipMismatch))
+	}
+	return out
 }
 
 // Database returns the node database editor underneath. Changes made through it
-// are committed and rolled back with the editor's own.
+// are committed and rolled back with the editor's own, so commit and roll back
+// through the Editor only: the database's Commit leaves out the folder tables
+// the Editor has yet to write, and its Rollback or RevertTo leaves the Editor
+// expecting what is gone. Changes made this way are not checked for
+// [ErrMembership].
 func (e *Editor) Database() *ndb.Editor { return e.db }
 
 // HasChanges reports whether a commit would write something.
@@ -365,8 +403,16 @@ func (e *Editor) Message(id ndb.NID) (*Message, error) {
 // commits when enough rows wait.
 func (e *Editor) atomically(op func() error) error {
 	mark := e.db.Mark()
-	e.nidErr, e.lossy = nil, false
+	e.nidErr, e.lossy, e.applied = nil, false, false
+	// A panic in a caller's content leaves nothing of the operation behind.
+	returned := false
+	defer func() {
+		if !returned {
+			_ = e.db.RevertTo(mark) // a failure stops the editor
+		}
+	}()
 	err := op()
+	returned = true
 	if err == nil {
 		err = e.nidErr
 	}
@@ -376,6 +422,7 @@ func (e *Editor) atomically(op func() error) error {
 		}
 		return err
 	}
+	e.applied = true
 	// Names the operation gave identifiers to can be read back at once.
 	for i, n := range e.items.names.names {
 		id := mapi.ID(0x8000 + e.nameBase + i)
@@ -473,15 +520,15 @@ func (e *Editor) add(folder ndb.NID, m *mapi.Message, t ndb.NIDType) (ndb.NID, e
 	}
 	var id ndb.NID
 	err = e.atomically(func() error {
-		if id, err = e.db.AllocateNID(t); err != nil {
+		if id, err = e.allocate(t); err != nil {
 			return err
 		}
 		return e.writeMessage(f, id, m)
 	})
-	if err != nil {
+	if err != nil && !e.applied {
 		return 0, err
 	}
-	return id, nil
+	return id, err
 }
 
 // writeMessage writes the node of a message and records its row. The row is
@@ -515,6 +562,9 @@ func (e *Editor) writeMessage(f *editFolder, id ndb.NID, m *mapi.Message) error 
 // with [Editor.SetProperties]. It returns [ErrLossy] when something of m cannot
 // be stored, such as the data of an OLE attachment.
 func (e *Editor) ReplaceMessage(id ndb.NID, m *mapi.Message) error {
+	if err := e.inPlace(id); err != nil {
+		return err
+	}
 	_, f, err := e.message(id)
 	if err != nil {
 		return err
@@ -551,6 +601,9 @@ func (e *Editor) ReplaceMessage(id ndb.NID, m *mapi.Message) error {
 
 // DeleteMessage removes a message and frees what it holds.
 func (e *Editor) DeleteMessage(id ndb.NID) error {
+	if err := e.inPlace(id); err != nil {
+		return err
+	}
 	_, f, err := e.message(id)
 	if err != nil {
 		return err
@@ -570,6 +623,9 @@ func (e *Editor) DeleteMessage(id ndb.NID) error {
 // MoveMessage moves a message to another folder. The message itself is not
 // written again.
 func (e *Editor) MoveMessage(id, to ndb.NID) error {
+	if err := e.inPlace(id); err != nil {
+		return err
+	}
 	n, from, err := e.message(id)
 	if err != nil {
 		return err
@@ -784,7 +840,7 @@ func (e *Editor) CreateFolder(parent ndb.NID, name, class string) (ndb.NID, erro
 	var id ndb.NID
 	err = e.atomically(func() error {
 		for {
-			if id, err = e.db.AllocateNID(ndb.NIDTypeNormalFolder); err != nil {
+			if id, err = e.allocate(ndb.NIDTypeNormalFolder); err != nil {
 				return err
 			}
 			free := true
@@ -835,10 +891,10 @@ func (e *Editor) CreateFolder(parent ndb.NID, name, class string) (ndb.NID, erro
 		e.setChild(p, id, &childChange{})
 		return nil
 	})
-	if err != nil {
+	if err != nil && !e.applied {
 		return 0, err
 	}
-	return id, nil
+	return id, err
 }
 
 // RenameFolder gives a folder another display name.
@@ -868,6 +924,9 @@ func (e *Editor) movable(id ndb.NID) (*editFolder, error) {
 func (e *Editor) MoveFolder(id, to ndb.NID) error {
 	f, err := e.movable(id)
 	if err != nil {
+		return err
+	}
+	if err := e.inPlace(id); err != nil {
 		return err
 	}
 	dst, err := e.holder(to)
@@ -951,6 +1010,9 @@ func (e *Editor) DeleteFolder(id ndb.NID) error {
 		}
 		if gone[e.wastebasket] || gone[ndb.NIDRootFolder] {
 			return fmt.Errorf("%w: %#x holds a folder every store has", ErrFolderOperation, uint32(id))
+		}
+		if err := e.noneAstray(gone); err != nil {
+			return err
 		}
 		for _, m := range messages {
 			if gone[m.Parent] {
@@ -1163,27 +1225,37 @@ func (e *Editor) Rollback() error {
 	if err := e.db.Rollback(); err != nil {
 		return err
 	}
-	return e.load()
+	return e.reload()
 }
 
 // Close drops what is not committed and closes the file [Edit] opened.
 func (e *Editor) Close() error { return e.db.Close() }
 
-// Commit makes the changes the state of the file.
+// Commit makes the changes the state of the file. An error matching
+// [ErrCommitted] means it did, and that finishing failed. Any other error from
+// writing leaves the old state, except that a failed flush of the header, the
+// last step of the commit, leaves the old state or the new one.
 func (e *Editor) Commit() error { return e.CommitContext(context.Background()) }
 
 // CommitContext is Commit, given up if ctx is done before the writing that
 // cannot be interrupted begins. The changes are then still pending, as they are
-// after any error in gathering them.
+// after any error in gathering them or panic from a caller's content.
 func (e *Editor) CommitContext(ctx context.Context) error {
 	if !e.db.HasChanges() {
 		if err := e.db.CommitContext(ctx); err != nil {
 			return err
 		}
-		return e.load()
+		return e.reload()
 	}
 	mark := e.db.Mark()
+	returned := false
+	defer func() {
+		if !returned {
+			_ = e.db.RevertTo(mark) // a failure stops the editor
+		}
+	}()
 	err := e.flush(ctx)
+	returned = true
 	if err == nil {
 		err = ctx.Err()
 	}
@@ -1196,7 +1268,19 @@ func (e *Editor) CommitContext(ctx context.Context) error {
 	if err := e.db.CommitContext(context.WithoutCancel(ctx)); err != nil {
 		return err
 	}
-	return e.load()
+	if err := e.reload(); err != nil {
+		return fmt.Errorf("%w: %w", ErrCommitted, err)
+	}
+	return nil
+}
+
+// reload reads the store again after a commit or rollback. An editor that
+// cannot is stopped, as it no longer knows what the file holds.
+func (e *Editor) reload() error {
+	if err := e.load(); err != nil {
+		return e.db.Stop(err)
+	}
+	return nil
 }
 
 // flush writes the tables, folder properties and name map that the changes so
