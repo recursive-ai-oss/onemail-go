@@ -54,11 +54,11 @@ func ExampleNewFile() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		fmt.Println(m.Subject, m.Flags)
+		fmt.Println(m.Subject, m.Flags, m.Status)
 		fmt.Printf("%q\n", raw)
 	}
 	// Output:
-	// Note read
+	// Note seen read
 	// "Subject: Lunch\r\n\r\nNoon?\r\n"
 }
 

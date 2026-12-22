@@ -161,8 +161,9 @@ func (s *source) record(off int64) (*Record, error) {
 		return nil, err
 	}
 	r := newRecord(head[:], body, length, off)
-	for _, d := range r.Defects {
-		s.log.add(s.name, d)
+	for i := range r.Defects {
+		r.Defects[i].File = s.name
+		s.log.add(r.Defects[i])
 	}
 	return r, nil
 }

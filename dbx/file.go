@@ -140,9 +140,9 @@ func listMessages(s *source, yield func(*Message) bool) error {
 		m := message(r, position)
 		position++
 		if m.TextOffset == 0 {
-			d := defect(DefectAmbiguousNoMessageText, r.Offset)
+			d := s.defect(DefectAmbiguousNoMessageText, r.Offset)
 			m.Defects = append(m.Defects, d)
-			s.log.add(s.name, d)
+			s.log.add(d)
 		}
 		return yield(m)
 	})

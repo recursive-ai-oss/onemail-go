@@ -174,7 +174,7 @@ func NewStore(fsys fs.FS, opts ...Option) (*Store, error) {
 			continue
 		}
 		stem := name[:len(name)-len(".dbx")]
-		s.log.add(name, defect(DefectUnlistedFile, -1))
+		s.log.add(item.Defect{Family: Family, Code: DefectUnlistedFile, Offset: -1, File: name})
 		s.folders = append(s.folders, &Folder{
 			FolderRecord: FolderRecord{Index: -1, ParentIndex: -1, Position: -1, Name: stem, FileName: name,
 				Messages: -1, Unread: -1, Special: -1},
@@ -227,7 +227,7 @@ func (s *Store) readFolders(names []string) (map[string]bool, error) {
 			return nil, err
 		}
 		if len(s.folders) >= s.limits.MaxFolders {
-			s.log.add(names[i], defect(DefectFolderLimit, r.Record.Offset))
+			s.log.add(src.defect(DefectFolderLimit, r.Record.Offset))
 			break
 		}
 		f := &Folder{FolderRecord: *r, store: s}
@@ -337,5 +337,5 @@ func (s *Store) Messages() iter.Seq2[*Message, error] {
 
 // Defects returns what has been found wrong so far in any file of the store:
 // each defect of each file once, in the order first found. Offsets are positions
-// in the file concerned.
+// in the file the defect names.
 func (s *Store) Defects() []item.Defect { return s.log.defects() }

@@ -11,47 +11,62 @@ import (
 	"recursiveai.org/go/onemail/item"
 )
 
-// Flags is the flag word of a message.
-type Flags uint32
+// Status is the flag word of a message, as Outlook Express keeps it.
+type Status uint32
 
-// The flags whose meaning is known.
+// The bits whose meaning is known.
 const (
-	FlagDownloaded        Flags = 0x1 // the text is in the store
-	FlagDraft             Flags = 0x8
-	FlagFlagged           Flags = 0x20
-	FlagRead              Flags = 0x80
-	FlagMarkedForDownload Flags = 0x100
-	FlagNewsPosting       Flags = 0x800
-	FlagSigned            Flags = 0x1000
-	FlagHasAttachment     Flags = 0x4000
-	FlagAnswered          Flags = 0x80000
-	FlagForwarded         Flags = 0x100000
-	FlagThreadWatched     Flags = 0x400000
-	FlagThreadIgnored     Flags = 0x800000
+	StatusDownloaded        Status = 0x1 // the text is in the store
+	StatusDraft             Status = 0x8
+	StatusFlagged           Status = 0x20
+	StatusRead              Status = 0x80
+	StatusMarkedForDownload Status = 0x100
+	StatusNewsPosting       Status = 0x800
+	StatusSigned            Status = 0x1000
+	StatusHasAttachment     Status = 0x4000
+	StatusAnswered          Status = 0x80000
+	StatusForwarded         Status = 0x100000
+	StatusThreadWatched     Status = 0x400000
+	StatusThreadIgnored     Status = 0x800000
 )
 
-var flagNames = []struct {
-	flag Flags
+var statusNames = []struct {
+	bit  Status
 	name string
 }{
-	{FlagDownloaded, "body-downloaded"}, {FlagDraft, "draft"}, {FlagFlagged, "flagged"}, {FlagRead, "read"},
-	{FlagMarkedForDownload, "marked-for-download"}, {FlagNewsPosting, "news-posting"}, {FlagSigned, "digitally-signed"},
-	{FlagHasAttachment, "has-attachment"}, {FlagAnswered, "answered"}, {FlagForwarded, "forwarded"},
-	{FlagThreadWatched, "thread-watched"}, {FlagThreadIgnored, "thread-ignored"},
+	{StatusDownloaded, "body-downloaded"}, {StatusDraft, "draft"}, {StatusFlagged, "flagged"}, {StatusRead, "read"},
+	{StatusMarkedForDownload, "marked-for-download"}, {StatusNewsPosting, "news-posting"}, {StatusSigned, "digitally-signed"},
+	{StatusHasAttachment, "has-attachment"}, {StatusAnswered, "answered"}, {StatusForwarded, "forwarded"},
+	{StatusThreadWatched, "thread-watched"}, {StatusThreadIgnored, "thread-ignored"},
 }
 
-// Has reports whether every flag in g is set.
-func (f Flags) Has(g Flags) bool { return f&g == g }
+// Has reports whether every bit in g is set.
+func (f Status) Has(g Status) bool { return f&g == g }
 
-// String returns the names of the known flags that are set, joined by "|".
-func (f Flags) String() string {
+// String returns the names of the known bits that are set, joined by "|".
+func (f Status) String() string {
 	var names []string
-	for _, n := range flagNames {
-		if f.Has(n.flag) {
+	for _, n := range statusNames {
+		if f.Has(n.bit) {
 			names = append(names, n.name)
 		}
 	}
 	return strings.Join(names, "|")
+}
+
+// flags puts the status in the terms every store shares.
+func (f Status) flags() item.Flags {
+	var out item.Flags
+	for _, m := range []struct {
+		bit  Status
+		flag item.Flags
+	}{{StatusRead, item.FlagSeen}, {StatusAnswered, item.FlagAnswered}, {StatusFlagged, item.FlagFlagged},
+		{StatusDraft, item.FlagDraft}, {StatusForwarded, item.FlagForwarded}} {
+		if f.Has(m.bit) {
+			out |= m.flag
+		}
+	}
+	return out
 }
 
 // Message is a message record: what the store knows about one message. Listing
@@ -71,7 +86,10 @@ type Message struct {
 	Position int
 	// Folder is the path of the folder in a [Store]; nil from a [File].
 	Folder []string
-	Flags  Flags
+	// Flags is what Status says in the terms every store shares.
+	Flags item.Flags
+	// Status is the store's own flag word.
+	Status Status
 	// Priority is 1 (high), 3 (normal) or 5 (low) as Outlook Express writes it,
 	// 0 when absent.
 	Priority int
@@ -109,10 +127,12 @@ type Message struct {
 var _ item.Content = (*Message)(nil)
 
 func message(r *Record, position int) *Message {
+	status := Status(r.number(0x01, 0))
 	return &Message{
 		Index:            r.number(0x00, 0),
 		Position:         position,
-		Flags:            Flags(r.number(0x01, 0)),
+		Flags:            status.flags(),
+		Status:           status,
 		Sent:             r.time(0x02),
 		Lines:            r.number(0x03, -1),
 		TextOffset:       int64(uint32(r.number(0x04, 0))),
@@ -172,7 +192,7 @@ func (m *Message) Size() (int64, error) {
 
 // Raw returns the whole message as stored. A message without text is empty.
 // Damage that cuts the text is not an error: see the File's or Store's Defects,
-// or read through Open for those of this message.
+// or Measure for those of this message.
 func (m *Message) Raw() ([]byte, error) {
 	r, err := m.reader()
 	if err != nil {
@@ -195,6 +215,9 @@ func (m *Message) Raw() ([]byte, error) {
 // Position, and its delivery, client-submit and creation dates are the record's
 // Received, Sent and Saved. opts are passed to [eml.Parse]. A message without
 // text parses as an empty message.
+//
+// The parsed message's Defects are those of parsing its bytes. What is wrong
+// with the record is in Defects, and with the text in Measure's result.
 func (m *Message) Item(opts ...eml.Option) (*eml.Message, error) {
 	data, err := m.Raw()
 	if err != nil {
@@ -215,6 +238,8 @@ func (m *Message) Item(opts ...eml.Option) (*eml.Message, error) {
 			all = append(all, eml.WithDate(d.source, item.Date{Time: d.time, ZoneKnown: true}))
 		}
 	}
+	// The defects of the record and of the text belong here too, once the
+	// parser can take them from its container.
 	return eml.Parse(data, append(all, opts...)...)
 }
 

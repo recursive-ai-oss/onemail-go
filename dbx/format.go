@@ -4,7 +4,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"time"
-	"unicode/utf8"
+
+	"recursiveai.org/go/onemail/charset"
 )
 
 // Layout of a file. Every object starts with its own file offset, and pointers
@@ -82,41 +83,15 @@ func Detect(head []byte) Kind {
 	return KindUnknown
 }
 
-// windows1252 maps the bytes 0x80 to 0x9F; every other byte is its own code
-// point. The five bytes the code page leaves unassigned map to the control
-// characters of the same value, as the WHATWG Encoding standard does.
-var windows1252 = [32]rune{
-	0x20ac, 0x81, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0x8d, 0x017d, 0x8f,
-	0x90, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0x9d, 0x017e, 0x0178,
-}
-
 // decodeString reads a zero-terminated string in windows-1252. The format does
 // not record the code page of the machine that wrote the file.
 func decodeString(b []byte) string {
 	if i := bytes.IndexByte(b, 0); i >= 0 {
 		b = b[:i]
 	}
-	n, ascii := 0, true
-	for _, c := range b {
-		r := decodeByte(c)
-		n += utf8.RuneLen(r)
-		ascii = ascii && c < 0x80
-	}
-	if ascii {
-		return string(b)
-	}
-	out := make([]byte, 0, n)
-	for _, c := range b {
-		out = utf8.AppendRune(out, decodeByte(c))
-	}
-	return string(out)
-}
-
-func decodeByte(c byte) rune {
-	if c >= 0x80 && c < 0xa0 {
-		return windows1252[c-0x80]
-	}
-	return rune(c)
+	// Every byte has a reading in windows-1252, so there are no issues.
+	text, _ := charset.Windows1252.Decode(b)
+	return text
 }
 
 // fileTime converts a Windows FILETIME, 100 ns ticks since 1601 UTC. Zero and

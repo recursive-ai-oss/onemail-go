@@ -7,8 +7,15 @@ import (
 	"recursiveai.org/go/onemail/item"
 )
 
+// defect makes a defect of this file.
+func (s *source) defect(code item.Code, offset int64) item.Defect {
+	d := defect(code, offset)
+	d.File = s.name
+	return d
+}
+
 func (s *source) report(code item.Code, offset int64) {
-	s.log.add(s.name, defect(code, offset))
+	s.log.add(s.defect(code, offset))
 }
 
 // Segment is one piece of a message's text, as [ParseSegment] finds it.
@@ -101,7 +108,7 @@ func (c *chain) at(off int64, n int) ([]byte, error) {
 }
 
 func (c *chain) report(code item.Code, offset int64) {
-	c.info.Defects = append(c.info.Defects, defect(code, offset))
+	c.info.Defects = append(c.info.Defects, c.src.defect(code, offset))
 	c.src.report(code, offset)
 }
 

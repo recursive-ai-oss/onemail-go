@@ -21,7 +21,7 @@ type Limits struct {
 	// Default 100,000.
 	MaxFolders int
 	// MaxDefects is the number of defects a [File] or [Store] keeps. Further
-	// ones are replaced by a single [DefectLimitExceeded]. Default 10,000.
+	// ones are replaced by a single [recursiveai.org/go/onemail/item.DefectLimitExceeded]. Default 10,000.
 	MaxDefects int
 }
 

@@ -11,7 +11,8 @@ import (
 const Family item.Family = "dbx"
 
 // The defects. A defect's offset is the position in the .dbx file of the object
-// concerned, or -1.
+// concerned, or -1, and in a [Store] its File names that file. A list cut at
+// Limits.MaxDefects ends with [item.DefectLimitExceeded].
 const (
 	// DefectTruncatedHeader: the file is shorter than its header, so nothing
 	// is read from it.
@@ -58,8 +59,6 @@ const (
 	// DefectFolderLimit: Folders.dbx lists more folders than
 	// Limits.MaxFolders.
 	DefectFolderLimit item.Code = "dbx-folder-limit-exceeded"
-	// DefectLimitExceeded: more defects were found than Limits.MaxDefects.
-	DefectLimitExceeded item.Code = "defect-limit-exceeded"
 )
 
 func defect(code item.Code, offset int64) item.Defect {
@@ -71,32 +70,26 @@ func defect(code item.Code, offset int64) item.Defect {
 type defectLog struct {
 	mu   sync.Mutex
 	max  int
-	seen map[logged]struct{}
+	seen map[item.Defect]struct{}
 	list []item.Defect
 	full bool
 }
 
-type logged struct {
-	file string
-	d    item.Defect
-}
-
-func (l *defectLog) add(file string, d item.Defect) {
+func (l *defectLog) add(d item.Defect) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	key := logged{file, d}
-	if _, ok := l.seen[key]; ok || l.full {
+	if _, ok := l.seen[d]; ok || l.full {
 		return
 	}
 	if len(l.seen) >= l.max {
 		l.full = true
-		l.list = append(l.list, defect(DefectLimitExceeded, -1))
+		l.list = append(l.list, defect(item.DefectLimitExceeded, -1))
 		return
 	}
 	if l.seen == nil {
-		l.seen = make(map[logged]struct{})
+		l.seen = make(map[item.Defect]struct{})
 	}
-	l.seen[key] = struct{}{}
+	l.seen[d] = struct{}{}
 	l.list = append(l.list, d)
 }
 

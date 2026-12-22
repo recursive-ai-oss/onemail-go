@@ -80,8 +80,9 @@ func TestStore(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("folders:\n%q\nwant\n%q", got, want)
 	}
-	if got := codes(store.Defects()); got != "dbx-unlisted-file" {
-		t.Errorf("defects %q", got)
+	wantDefect := item.Defect{Family: dbx.Family, Code: dbx.DefectUnlistedFile, Offset: -1, File: "Old.dbx"}
+	if got := store.Defects(); !slices.Equal(got, []item.Defect{wantDefect}) {
+		t.Errorf("defects %v", got)
 	}
 	// A message listed earlier is read by opening its file again.
 	all := messages(t, store.Messages())
@@ -470,4 +471,30 @@ func FuzzParseSegment(f *testing.F) {
 			t.Fatalf("%+v", s)
 		}
 	})
+}
+
+// A store's defects name the file their offset is in, so that the same damage in
+// two files is two defects.
+func TestStoreDefectFiles(t *testing.T) {
+	d := newBuilder("messages")
+	data := d.index(d.record(0, 1, 1, 0x80))
+	store, err := dbx.NewStore(fstest.MapFS{"a.dbx": {Data: data}, "b.dbx": {Data: data}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files []string
+	for _, m := range messages(t, store.Messages()) {
+		if m.Flags != item.FlagSeen || m.Status != dbx.StatusRead {
+			t.Errorf("flags %v, status %v", m.Flags, m.Status)
+		}
+		files = append(files, m.Defects[0].File)
+	}
+	for _, d := range store.Defects() {
+		if d.Code == dbx.DefectAmbiguousNoMessageText {
+			files = append(files, d.File)
+		}
+	}
+	if want := []string{"a.dbx", "b.dbx", "a.dbx", "b.dbx"}; !slices.Equal(files, want) {
+		t.Errorf("files %q, want %q", files, want)
+	}
 }
