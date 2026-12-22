@@ -216,6 +216,7 @@ var attacks = []string{
 	`<div style="position:fixed;top:0;margin:-999px 0(1)">t</div>`,
 	`<li><button><div><li></li></div></button></li><div style="margin-top:-9999px">after</div>`,
 	`<dd><button><div><dt></div></button></dd><p>after</p>`,
+	`<li><fieldset><div><fieldset><div><fieldset><div><li></li></div></fieldset></div></fieldset></div></fieldset></li><div style="margin-top:-9999px">after</div>`,
 	`<p><button><div>a</div></button><table><p></table>b`,
 	`<h1><button><div><h2></div></button></h1>after`,
 	`<a href="https://e/"><table><a href="https://f/">x</a></table></a>`,
