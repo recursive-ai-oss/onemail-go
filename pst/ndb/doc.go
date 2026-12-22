@@ -3,7 +3,8 @@
 // subnode trees and the allocation maps, in the ANSI, Unicode and 4 KiB page
 // forms.
 //
-// [File] reads a whole store. The Parse functions read one structure from a span
+// [File] reads a whole store. [Writer] writes a new Unicode store from front to
+// back, and a [BlockBuilder] makes blocks for a caller to place. The Parse functions read one structure from a span
 // of bytes, wherever it was found, so that damaged files and unreferenced
 // space can be examined.
 //

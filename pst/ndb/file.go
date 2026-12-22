@@ -3,11 +3,11 @@ package ndb
 import (
 	"io"
 	"iter"
-	"os"
 	"slices"
 	"sync"
 
 	"recursiveai.org/go/onemail/item"
+	"recursiveai.org/go/onemail/pst/internal/filelock"
 )
 
 // File is the node database of one store. It is safe for concurrent use if its
@@ -35,7 +35,7 @@ type pageKey struct {
 
 // Open opens the named store for reading. Close it when done.
 func Open(name string, opts ...Option) (*File, error) {
-	o, err := os.Open(name)
+	o, err := filelock.OpenReader(name)
 	if err != nil {
 		return nil, err
 	}
