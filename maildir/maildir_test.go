@@ -153,6 +153,37 @@ func TestMemFS(t *testing.T) {
 	}
 }
 
+// noColons is a file system on which a colon is no part of a name, as on Windows.
+type noColons struct{ fs.FS }
+
+func (f noColons) Open(name string) (fs.File, error) {
+	if strings.Contains(name, ":") {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
+	}
+	return f.FS.Open(name)
+}
+
+func TestNoColonsInNames(t *testing.T) {
+	store, err := maildir.NewStore(noColons{fstest.MapFS{
+		"cur/1.a":   {Data: []byte("Subject: x\r\n\r\n")},
+		"new/2.b":   {Data: []byte("Subject: y\r\n\r\n")},
+		"tmp/.keep": {},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, err := range store.Messages() {
+		if err != nil {
+			t.Fatal(err)
+		}
+		n++
+	}
+	if n != 2 {
+		t.Errorf("%d messages, want 2", n)
+	}
+}
+
 func FuzzNameAndControlFiles(f *testing.F) {
 	f.Add("1.a,S=1:2,DFab,x", []byte("0 K\n"), []byte("A\n\n1.a,S=1:0\n"), []byte("3 V1\n4 W1 :1.a,S=1:2,S\n"))
 	f.Fuzz(func(t *testing.T, name string, dovecot, courier, uids []byte) {

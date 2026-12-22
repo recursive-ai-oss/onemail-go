@@ -346,7 +346,9 @@ type control struct {
 // too large.
 func (s *Store) readFile(name string) ([]byte, error) {
 	f, err := s.fsys.Open(name)
-	if errors.Is(err, fs.ErrNotExist) {
+	// Windows calls a name with a colon invalid, such as Courier's list, so no
+	// file has it there.
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrInvalid) {
 		return nil, nil
 	}
 	if err != nil {
