@@ -8,8 +8,10 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	pgp "recursiveai.org/go/onecrypto/openpgp"
+	"recursiveai.org/go/onecrypto/policy"
 	"recursiveai.org/go/onemail/crypto/internal/sender"
 	"recursiveai.org/go/onemail/eml"
 )
@@ -109,7 +111,7 @@ func (c *writeConfig) signOptions() pgp.SignOptions {
 
 // protect puts the protected headers into the entity and returns the fields to
 // write outside it.
-func (c *writeConfig) protect(outer []eml.Field, entity *eml.Message, inside bool) ([]eml.Field, error) {
+func (c *writeConfig) protect(outer []eml.Field, entity *eml.Message, inside bool, hp string) ([]eml.Field, error) {
 	if len(c.headers) == 0 {
 		return outer, nil
 	}
@@ -128,6 +130,10 @@ func (c *writeConfig) protect(outer []eml.Field, entity *eml.Message, inside boo
 		value = strings.TrimSpace(string(toCRLF(f.Raw())))
 		value = strings.TrimRight(strings.NewReplacer("\r\n", "").Replace(value), "; \t")
 	}
+	if _, params := entity.Root.ContentType(); params.Get("hp") == "" {
+		value += `; hp="` + hp + `"`
+	}
+	// Readers older than RFC 9788 look for this one.
 	if _, params := entity.Root.ContentType(); params.Get("protected-headers") == "" {
 		value += `; protected-headers="v1"`
 	}
@@ -140,6 +146,30 @@ func (c *writeConfig) protect(outer []eml.Field, entity *eml.Message, inside boo
 		}
 	}
 	return outer, nil
+}
+
+func informational(f eml.Field) bool {
+	n := lower(f.Name())
+	return n == "keywords" || n == "comments"
+}
+
+// recordOuter copies into the entity, as HP-Outer fields, the header fields
+// written outside the encryption (RFC 9788 sections 2.2 and 5.2), so that a
+// reader can tell which were kept from view.
+func recordOuter(entity *eml.Message, outer []eml.Field) error {
+	h := &entity.Root.Header
+	for _, f := range outer {
+		_, value, _ := bytes.Cut(sender.FieldLine(f), []byte(":"))
+		line := append([]byte("HP-Outer: "+f.Name()+":"), value...)
+		m, err := eml.Parse(append(line, '\r', '\n'))
+		if err != nil {
+			return err
+		}
+		if err := h.Insert(h.Len(), m.Root.Header.At(0)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // boundaryFor returns the boundary to use around the parts.
@@ -177,7 +207,7 @@ func validBoundary(b string) bool {
 func header(outer []eml.Field) *bytes.Buffer {
 	out := &bytes.Buffer{}
 	for _, f := range outer {
-		out.Write(fieldLine(f))
+		out.Write(sender.FieldLine(f))
 	}
 	out.WriteString("MIME-Version: 1.0\r\n")
 	return out
@@ -203,7 +233,7 @@ func Sign(m *eml.Message, signers []pgp.Signer, opts ...WriteOption) (*eml.Messa
 	if err != nil {
 		return nil, err
 	}
-	if outer, err = cfg.protect(outer, c, true); err != nil {
+	if outer, err = cfg.protect(outer, c, true, "clear"); err != nil {
 		return nil, err
 	}
 	entity, err := canonical(c, true)
@@ -297,7 +327,20 @@ func Encrypt(m *eml.Message, to pgp.Keyring, opts ...WriteOption) (*eml.Message,
 	if err != nil {
 		return nil, err
 	}
-	if outer, err = cfg.protect(outer, c, classify(c.Root) != mimeSigned); err != nil {
+	if cfg.obscure != "" {
+		// Keywords and comments say what the subject does, so they go inside
+		// with it (RFC 9788 section 3.2.1).
+		chosen := cfg.headers
+		for _, f := range outer {
+			same := func(h eml.Field) bool { return lower(h.Name()) == lower(f.Name()) }
+			if informational(f) && !slices.ContainsFunc(chosen, same) {
+				cfg.headers = append(cfg.headers, f)
+			}
+		}
+	}
+	// Signed already, the content says what it says of its header fields.
+	inside := classify(c.Root) != mimeSigned
+	if outer, err = cfg.protect(outer, c, inside, "cipher"); err != nil {
 		return nil, err
 	}
 	if cfg.obscure != "" {
@@ -310,23 +353,30 @@ func Encrypt(m *eml.Message, to pgp.Keyring, opts ...WriteOption) (*eml.Message,
 				outer[i] = placeholder
 			}
 		}
+		outer = slices.DeleteFunc(outer, informational)
+	}
+	if inside && len(cfg.headers) > 0 {
+		if err := recordOuter(c, outer); err != nil {
+			return nil, err
+		}
 	}
 	entity, err := canonical(c, len(cfg.signers) > 0)
 	if err != nil {
 		return nil, err
 	}
 	eo := &pgp.EncryptOptions{
-		Passwords:      cfg.passwords,
-		Signers:        cfg.signersWithHash(cfg.signers),
-		Sign:           cfg.signOptions(),
-		Armor:          true,
-		HideRecipients: cfg.hidden,
-		Time:           cfg.at,
-		Policy:         cfg.policy,
+		Passwords:            cfg.passwords,
+		Signers:              cfg.signersWithHash(cfg.signers),
+		Sign:                 cfg.signOptions(),
+		Armor:                true,
+		HideRecipients:       cfg.hidden,
+		NoIntendedRecipients: cfg.unnamed,
+		Time:                 cfg.at,
+		Policy:               cfg.policy,
 	}
 	// The recipient list of a message is read by every recipient, so whoever
 	// is only in Bcc is left out of it.
-	to, eo.Hidden = blind(m, to)
+	to, eo.Hidden = blind(m, to, cfg.at, cfg.policy)
 	if cfg.version1 {
 		eo.Format = pgp.FormatSEIPD1
 	}
@@ -351,15 +401,19 @@ func Encrypt(m *eml.Message, to pgp.Keyring, opts ...WriteOption) (*eml.Message,
 
 // blind divides the recipients into those to name and those to hide. In a
 // message with Bcc recipients only a certificate with a user ID of an address
-// that every recipient may see is named.
-func blind(m *eml.Message, to pgp.Keyring) (named, hidden pgp.Keyring) {
+// that every recipient may see is named. Only a user ID the key certified
+// counts: anyone can add another to a public certificate.
+func blind(m *eml.Message, to pgp.Keyring, at time.Time, p *policy.Policy) (named, hidden pgp.Keyring) {
 	headers := []*eml.Header{&m.Root.Header}
 	if in := headerEntity(m); in != m.Root {
 		headers = append(headers, &in.Header)
 	}
 	visible, bcc := sender.Recipients(headers...)
 	for _, c := range to {
-		if bcc && c != nil && !slices.ContainsFunc(c.UserIDs, func(u *pgp.UserID) bool { return visible[sender.Fold(u.Email())] }) {
+		seen := func(u *pgp.UserID) bool {
+			return u.Attribute == nil && visible[sender.Fold(u.Email())] && c.UserIDState(u, at, p).Signature != nil
+		}
+		if bcc && c != nil && !slices.ContainsFunc(c.UserIDs, seen) {
 			hidden = append(hidden, c)
 		} else {
 			named = append(named, c)

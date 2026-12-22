@@ -27,6 +27,13 @@ import (
 // multipart holding an OpenPGP part, the first such part is opened and the
 // parts beside it are reported as unprotected.
 //
+// A signature that names its intended recipients (RFC 9580 section 5.2.3.36)
+// verifies only inside content encrypted to the certificate of one of them, so
+// that it cannot be passed on as if it were meant for someone else. It is
+// rejected where no certificate's key opened the content: outside encryption,
+// with a password, or with a key of [WithDecryptionKeys] that belongs to no
+// certificate.
+//
 // What is wrong with a message is told by the result, never by the error. The
 // error reports only that the message's bytes could not be read.
 //
@@ -53,6 +60,10 @@ type opener struct {
 	// content and signatures that the layers to come may still use.
 	budget  int64
 	signers int
+	// encryptedTo is the certificate that the content now being opened was
+	// encrypted to; nil outside encryption, or when no certificate's key
+	// opened it.
+	encryptedTo []byte
 	// claimed holds the authors that protected content names itself.
 	claimed sender.Authors
 }
@@ -134,11 +145,14 @@ func (o *opener) run(m *eml.Message) error {
 			return err
 		}
 		o.identify(l)
-		// A layer that fails a check taints what is inside it.
-		if len(l.Signers) > 0 && !l.OK() {
-			bad = true
+		// Set only once a layer is settled, so that a failed attempt to read a
+		// block lends nothing to the next.
+		if l.encryptedTo != nil {
+			o.encryptedTo = l.encryptedTo
 		}
-		if l.Status == StatusNoSignature {
+		// A layer that fails a check, or whose check could not be made,
+		// taints what is inside it.
+		if !l.OK() {
 			bad = true
 		}
 		if next == nil {
@@ -291,11 +305,35 @@ func (o *opener) verifyOptions() *pgp.VerifyOptions {
 		Revokers:     o.cfg.revokers,
 		Time:         o.cfg.at,
 		Policy:       o.verify,
+		// RFC 9580 section 5.2.3.36: a signature inside encrypted content
+		// may name whom it is for, and must then name this recipient.
+		EncryptedTo: o.encryptedTo,
+	}
+}
+
+// refuseBrokenDigests rejects the signatures of data that rest on a broken
+// digest, however old: RFC 9580 section 9.5 says they SHOULD NOT be validated
+// unless the reader is sure the message was in its custody all along, which
+// only the caller can know.
+func refuseBrokenDigests(sigs []*pgp.Signature) {
+	for _, s := range sigs {
+		if s.Status != pgp.StatusValid || s.Packet == nil {
+			continue
+		}
+		switch s.Packet.Hash {
+		case packet.MD5, packet.SHA1, packet.RIPEMD160:
+			const why = "a signature over a broken digest (RFC 9580 section 9.5)"
+			s.Status = pgp.StatusRejected
+			s.Err = &pgp.SignatureError{Status: s.Status, Reason: why, Err: onecrypto.ErrPolicy}
+		}
 	}
 }
 
 // judged records the signatures of a verification and the layer's status.
-func judged(l *Layer, sigs []*pgp.Signature, ok Status) {
+func (o *opener) judged(l *Layer, sigs []*pgp.Signature, ok Status) {
+	if o.cfg.policy == nil {
+		refuseBrokenDigests(sigs)
+	}
 	var n [6]int
 	var first [6]error
 	for _, s := range sigs {
@@ -400,7 +438,7 @@ func (o *opener) detached(l *Layer, e *eml.Entity) (*eml.Message, error) {
 		l.fail(statusOf(err), err)
 		return o.content(l, signed)
 	}
-	judged(l, res.Signatures, StatusValid)
+	o.judged(l, res.Signatures, StatusValid)
 	switch {
 	case l.Micalg == "":
 		l.add(DefectMicalgMissing)
@@ -569,6 +607,7 @@ func (o *opener) message(l *Layer, data []byte, unencrypted bool) []byte {
 		return nil
 	}
 	l.Protection = res.Protection
+	l.encryptedTo = res.EncryptedTo
 	ok := StatusDecrypted
 	if res.Protection == pgp.NotEncrypted {
 		ok = StatusValid
@@ -578,7 +617,7 @@ func (o *opener) message(l *Layer, data []byte, unencrypted bool) []byte {
 	}
 	switch {
 	case len(res.Signatures) > 0:
-		judged(l, res.Signatures, ok)
+		o.judged(l, res.Signatures, ok)
 	case err != nil && !errors.Is(err, pgp.ErrNoSignatures):
 		l.fail(statusOf(err), err)
 		return nil

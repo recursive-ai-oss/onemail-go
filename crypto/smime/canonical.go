@@ -49,7 +49,7 @@ func canonical(m *eml.Message) (headers, entity []byte, err error) {
 		if name == "" || name == "mime-version" || strings.HasPrefix(name, "content-") || sender.IsBcc(name) {
 			continue
 		}
-		outer.Write(fieldLine(f))
+		outer.Write(sender.FieldLine(f))
 	}
 	for i := h.Len() - 1; i >= 0; i-- {
 		if !strings.HasPrefix(lower(h.At(i).Name()), "content-") {
@@ -184,15 +184,4 @@ func bareCR(b []byte) bool {
 		}
 	}
 	return false
-}
-
-// fieldLine writes a header field as it was, with CRLF line endings.
-func fieldLine(f eml.Field) []byte {
-	var line []byte
-	// Name reads bytes above ASCII as Latin-1; this puts them back.
-	for _, r := range f.Name() {
-		line = append(line, byte(r))
-	}
-	line = append(append(line, ':'), toCRLF(f.Raw())...)
-	return append(line, '\r', '\n')
 }

@@ -358,6 +358,17 @@ func certificateAddresses(r *cms.SignerResult) []string {
 		return nil
 	}
 	subject := true
+	// A path refused for those very constraints is only in the report.
+	if p := r.PathReport; p != nil {
+		for _, m := range p.Chain {
+			if m.Certificate == nil {
+				continue
+			}
+			if ca, err := m.Certificate.X509(); err != nil || len(ca.PermittedEmailAddresses) > 0 || len(ca.ExcludedEmailAddresses) > 0 {
+				subject = false
+			}
+		}
+	}
 	for _, chain := range r.Chains {
 		for _, ca := range chain {
 			if len(ca.PermittedEmailAddresses) > 0 || len(ca.ExcludedEmailAddresses) > 0 {

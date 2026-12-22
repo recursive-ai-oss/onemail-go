@@ -247,14 +247,3 @@ func bareCR(b []byte) bool {
 	}
 	return false
 }
-
-// fieldLine writes a header field as it was, with CRLF line endings.
-func fieldLine(f eml.Field) []byte {
-	var line []byte
-	// Name reads bytes above ASCII as Latin-1; this puts them back.
-	for _, r := range f.Name() {
-		line = append(line, byte(r))
-	}
-	line = append(append(line, ':'), toCRLF(f.Raw())...)
-	return append(line, '\r', '\n')
-}

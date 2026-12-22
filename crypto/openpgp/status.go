@@ -11,8 +11,8 @@ import (
 
 // StatusHTML describes a result as a block of HTML to show above a message, or
 // "" when there is no OpenPGP layer. Its class is "openpgp-status" and its
-// data-level attribute is "ok" only when [Result.Verify] succeeds, else
-// "warning". Everything taken from the message or a certificate is escaped. It
+// data-level attribute is "ok" only when [Result.Verify] succeeds and the
+// protected recipients, if any, name the reader, else "warning". Everything taken from the message or a certificate is escaped. It
 // holds no script, style or link.
 //
 // Show it outside whatever displays the content, where the message cannot
@@ -69,6 +69,13 @@ func StatusHTML(r *Result) string {
 	if r.has(DefectTextOutsideArmor) {
 		say("There is unprotected text around the signed or encrypted block, which is not shown.")
 	}
+	if r.has(DefectCharsetUnsigned) {
+		say("The signature does not say which character set the text is in: some characters may not be what the signer wrote.")
+	}
+	if r.has(DefectProtectedSenderMismatch) {
+		say("The signed headers give " + plainAddress(r.claimedAddress) + " as the sender, which the signer's key does not name. " +
+			"Shown is " + plainAddress(r.outerAddress) + ", which the signed headers do not give.")
+	}
 	if r.has(DefectRecipientMismatch) {
 		say("The signed list of recipients does not name you.")
 	}
@@ -76,7 +83,7 @@ func StatusHTML(r *Result) string {
 		say("The signature does not cover the headers shown for the message, such as its subject and date.")
 	}
 	level := "warning"
-	if verified == nil {
+	if verified == nil && !r.has(DefectRecipientMismatch) {
 		level = "ok"
 	}
 	var b strings.Builder
@@ -86,6 +93,14 @@ func StatusHTML(r *Result) string {
 	}
 	b.WriteString("</div>")
 	return b.String()
+}
+
+// plainAddress is a, or words for it when it is not plainly an address.
+func plainAddress(a string) string {
+	if !sender.Plain(a) || len(a) > 100 {
+		return "another address"
+	}
+	return a
 }
 
 // shownAddress is the signer's address if it is plainly one. A user ID is

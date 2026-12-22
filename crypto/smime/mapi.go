@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"recursiveai.org/go/onemail/crypto/internal/sender"
 	"recursiveai.org/go/onemail/eml"
 	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/mapi"
@@ -102,7 +103,7 @@ func fromField(m *mapi.Message) string {
 			return unreadable
 		}
 	}
-	return string(fieldLine(f))
+	return string(sender.FieldLine(f))
 }
 
 // contentType is the Content-Type the item stored as an Internet header

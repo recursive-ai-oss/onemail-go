@@ -62,6 +62,15 @@ const (
 	DefectRecipientMismatch item.Code = "protected-recipient-mismatch"
 	// The protected headers hold neither To nor Cc.
 	DefectRecipientsMissing item.Code = "protected-recipients-missing"
+	// The protected From or Sender is named by no valid signer's key, so the
+	// message's own are shown.
+	DefectProtectedSenderMismatch item.Code = "protected-sender-mismatch"
+	// Header fields outside the protection that the protected ones do not
+	// repeat were left out of [Result.Message]; [Outside.Dropped] names them.
+	DefectOuterHeadersDropped item.Code = "unprotected-headers-dropped"
+	// A cleartext signature covers bytes that are not UTF-8, and what they
+	// read as depends on a character set nothing signs.
+	DefectCharsetUnsigned item.Code = "inline-charset-unsigned"
 	// More keys were attached than are read.
 	DefectAttachmentLimit item.Code = "attachment-limit-reached"
 )
@@ -148,6 +157,9 @@ func (s *SignerResult) Created() time.Time { return s.Signature.Created }
 
 // Layer is one OpenPGP wrapping of a message.
 type Layer struct {
+	// encryptedTo is the certificate whose key opened this layer.
+	encryptedTo []byte
+
 	Kind   LayerKind
 	Status Status
 	// Entity is the entity the layer was read from.
@@ -188,6 +200,11 @@ type Outside struct {
 	// ProtectedHeaders are the names, lower-cased, of the header fields that
 	// signed content repeats. It is empty unless a signature holds.
 	ProtectedHeaders []string
+	// Dropped are the names of the message's header fields that
+	// [Result.Message] leaves out because the protected ones do not repeat
+	// them: of From, Sender, Reply-To, To, Cc, Subject, Date, Message-ID,
+	// In-Reply-To and References.
+	Dropped []string
 }
 
 // AttachedKey is a part that holds public keys. A key that a message carries
@@ -216,10 +233,10 @@ type Result struct {
 	// Signers are the signatures of all layers.
 	Signers []*SignerResult
 	// Content is the innermost protected entity reached, or nil when nothing
-	// was opened or a signature does not hold.
+	// was opened, a signature does not hold or a layer could not be checked.
 	Content *eml.Message
-	// Unverified is the content when a signature does not hold, for showing
-	// with a warning.
+	// Unverified is the content in those last two cases, for showing with a
+	// warning.
 	Unverified *eml.Message
 	Outside    Outside
 	// Attachments hold OpenPGP data, outside or inside the protection.
@@ -231,6 +248,8 @@ type Result struct {
 
 	shown        *eml.Message
 	depthReached bool
+	// The two senders of a protected-sender-mismatch.
+	claimedAddress, outerAddress string
 }
 
 // IsOpenPGP reports that the message has at least one layer.
@@ -301,7 +320,10 @@ func (r *Result) HeadersProtected() bool {
 }
 
 // Message is what to show: the protected content under the message's header
-// fields, with those that signed content repeats taken from it. When a
+// fields, with those that signed content repeats taken from it. The protected
+// From and Sender are taken only if a valid signer's key names them, and then
+// the outer display fields the content does not repeat are left out
+// ([Outside.Dropped]). Autocrypt-Gossip is never taken from outside. When a
 // signature does not hold it is built from [Result.Unverified] under the
 // message's own fields. When there is no content, as after a failed
 // decryption, it has the header fields and an empty body. It is nil only for a
@@ -319,6 +341,9 @@ var (
 	// The message was encrypted and then signed, with no signature inside the
 	// encryption: nothing says who wrote the content.
 	ErrSignedCiphertext = errors.New("openpgp: the signature covers only encrypted data, not the content")
+	// A cleartext signature covers bytes whose character set is not signed
+	// and is not UTF-8 (RFC 9580 section 7).
+	ErrCharsetUnsigned = errors.New("openpgp: the signature does not cover the character set the text is read in")
 )
 
 // Verify returns nil only if the message is signed by a certificate the caller
@@ -352,6 +377,8 @@ func (r *Result) Verify() error {
 		return ErrNotSigned
 	case r.has(DefectUnprotectedWrapper), r.has(DefectTextOutsideArmor):
 		return ErrUnprotected
+	case r.has(DefectCharsetUnsigned):
+		return ErrCharsetUnsigned
 	case !slices.ContainsFunc(signed, (*SignerResult).Valid):
 		return ErrSignedCiphertext
 	case !slices.ContainsFunc(signed, func(s *SignerResult) bool { return s.Valid() && s.SenderMatch == SenderMatches }):

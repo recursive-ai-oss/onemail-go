@@ -183,9 +183,8 @@ func (o *opener) inline(l *Layer, e *eml.Entity, found *inline) (*eml.Message, e
 	if text == nil {
 		return nil, nil
 	}
-	kind := "text/plain"
-	if found.html {
-		kind = "text/html"
+	if found.signed && !utf8.Valid(text) {
+		l.add(DefectCharsetUnsigned)
 	}
 	switch {
 	case utf8.Valid(text):
@@ -193,7 +192,9 @@ func (o *opener) inline(l *Layer, e *eml.Entity, found *inline) (*eml.Message, e
 	case !token(label):
 		label = "windows-1252"
 	}
-	head := "Content-Type: " + kind + "; charset=" + label + "\r\n"
+	// What was signed or encrypted is text (RFC 9580 section 7), whatever the
+	// unprotected part around it calls itself: it is never markup.
+	head := "Content-Type: text/plain; charset=" + label + "\r\n"
 	plain := toCRLF(text)
 	if !sevenBit(plain) {
 		head += "Content-Transfer-Encoding: 8bit\r\n"
@@ -251,7 +252,7 @@ func (o *opener) readInline(l *Layer, b *inline) reading {
 		l.fail(statusOf(err), err)
 		return reading{status: l.Status}
 	}
-	judged(l, res.Signatures, StatusValid)
+	o.judged(l, res.Signatures, StatusValid)
 	if err != nil && l.OK() {
 		l.fail(statusOf(err), err)
 	}

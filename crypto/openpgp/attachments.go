@@ -172,6 +172,8 @@ func (a *AttachmentResult) Authenticated() bool {
 // or binary, and verifies the signatures inside. The result's Data is nil when
 // the layer did not succeed. The error reports only that the part could not be
 // read. Signers are not compared with the sender.
+// A signature that names its recipients verifies only when the attachment is
+// itself encrypted to one of them.
 func OpenAttachment(e *eml.Entity, opts ...OpenOption) (*AttachmentResult, error) {
 	if e == nil {
 		return nil, errors.New("openpgp: no attachment")

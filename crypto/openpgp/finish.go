@@ -158,24 +158,69 @@ func (o *opener) finish(content *eml.Message, bad bool) {
 		r.Content = content
 	}
 	var protected *eml.Entity
-	if content != nil && r.Authenticated() {
-		if marked(content) {
-			protected = headerEntity(content)
-			r.Outside.ProtectedHeaders = headerNames(protected)
-		}
+	if content != nil && r.Authenticated() && marked(content) {
+		protected = headerEntity(content)
+		// HP-Outer records what was written outside (RFC 9788 section 2.2);
+		// it is not a field of the message.
+		r.Outside.ProtectedHeaders = slices.DeleteFunc(headerNames(protected), func(n string) bool { return n == "hp-outer" })
 	}
+	var replaced []string
 	if len(r.Outside.ProtectedHeaders) > 0 {
 		r.Defects = append(r.Defects, defect(DefectProtectedHeaders))
 		o.recipients(protected)
+		replaced = o.replace(protected)
 	} else {
 		r.Defects = append(r.Defects, defect(DefectHeadersNotProtected))
 	}
 	if content != nil {
-		r.shown = shown(o.outer, content, protected, r.Outside.ProtectedHeaders)
+		r.shown = shown(o.outer, content, protected, replaced, r.Outside.Dropped)
 	}
 	if r.shown == nil {
 		r.shown = headersOnly(o.outer)
 	}
+}
+
+// displayed are the fields that, when a message protects its headers, are only
+// shown if they are among the protected ones (RFC 9788 section 4).
+var displayed = []string{"from", "sender", "reply-to", "to", "cc", "subject", "date",
+	"message-id", "in-reply-to", "references"}
+
+// replace returns the fields to show from the protected entity, and notes the
+// outer ones to leave out.
+func (o *opener) replace(protected *eml.Entity) []string {
+	r := o.res
+	replaced := r.Outside.ProtectedHeaders
+	for f := range o.outer.Header.All() {
+		n := lower(f.Name())
+		if slices.Contains(displayed, n) && !slices.Contains(replaced, n) && !slices.Contains(r.Outside.Dropped, n) {
+			r.Outside.Dropped = append(r.Outside.Dropped, n)
+		}
+	}
+	if len(r.Outside.Dropped) > 0 {
+		r.Defects = append(r.Defects, defect(DefectOuterHeadersDropped))
+	}
+	// A signed From that no signer's key names is only a claim, so the sender
+	// stays as the message gives it (RFC 9788 sections 4.4.3 and 10.1).
+	bound := func(s *SignerResult) bool { return s.Valid() && o.claimed.CoveredBy(s.addresses) }
+	if !o.claimed.Present() || slices.ContainsFunc(r.covering(), bound) {
+		return replaced
+	}
+	r.Defects = append(r.Defects, defect(DefectProtectedSenderMismatch))
+	r.claimedAddress = firstSender(&protected.Header)
+	r.outerAddress = firstSender(&o.outer.Header)
+	return slices.DeleteFunc(slices.Clone(replaced), func(n string) bool { return n == "from" || n == "sender" })
+}
+
+// firstSender is the first address of From, or else of Sender.
+func firstSender(h *eml.Header) string {
+	for _, name := range []string{"From", "Sender"} {
+		if f, ok := h.Lookup(name); ok {
+			if a := addresses(f); len(a) > 0 {
+				return a[0]
+			}
+		}
+	}
+	return ""
 }
 
 // marked reports content that says it repeats the message's header fields
@@ -226,11 +271,11 @@ func (o *opener) recipients(protected *eml.Entity) {
 	o.res.Defects = append(o.res.Defects, defect(DefectRecipientMismatch))
 }
 
-// shown builds the message to display: the outer header fields, those named in
-// replaced taken from the protected entity, over the content's MIME fields and
+// shown builds the message to display: the outer header fields, without those
+// dropped and with those named in replaced taken from the protected entity, over the content's MIME fields and
 // body. Other fields the content carries are dropped, since nothing vouches for
 // them.
-func shown(outer *eml.Entity, content *eml.Message, protected *eml.Entity, replaced []string) *eml.Message {
+func shown(outer *eml.Entity, content *eml.Message, protected *eml.Entity, replaced, dropped []string) *eml.Message {
 	root := content.Root
 	if marked(content) {
 		root = headerEntity(content)
@@ -242,15 +287,16 @@ func shown(outer *eml.Entity, content *eml.Message, protected *eml.Entity, repla
 	}
 	for f := range outer.Header.All() {
 		name := lower(f.Name())
-		if name == "" || name == "mime-version" || strings.HasPrefix(name, "content-") || fromContent[name] {
+		if name == "" || name == "mime-version" || strings.HasPrefix(name, "content-") || fromContent[name] ||
+			name == gossip || slices.Contains(dropped, name) {
 			continue
 		}
-		head.Write(fieldLine(f))
+		head.Write(sender.FieldLine(f))
 	}
 	if protected != nil {
 		for f := range protected.Header.All() {
 			if fromContent[lower(f.Name())] {
-				head.Write(fieldLine(f))
+				head.Write(sender.FieldLine(f))
 			}
 		}
 	}
@@ -280,13 +326,17 @@ func shown(outer *eml.Entity, content *eml.Message, protected *eml.Entity, repla
 	return out
 }
 
+// gossip is believed only from inside the encryption (Autocrypt Level 1), so
+// the field outside is never shown.
+const gossip = "autocrypt-gossip"
+
 // headersOnly is what is shown when there is no content: the message's header
 // fields over nothing.
 func headersOnly(outer *eml.Entity) *eml.Message {
 	var head bytes.Buffer
 	for f := range outer.Header.All() {
-		if name := lower(f.Name()); name != "" && name != "mime-version" && !strings.HasPrefix(name, "content-") {
-			head.Write(fieldLine(f))
+		if name := lower(f.Name()); name != "" && name != "mime-version" && !strings.HasPrefix(name, "content-") && name != gossip {
+			head.Write(sender.FieldLine(f))
 		}
 	}
 	head.WriteString("MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n")

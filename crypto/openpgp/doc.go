@@ -28,7 +28,8 @@
 // Only [Result.Content] is covered by what was checked. Parts beside a signed
 // or encrypted part, text around an inline block and the headers of the
 // message are never part of the content. When a signature does not hold,
-// Content is nil and what was found is in [Result.Unverified]. An armored
+// or could not be checked, Content is nil and what was found is in
+// [Result.Unverified]. An armored
 // block quoted or repeated inside protected content is text, not another
 // layer.
 //

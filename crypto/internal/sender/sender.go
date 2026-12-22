@@ -215,3 +215,43 @@ func Recipients(headers ...*eml.Header) (visible map[string]bool, hidden bool) {
 	delete(visible, "")
 	return visible, hidden
 }
+
+// FieldLine writes a header field as it was, with CRLF line endings. The only
+// line break it lets through is a fold, one followed by a space or tab (RFC
+// 5322 section 2.2.3): any other CR or LF, and NUL, become a space, so that no
+// value of a received field can start another field or end the header block.
+func FieldLine(f eml.Field) []byte {
+	var line []byte
+	// Name reads bytes above ASCII as Latin-1; this puts them back.
+	for _, r := range f.Name() {
+		if r == '\r' || r == '\n' || r == 0 {
+			r = '-'
+		}
+		line = append(line, byte(r))
+	}
+	line = append(line, ':')
+	raw := f.Raw()
+	for i := 0; i < len(raw); i++ {
+		switch c := raw[i]; c {
+		case '\r', '\n':
+			end := i + 1
+			if c == '\r' && end < len(raw) && raw[end] == '\n' {
+				end++
+			} else if c == '\r' {
+				line = append(line, ' ')
+				continue
+			}
+			if end < len(raw) && (raw[end] == ' ' || raw[end] == '\t') {
+				line = append(line, '\r', '\n')
+			} else {
+				line = append(line, ' ')
+			}
+			i = end - 1
+		case 0:
+			line = append(line, ' ')
+		default:
+			line = append(line, c)
+		}
+	}
+	return append(line, '\r', '\n')
+}

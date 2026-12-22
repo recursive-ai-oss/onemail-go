@@ -140,8 +140,10 @@ func WithTime(t time.Time) OpenOption { return func(c *openConfig) { c.at = t } 
 
 // WithPolicy sets which algorithms and keys are accepted. The default is
 // [policy.Standard], except that signatures of RSA keys under 2048 bits do not
-// verify (RFC 9580 section 12.4). Signatures over MD5, SHA-1 or RIPEMD-160
-// made since 2020 never verify. The policy's limits are replaced by those of
+// verify (RFC 9580 section 12.4), nor do signatures over MD5, SHA-1 or
+// RIPEMD-160 (section 9.5). Signatures over those digests made since 2020
+// never verify. To read old signed mail that has been in safe custody, give
+// [policy.Permissive], which accepts the older ones with a warning. The policy's limits are replaced by those of
 // [WithLimits].
 func WithPolicy(p *policy.Policy) OpenOption { return func(c *openConfig) { c.policy = p } }
 
@@ -166,6 +168,7 @@ type writeConfig struct {
 	signers          []pgp.Signer
 	passwords        [][]byte
 	hidden, version1 bool
+	unnamed          bool
 }
 
 // WriteOption configures [Sign] and [Encrypt].
@@ -192,15 +195,17 @@ func WithBoundary(b string) WriteOption { return func(c *writeConfig) { c.bounda
 func WithHash(h crypto.Hash) WriteOption { return func(c *writeConfig) { c.hash = h } }
 
 // WithProtectedHeaders repeats these header fields inside the signature or
-// encryption, marked protected-headers="v1", and writes them on the outside
-// too. See [HeadersToProtect]. Bcc is refused: every recipient would read it.
+// encryption, marked with the hp parameter of RFC 9788 (and protected-headers="v1", which
+// older readers look for), and writes them on the
+// outside too, where [Encrypt] also lists them in HP-Outer fields within. See [HeadersToProtect]. Bcc is refused: every recipient would read it.
 func WithProtectedHeaders(fields ...eml.Field) WriteOption {
 	return func(c *writeConfig) { c.headers = append(c.headers, fields...) }
 }
 
 // WithObscuredSubject has [Encrypt] write placeholder as the subject outside
 // the encryption, "..." when empty. It needs [WithProtectedHeaders] to carry
-// the real one. [Sign] ignores it: a signed message hides nothing.
+// the real one. Keywords and Comments are then left out outside, and protected
+// with the subject. [Sign] ignores it: a signed message hides nothing.
 func WithObscuredSubject(placeholder string) WriteOption {
 	return func(c *writeConfig) {
 		if placeholder == "" {
@@ -223,6 +228,13 @@ func WithEncryptionPasswords(passwords ...[]byte) WriteOption {
 
 // WithHiddenRecipients leaves the recipients' key IDs out of the message.
 func WithHiddenRecipients() WriteOption { return func(c *writeConfig) { c.hidden = true } }
+
+// WithoutIntendedRecipients leaves out of the signatures of [WithSigners] the
+// recipients they are meant for. By default [Encrypt] names them (RFC 9580
+// section 5.2.3.36), so that none can pass the signed content on as if it were
+// meant for another. Nobody is named, whatever this option says, when the
+// message has a password or a hidden recipient.
+func WithoutIntendedRecipients() WriteOption { return func(c *writeConfig) { c.unnamed = true } }
 
 // WithVersion1Data writes CFB encrypted data with a modification detection
 // code even when every recipient reads the AEAD form.
