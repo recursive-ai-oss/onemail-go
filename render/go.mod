@@ -3,8 +3,8 @@ module recursiveai.org/go/onemail/render
 go 1.24
 
 require (
-	recursiveai.org/go/onehtml v1.6.2-0.20261214180135-c0cd260e6f09
-	recursiveai.org/go/oneimage v1.1.1-0.20261214060700-04663ee6099a
+	recursiveai.org/go/onehtml v1.6.1
+	recursiveai.org/go/oneimage v1.1.0
 	recursiveai.org/go/onemail v0.0.0-00010101000000-000000000000
 	recursiveai.org/go/onerender v1.5.0
 )
