@@ -205,11 +205,7 @@ func openZip(r io.ReaderAt, size int64, cfg *config) (*zip.Reader, error) {
 		opts = append(opts, zip.WithoutChecksum())
 	}
 	if cfg.recovery {
-		z, err := zip.NewReader(r, size, append(opts, zip.WithRecovery())...)
-		// Until the zip layer can recover, read what needs no recovery.
-		if !errors.Is(err, zip.ErrUnsupported) {
-			return z, err
-		}
+		opts = append(opts, zip.WithRecovery(), zip.WithMaxRecoveryBytes(cfg.limits.MaxRecoveryBytes))
 	}
 	return zip.NewReader(r, size, opts...)
 }

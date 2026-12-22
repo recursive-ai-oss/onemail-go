@@ -32,6 +32,9 @@ type Limits struct {
 	// MaxTotalBytes is the declared decompressed size of the entries together.
 	// An entry that would pass it is left out. Default 1 TiB.
 	MaxTotalBytes int64
+	// MaxRecoveryBytes bounds the bytes [WithRecovery] passes over or reads
+	// again while it searches a damaged file. Default 16 GiB.
+	MaxRecoveryBytes int64
 	// MaxFolders is the number of folders. Default 100,000.
 	MaxFolders int
 	// MaxFolderDepth is the number of names in a folder path. Default 64.
@@ -54,6 +57,7 @@ func DefaultLimits() Limits {
 		MaxEntries:        50_000_000,
 		MaxDirectoryBytes: 4 << 30,
 		MaxTotalBytes:     1 << 40,
+		MaxRecoveryBytes:  16 << 30,
 		MaxFolders:        100_000,
 		MaxFolderDepth:    64,
 		MaxDefects:        10_000,
@@ -82,8 +86,9 @@ func WithoutChecksum() Option {
 
 // WithRecovery reads what it can of a damaged archive and says how whole each
 // item is (see [Item.Recovery]). An entry that fails its checksum or ends early
-// yields what can be decoded. The zip layer cannot yet search a file whose
-// directory is damaged, so such an archive still fails to open.
+// yields what can be decoded, and an archive whose directory is damaged or
+// missing is searched entry by entry, which keeps its list of entries in
+// memory.
 func WithRecovery() Option {
 	return func(c *config) { c.recovery = true }
 }
@@ -103,6 +108,7 @@ func newConfig(opts []Option) config {
 	l.MaxEntries = bound(l.MaxEntries, d.MaxEntries, math.MaxInt64)
 	l.MaxDirectoryBytes = bound(l.MaxDirectoryBytes, d.MaxDirectoryBytes, math.MaxInt64)
 	l.MaxTotalBytes = bound(l.MaxTotalBytes, d.MaxTotalBytes, math.MaxInt64)
+	l.MaxRecoveryBytes = bound(l.MaxRecoveryBytes, d.MaxRecoveryBytes, -1)
 	l.MaxFolders = bound(l.MaxFolders, d.MaxFolders, math.MaxInt)
 	l.MaxFolderDepth = bound(l.MaxFolderDepth, d.MaxFolderDepth, math.MaxInt)
 	l.MaxDefects = bound(l.MaxDefects, d.MaxDefects, math.MaxInt)
