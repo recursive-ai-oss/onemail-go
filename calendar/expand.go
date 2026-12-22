@@ -67,10 +67,15 @@ func (c *Component) Expand(opts ...Option) *Expansion {
 		}
 		return x
 	}
-	for _, m := range c.Calendar().Items() {
-		if m.Component == c.Component || c.UID() != "" && m.UID() == c.UID() && m.Is(c.Name()) {
-			x.members = append(x.members, m)
+	index := x.source.index()
+	if uid := c.UID(); uid != "" {
+		if list := index.series[[2]string{cl.UpperASCII(c.Name()), uid}]; len(list) > 0 {
+			x.members = x.source.wrapAll(list)
+			return x
 		}
+	}
+	if index.listed[c.Component] {
+		x.members = []*Component{x.source.wrap(c.Component)}
 	}
 	return x
 }
@@ -143,12 +148,7 @@ func (r *run) series() []*series {
 		parent    *cl.Component
 		name, uid string
 	}
-	parents := map[*cl.Component]*cl.Component{}
-	for _, c := range append(r.x.source.doc.Root.Components("VCALENDAR"), r.x.source.doc.Root) {
-		for _, m := range c.Components("") {
-			parents[m] = c
-		}
-	}
+	parents := r.x.source.index().parent
 	keyOf := func(m *Component) key { return key{parents[m.Component], cl.UpperASCII(m.Name()), m.UID()} }
 	masters := map[key]*series{}
 	var out []*series
