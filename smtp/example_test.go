@@ -41,3 +41,15 @@ func ExampleClient_Send() {
 	c.Quit(ctx)
 	// Output: true [bob@example.com] 250 2.0.0 queued
 }
+
+func ExampleMailCommand() {
+	line, err := smtp.MailCommand("alice@example.com", smtp.MailOptions{Body: "8BITMIME", EnvelopeID: "order 7"})
+	fmt.Println(line, err)
+	// Output: MAIL FROM:<alice@example.com> BODY=8BITMIME ENVID=order+207 <nil>
+}
+
+func ExampleNormalize() {
+	// Do this before signing: it is what a Client would send.
+	fmt.Printf("%q\n", smtp.Normalize([]byte("Subject: x\n\nbody\r")))
+	// Output: "Subject: x\r\n\r\nbody\r\n"
+}

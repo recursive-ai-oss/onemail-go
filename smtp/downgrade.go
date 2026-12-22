@@ -56,7 +56,7 @@ func examine(msg *Message, h *header) (facts, error) {
 }
 
 // downgrade re-encodes the parts of a copy of a message that a server cannot
-// take: binary ones, and with sevenBit 8-bit ones too. Text becomes
+// take: binary ones, and with sevenBit 8-bit ones too. 8-bit text becomes
 // quoted-printable and everything else base64 (RFC 6152 section 3).
 func downgrade(data []byte, sevenBit bool) ([]byte, error) {
 	m, err := eml.Parse(data)
@@ -93,7 +93,8 @@ func downgrade(data []byte, sevenBit bool) ([]byte, error) {
 			continue
 		}
 		to := eml.EncodingBase64
-		if mediaType, _ := e.ContentType(); strings.HasPrefix(keyword(mediaType), "text/") {
+		// Quoted-printable would rewrite a binary part's line breaks.
+		if mediaType, _ := e.ContentType(); encoding != "binary" && strings.HasPrefix(keyword(mediaType), "text/") {
 			to = eml.EncodingQuotedPrintable
 		}
 		if err := e.SetContent(item.Bytes(body.Bytes()), to); err != nil {

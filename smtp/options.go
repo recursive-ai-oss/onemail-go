@@ -129,7 +129,8 @@ func WithCredentials(cred sasl.Credentials) Option {
 // WithMechanisms makes a Client authenticate with the given mechanisms, tried
 // in this order, instead of choosing by itself. The next one is tried only when
 // the server says it does not have a mechanism (504) or finds it too weak
-// (534).
+// (534). A mechanism holds the state of one exchange: do not give the same ones
+// to connections made at the same time.
 func WithMechanisms(m ...sasl.Mechanism) Option { return func(c *config) { c.mechanisms = m } }
 
 // WithAllowInsecureAuth lets passwords and tokens go over an unencrypted

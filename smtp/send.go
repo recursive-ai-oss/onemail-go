@@ -42,9 +42,10 @@ func WithSender(address string) SendOption {
 }
 
 // WithRecipients sets who receives the message. The default is every address of
-// the To, Cc and Bcc fields, each once.
+// the To, Cc and Bcc fields, each once. Given no address, the message is not
+// sent: an empty list never stands for the header's.
 func WithRecipients(addresses ...string) SendOption {
-	return func(c *sendConfig) { c.recipients = addresses }
+	return func(c *sendConfig) { c.recipients = append([]string{}, addresses...) }
 }
 
 // WithRequireAllRecipients sends nothing when any recipient is refused. By
@@ -187,7 +188,7 @@ func ascii(b []byte) bool {
 // envelope settles the sender and the recipients.
 func envelope(h *header, sc *sendConfig) (sender string, recipients []string, err error) {
 	var parsed *eml.Message
-	if sc.sender == nil || len(sc.recipients) == 0 {
+	if sc.sender == nil || sc.recipients == nil {
 		// Lines are read as they are sent, so that the envelope agrees with
 		// what was taken out of the header.
 		if parsed, err = eml.Parse(Normalize(h.all)); err != nil {
@@ -207,7 +208,7 @@ func envelope(h *header, sc *sendConfig) (sender string, recipients []string, er
 		}
 	}
 	recipients = sc.recipients
-	if len(recipients) == 0 {
+	if recipients == nil {
 		seen := map[string]bool{}
 		for _, a := range slices.Concat(parsed.To(), parsed.Cc(), parsed.Bcc()) {
 			if key := upper(a.Addr); a.Addr != "" && !seen[key] {
@@ -304,13 +305,22 @@ func (c *Client) prepare(msg *Message, sc *sendConfig) (p *plan, err error) {
 			if err != nil {
 				return nil, err
 			}
-			copied, rerr := io.ReadAll(content(h, body))
+			// Line endings are settled before the parts are read, except when
+			// there are binary ones: those are encoded first, byte for byte.
+			from := io.MultiReader(bytes.NewReader(h.sent), body)
+			if !facts.binary {
+				from = wrap(from)
+			}
+			copied, rerr := io.ReadAll(from)
 			body.Close()
 			if rerr != nil {
 				return nil, rerr
 			}
 			if copied, err = downgrade(copied, !eightOK); err != nil {
 				return nil, err
+			}
+			if facts.binary && !cfg.noNormalize {
+				copied = Normalize(copied)
 			}
 			size, eight = int64(len(copied)), !ascii(copied)
 			if eight && !eightOK {

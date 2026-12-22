@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"io"
 	"net"
@@ -13,6 +14,7 @@ import (
 	"testing/iotest"
 	"time"
 
+	"recursiveai.org/go/onemail/dkim"
 	"recursiveai.org/go/onemail/eml"
 	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/sasl"
@@ -272,6 +274,41 @@ func TestInjectionRefused(t *testing.T) {
 	}
 }
 
+func TestNoRecipientsMeansNone(t *testing.T) {
+	c := connect(t, &server{})
+	if _, err := c.Send(ctx, smtp.FromBytes([]byte(message)), smtp.WithRecipients()); !errors.Is(err, smtp.ErrArgument) {
+		t.Error(err)
+	}
+	c.Quit(ctx)
+}
+
+// A signature made over the normalised message holds for what arrives.
+func TestSignatureSurvives(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := dkim.NewSigner("example.test", "s", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := signer.Sign(smtp.Normalize([]byte("From: a@example.test\nTo: b@example.test\nSubject: x\n\n.one\ntwo\r")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &server{}
+	send(t, connect(t, s), smtp.FromBytes(signed))
+	<-s.done
+	received := strings.TrimSuffix(strings.ReplaceAll(s.data.String(), "\r\n..", "\r\n."), ".\r\n")
+	record := signer.KeyRecord().String()
+	table := dkim.NewTable()
+	table.Add("s._domainkey.example.test", record)
+	results, err := dkim.Verify(ctx, []byte(received), dkim.WithResolver(table))
+	if err != nil || len(results) != 1 || results[0].Status != dkim.StatusPass {
+		t.Fatalf("%+v, %v", results, err)
+	}
+}
+
 func TestDowngrade(t *testing.T) {
 	const m = "From: a@example.test\r\nTo: b@example.test\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\nCaf\u00e9\r\n"
 	s := &server{}
@@ -302,8 +339,14 @@ func TestDowngrade(t *testing.T) {
 	if strings.Contains(s.data.String(), "Caf") {
 		t.Errorf("%q", s.data.String())
 	}
-	// Binary content goes unaltered with BINARYMIME.
+	// Re-encoding keeps every byte of a binary part.
 	const bin = "From: a@example.test\r\nTo: b@example.test\r\nContent-Transfer-Encoding: binary\r\n\r\n\x00\n\r.\r\n"
+	s = &server{}
+	send(t, connect(t, s), smtp.FromBytes([]byte(bin)))
+	if !strings.Contains(s.data.String(), "AAoNLg0K\r\n") {
+		t.Errorf("%q", s.data.String())
+	}
+	// Binary content goes unaltered with BINARYMIME.
 	s = &server{ext: []string{"CHUNKING", "BINARYMIME"}}
 	send(t, connect(t, s), smtp.FromBytes([]byte(bin)))
 	if s.data.String() != bin {
