@@ -16,7 +16,7 @@ type Limits struct {
 	MaxDepth int
 	// MaxContentBytes is the most content the layers may hold together,
 	// decrypted and decompressed content and signed parts included. Default
-	// 256 MiB.
+	// 256 MiB. The memory held for that content can be about twice as much.
 	MaxContentBytes int64
 	// MaxDecompressionRatio is the most output decompression produces per byte
 	// of input. Default 1000.
