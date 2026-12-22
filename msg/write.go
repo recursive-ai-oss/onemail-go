@@ -291,7 +291,7 @@ func (p *planner) message(at pending) (inner []pending, err error) {
 	for i, n := range []int{len(recipients), len(attachments), len(recipients), len(attachments)} {
 		binary.LittleEndian.PutUint32(header[8+4*i:], uint32(n))
 	}
-	if err := p.write(at.at, &at.m.Object, kind, 0, header, held{}, at.location); err != nil {
+	if err := p.write(at.at, &at.m.Object, kind, 0, header, held{attachments: len(attachments) > 0}, at.location); err != nil {
 		return nil, err
 	}
 	for i, r := range recipients {
@@ -316,7 +316,7 @@ func (p *planner) message(at pending) (inner []pending, err error) {
 				return nil, err
 			}
 		}
-		holds := held{embedded != nil, a.Storage != nil}
+		holds := held{message: embedded != nil, storage: a.Storage != nil}
 		if err := p.write(t, &a.Object, attachmentKind, i, make([]byte, objectHeader), holds, where); err != nil {
 			return nil, err
 		}

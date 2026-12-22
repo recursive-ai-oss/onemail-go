@@ -505,7 +505,16 @@ func (b *Builder) complete() error {
 	if err := b.table(nidOutgoingQueue, outgoingColumns, nil); err != nil {
 		return err
 	}
-	for _, n := range []ndb.NID{nidSearchQueue, nidSearchActivity, nidUnnamedEmpty} {
+	// The search activity list names the search folders of the store, as
+	// four-byte node identifiers (MS-PST section 2.4.8).
+	active, err := b.w.Blocks().Data(le.AppendUint32(nil, uint32(nidSpamSearch)))
+	if err != nil {
+		return err
+	}
+	if err := b.w.AddNode(ndb.Node{NID: nidSearchActivity, Data: active.Root}); err != nil {
+		return err
+	}
+	for _, n := range []ndb.NID{nidSearchQueue, nidUnnamedEmpty} {
 		if err := b.w.AddNode(ndb.Node{NID: n}); err != nil {
 			return err
 		}

@@ -245,6 +245,20 @@ func IANAZone(windows string) (string, bool) {
 	return "", false
 }
 
+// WindowsZone returns the Windows time zone name CLDR gives an IANA zone,
+// compared without letter case. Zones share a Windows name when Windows has
+// one zone for them, so IANAZone does not always give the same zone back.
+func WindowsZone(iana string) (string, bool) {
+	key := strings.ToLower(iana)
+	i, ok := slices.BinarySearchFunc(ianaZones[:], key, func(z struct{ iana, windows string }, key string) int {
+		return strings.Compare(strings.ToLower(z.iana), key)
+	})
+	if !ok {
+		return "", false
+	}
+	return ianaZones[i].windows, true
+}
+
 // fileZone is a VTIMEZONE: observances, each a set of onsets.
 type fileZone struct{ observances []*observance }
 

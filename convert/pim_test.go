@@ -53,8 +53,10 @@ func TestSeriesRoundTrip(t *testing.T) {
 	if _, err := out.WriteTo(&b); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"DTSTART;TZID=America/New_York:20240226T090000", "FREQ=WEEKLY;COUNT=5",
-		"EXDATE;TZID=America/New_York:20240318T090000", "UID:a\r\n"} {
+	// The item names its zone as Outlook does, by the Windows name, so that
+	// is the TZID it gives back.
+	for _, want := range []string{"DTSTART;TZID=Eastern Standard Time:20240226T090000", "FREQ=WEEKLY;COUNT=5",
+		"EXDATE;TZID=Eastern Standard Time:20240318T090000", "UID:a\r\n"} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("no %q in\n%s", want, b.String())
 		}

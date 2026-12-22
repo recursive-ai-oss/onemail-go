@@ -40,7 +40,9 @@ func utf16Text(b []byte) string {
 }
 
 // held says what an attachment holds besides its properties.
-type held struct{ message, storage bool }
+// held says what an object holds besides its properties: an attachment a
+// message or a storage, and a message any attachments.
+type held struct{ message, storage, attachments bool }
 
 // identity is what makes two properties the same one.
 type identity struct {
@@ -109,13 +111,18 @@ func (e *editor) number(id mapi.ID) (int32, bool) {
 }
 
 // set adds a property or replaces the one with its ID, and reports it.
-func (e *editor) set(q mapi.Property) {
+// put replaces a property or adds it.
+func (e *editor) put(q mapi.Property) {
 	if i := e.find(q.ID()); i >= 0 {
 		q.Flags = e.props[i].Flags
 		e.props[i] = q
 	} else {
 		e.props = append(e.props, q)
 	}
+}
+
+func (e *editor) set(q mapi.Property) {
+	e.put(q)
 	e.p.find(FindingPropertyAdjusted, e.where, q.ID().String())
 }
 
@@ -295,6 +302,25 @@ func (e *editor) storeMask(unicode bool) {
 
 // prepare returns the properties to write for an object, changed as the options
 // ask. index is that of a recipient or attachment.
+// hasAttachments keeps the two properties that say a message has attachments
+// (MS-OXCMSG sections 2.2.1.2 and 2.2.1.6) true to what is written. Outlook
+// shows no attachment of a message whose properties do not say so. Both
+// follow from the attachments, so no finding reports them.
+func (e *editor) hasAttachments(has bool) {
+	flags, ok := e.number(mapi.PidTagMessageFlags)
+	if has != (flags&messageHasAttachment != 0) || has && !ok {
+		e.put(mapi.Int32(mapi.PidTagMessageFlags, flags^messageHasAttachment))
+	}
+	var said bool
+	i := e.find(mapi.PidTagHasAttachments)
+	if i >= 0 {
+		said, _ = e.props[i].Bool()
+	}
+	if has && !said || !has && said {
+		e.put(mapi.Bool(mapi.PidTagHasAttachments, has))
+	}
+}
+
 func (p *planner) prepare(o *mapi.Object, kind objectKind, index int, where string, holds held) ([]mapi.Property, error) {
 	e := p.edit(o, where)
 	required := !p.asSaved
@@ -319,6 +345,7 @@ func (p *planner) prepare(o *mapi.Object, kind objectKind, index int, where stri
 				e.set(mapi.String(mapi.PidTagMessageClass, "IPM.Note"))
 			}
 			e.splitSubject()
+			e.hasAttachments(holds.attachments)
 		}
 	}
 	if p.template && kind == topKind {
@@ -350,7 +377,8 @@ func (p *planner) prepare(o *mapi.Object, kind objectKind, index int, where stri
 			err = e.convert(mapi.TypeString8)
 		}
 	}
-	if required && kind == topKind {
+	// An attached message says it too: Outlook cannot open one that does not.
+	if required && kind.message() {
 		e.storeMask(p.unicode)
 	}
 	return e.props, err

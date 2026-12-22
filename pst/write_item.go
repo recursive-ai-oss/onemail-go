@@ -566,7 +566,10 @@ func (w *itemWriter) recipients(list []*mapi.Recipient) (ndb.Subnode, int64, [4]
 				row = append(row, ltp.Cell{Column: j, Value: v.value})
 			}
 		}
-		if err := t.AddRow(uint32(i), row); err != nil {
+		// Rows are numbered from one: Outlook's repair tool takes a row
+		// numbered zero for damage and rebuilds the table. The row identifier
+		// (TCROWID, MS-PST section 2.3.4.3.1) is otherwise free.
+		if err := t.AddRow(uint32(i)+1, row); err != nil {
 			return ndb.Subnode{}, 0, display, err
 		}
 	}
@@ -649,8 +652,10 @@ func (w *itemWriter) attachment(a *mapi.Attachment, depth int) (written, error) 
 	w.add(f, int32Field(pidAttachMethod, method))
 	w.add(f, int32Field(pidRenderingPos, -1))
 
-	// The attachment's size is that of its values, an embedded message whole.
-	size := innerSize
+	// The attachment's size is that of its values, this one's four bytes among
+	// them, and an embedded message whole. Outlook's repair tool reports any
+	// other figure.
+	size := innerSize + 4
 	for _, v := range f.list {
 		if v.id != pidAttachSize && v.value != nil {
 			n, err := v.value.Size()

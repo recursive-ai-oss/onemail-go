@@ -99,7 +99,13 @@ func (e *eventImport) definition(z *calendar.Zone, first, last int) *mapi.TimeZo
 	// The structure holds years from 1601 in 16 bits.
 	first = max(min(first, 30_000), 1601)
 	last = max(min(last, first+200), first)
+	// The key name is the Windows name of the zone (MS-OXOCAL section
+	// 2.2.1.41): Outlook shows the item in its own zone when it does not know
+	// the name.
 	d := &mapi.TimeZoneDefinition{KeyName: z.ID}
+	if name, ok := calendar.WindowsZone(z.ID); ok {
+		d.KeyName = name
+	}
 	for year := first; year <= last; year++ {
 		r, ok := e.rule(z, year)
 		if !ok {

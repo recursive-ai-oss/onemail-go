@@ -31,7 +31,8 @@ const (
 	// (section 2.1.1.1).
 	storeUnicodeOK = 0x00040000
 	// messageUnsent is MSGFLAG_UNSENT of PidTagMessageFlags.
-	messageUnsent = 0x00000008
+	messageUnsent        = 0x00000008
+	messageHasAttachment = 0x00000010
 
 	// Named properties have the IDs from 0x8000 to 0xFFFE.
 	maxNamed = 0x7FFF

@@ -49,8 +49,9 @@ authorization of the copyright holder.
 
 ## CLDR Windows time zone names
 
-`calendar/windows.go` is generated from `common/supplemental/windowsZones.xml` of
-Unicode CLDR release 47, under the Unicode License v3.
+`calendar/windows.go` is generated from `common/supplemental/windowsZones.xml` and
+`common/bcp47/timezone.xml` of Unicode CLDR release 47, under the Unicode License
+v3.
 
 ```
 UNICODE LICENSE V3
