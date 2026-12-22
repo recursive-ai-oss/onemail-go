@@ -171,3 +171,33 @@ func FuzzParseRule(f *testing.F) {
 		}
 	})
 }
+
+func TestFormDefects(t *testing.T) {
+	const ns = `<icalendar xmlns="urn:ietf:params:xml:ns:icalendar-2.0" xmlns:o="urn:other"><vcalendar><components><vevent><properties>`
+	const end = `</properties></vevent></components></vcalendar></icalendar>`
+	for _, c := range []struct {
+		form, input, want string
+	}{
+		{"xml", ns + `<summary><text>s</text><o:y/></summary>` + end, "foreign-content"},
+		{"xml", ns + `<summary o:a="1"><text>s</text></summary>` + end, "foreign-content"},
+		{"xml", ns + `<x-a><integer>1</integer><text>b</text></x-a>` + end, "mixed-value-types"},
+		{"xml", ns + `<summary xml:lang="en"><text>s</text></summary>` + end, ""},
+		{"json", `["vevent", [["dtstart", {}, "date-time", 5]], []]`, "value-shape"},
+		{"json", `["vevent", [["priority", {}, "integer", "5"]], []]`, "value-shape"},
+		{"json", `["vevent", [["x-a", {}, "unknown", "a\nb"]], []]`, "line-break-escaped"},
+		{"json", `["vevent", [["summary", {}, "text", "a\nb"], ["geo", {}, "float", [1.5, -2]]], []]`, ""},
+	} {
+		read := FromJSON
+		if c.form == "xml" {
+			read = FromXML
+		}
+		d, err := read([]byte(c.input))
+		var got []string
+		for _, x := range d.Defects() {
+			got = append(got, string(x.Code))
+		}
+		if err != nil || strings.Join(got, " ") != c.want {
+			t.Errorf("%s: %v, %v, want %q", c.input, got, err, c.want)
+		}
+	}
+}
