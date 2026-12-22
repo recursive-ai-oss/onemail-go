@@ -16,4 +16,7 @@
 !/item/
 !/eml/
 !/dbx/
+!/mbox/
+!/maildir/
+!/emlx/
 !/charset/
