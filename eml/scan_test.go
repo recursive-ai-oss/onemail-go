@@ -11,6 +11,7 @@ import (
 
 // shapes are inputs that exercise every turn of the scanner.
 var shapes = []string{
+	"a long line without a colon\r\nA: 1\r\n",
 	"",
 	"\r\n",
 	"A: 1",
@@ -87,6 +88,16 @@ func checkReading(t *testing.T, data []byte, opts ...Option) {
 			first = sortedCopy(events)
 		} else if got := sortedCopy(events); strings.Join(got, "|") != strings.Join(first, "|") {
 			t.Fatalf("step %d: events %q, want %q", step, got, first)
+		}
+	}
+
+	// An attached message reads as the bytes it covers.
+	for e := range m.Root.All() {
+		if inner := e.Embedded(); inner != nil {
+			start, end := inner.Range()
+			if got, err := contentBytes(e.Content()); err != nil || !bytes.Equal(got, data[start:end]) {
+				t.Fatalf("embedded content %q, %v; want %q", got, err, data[start:end])
+			}
 		}
 	}
 

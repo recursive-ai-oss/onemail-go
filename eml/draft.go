@@ -1,6 +1,9 @@
 package eml
 
 import (
+	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"recursiveai.org/go/onemail/item"
@@ -22,7 +25,7 @@ type Draft struct {
 	InReplyTo, References []string
 
 	// Text and HTML are the body. With both, they are written as
-	// multipart/alternative.
+	// multipart/alternative. Their line breaks are written as CRLF.
 	Text, HTML string
 	// Attachments are added in order. Inline ones are grouped with the HTML
 	// body in a multipart/related.
@@ -32,6 +35,10 @@ type Draft struct {
 	// Boundary supplies multipart boundaries, as [WithBoundaries] does; nil
 	// for random ones.
 	Boundary func() string
+	// UTF8Headers writes display names, the subject and file names as raw
+	// UTF-8 (RFC 6532), for a transport with SMTPUTF8, instead of encoding
+	// them.
+	UTF8Headers bool
 }
 
 // Attachment is a file to attach to a [Draft].
@@ -49,10 +56,228 @@ type Attachment struct {
 	Content item.Content
 }
 
+var (
+	errNoAuthor    = errors.New("eml: a message needs a From address")
+	errNoRecipient = errors.New("eml: a message needs a To, Cc or Bcc address")
+)
+
 // Message builds the message. Its output is reproducible when Date, MessageID
 // and Boundary are all set. It reads no attachment content; that happens when
 // the message is written.
 //
+// It needs a From address and at least one recipient. A value that cannot be
+// written safely, such as one holding a line break, gives an error matching
+// [ErrInvalidHeader].
+//
 // A Bcc list is written to the header as a mail client's draft has it. Code
 // that sends the message must remove the field first.
-func (d *Draft) Message() (*Message, error) { return nil, errNotImplemented }
+func (d *Draft) Message() (*Message, error) {
+	if len(d.From) == 0 {
+		return nil, errNoAuthor
+	}
+	if len(d.To)+len(d.Cc)+len(d.Bcc) == 0 {
+		return nil, errNoRecipient
+	}
+	root, err := d.body()
+	if err != nil {
+		return nil, err
+	}
+	header, err := d.header()
+	if err != nil {
+		return nil, err
+	}
+	header.fields = append(header.fields, root.Header.fields...)
+	header.changed = true
+	root.Header = header
+	return NewMessage(root), nil
+}
+
+func (d *Draft) header() (Header, error) {
+	var h Header
+	date := d.Date
+	if date.IsZero() {
+		date = time.Now()
+	}
+	if err := h.SetDate("Date", date); err != nil {
+		return h, err
+	}
+	var sender []Address
+	if d.Sender != nil {
+		sender = []Address{*d.Sender}
+	}
+	for _, a := range []struct {
+		name string
+		list []Address
+	}{{"From", d.From}, {"Sender", sender}, {"Reply-To", d.ReplyTo}, {"To", d.To}, {"Cc", d.Cc}, {"Bcc", d.Bcc}} {
+		if len(a.list) == 0 {
+			continue
+		}
+		f, err := addressField(a.name, a.list, d.UTF8Headers, "\r\n")
+		if err != nil {
+			return h, err
+		}
+		h.fields = append(h.fields, f)
+	}
+	id := d.MessageID
+	if id == "" {
+		id = newMessageID(d.From[0])
+	}
+	for _, ids := range []struct {
+		name string
+		list []string
+	}{{"Message-ID", []string{id}}, {"In-Reply-To", d.InReplyTo}, {"References", d.References}} {
+		if len(ids.list) == 0 {
+			continue
+		}
+		for _, id := range ids.list {
+			if id == "" || strings.ContainsAny(id, " \t\r\n<>\x00") {
+				return h, fmt.Errorf("%w: message identifier %q", ErrInvalidHeader, id)
+			}
+		}
+		if err := h.Add(ids.name, "<"+strings.Join(ids.list, "> <")+">"); err != nil {
+			return h, err
+		}
+	}
+	if d.Subject != "" {
+		if !safeValue(d.Subject) {
+			return h, fmt.Errorf("%w: subject", ErrInvalidHeader)
+		}
+		subject := d.Subject
+		if !d.UTF8Headers {
+			subject = encodeText(subject, "Subject")
+		}
+		f, err := buildField("Subject", subject, "\r\n", foldWidth)
+		if err != nil {
+			return h, err
+		}
+		h.fields = append(h.fields, f)
+	}
+	if err := h.Add("MIME-Version", "1.0"); err != nil {
+		return h, err
+	}
+	h.fields = append(h.fields, d.Header.fields...)
+	return h, nil
+}
+
+func newMessageID(from Address) string {
+	domain := "localhost"
+	addr := from.Addr
+	if from.Group && len(from.Members) > 0 {
+		addr = from.Members[0].Addr
+	}
+	if i := strings.LastIndexByte(addr, '@'); i >= 0 && i+1 < len(addr) {
+		if d := addr[i+1:]; !strings.ContainsAny(d, " \t\r\n<>\x00") {
+			domain = d
+		}
+	}
+	return strings.TrimPrefix(randomBoundary(), "=_") + "@" + domain
+}
+
+// body builds the entities: mixed(related(alternative(text, html), inline),
+// attached), leaving out every level that would hold one thing.
+func (d *Draft) body() (*Entity, error) {
+	var inline, attached []*Entity
+	for _, a := range d.Attachments {
+		in := a.Inline && d.HTML != ""
+		part, err := d.attachment(a)
+		if err != nil {
+			return nil, err
+		}
+		if in {
+			inline = append(inline, part)
+		} else {
+			attached = append(attached, part)
+		}
+	}
+	var bodies []*Entity
+	for _, b := range []struct{ text, subtype string }{{d.Text, "plain"}, {d.HTML, "html"}} {
+		if b.text == "" && (b.subtype == "html" || d.HTML != "") {
+			continue
+		}
+		part, err := textPart(b.text, b.subtype)
+		if err != nil {
+			return nil, err
+		}
+		bodies = append(bodies, part)
+	}
+	// The related group goes around the HTML, the last of the bodies.
+	if len(inline) > 0 {
+		related, err := d.multipart("related", append([]*Entity{bodies[len(bodies)-1]}, inline...))
+		if err != nil {
+			return nil, err
+		}
+		bodies[len(bodies)-1] = related
+	}
+	root := bodies[0]
+	if len(bodies) > 1 {
+		var err error
+		if root, err = d.multipart("alternative", bodies); err != nil {
+			return nil, err
+		}
+	}
+	if len(attached) > 0 {
+		return d.multipart("mixed", append([]*Entity{root}, attached...))
+	}
+	return root, nil
+}
+
+func (d *Draft) multipart(subtype string, parts []*Entity) (*Entity, error) {
+	e, err := NewMultipart(subtype, parts...)
+	if err != nil || d.Boundary == nil {
+		return e, err
+	}
+	if err := e.SetBoundary(d.Boundary()); err != nil {
+		return nil, err
+	}
+	e.chooser = d.Boundary
+	return e, nil
+}
+
+func textPart(text, subtype string) (*Entity, error) {
+	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\n", "\r\n")
+	charset := "us-ascii"
+	for i := 0; i < len(text); i++ {
+		if text[i] >= 0x80 {
+			charset = "utf-8"
+			break
+		}
+	}
+	return NewPart("text/"+subtype+"; charset="+charset, item.Bytes([]byte(text)))
+}
+
+func (d *Draft) attachment(a Attachment) (*Entity, error) {
+	contentType := a.ContentType
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	part, err := NewPart(contentType, a.Content)
+	if err != nil {
+		return nil, err
+	}
+	disposition := "attachment"
+	if a.Inline {
+		disposition = "inline"
+	}
+	var params Params
+	if a.Name != "" {
+		params = Params{{Name: "filename", Value: a.Name}}
+	}
+	var value string
+	if d.UTF8Headers && safeValue(a.Name) && !strings.Contains(a.Name, "=?") && len(a.Name) < maxLine/2 && a.Name != "" {
+		value = string(appendQuoted([]byte(disposition+"; filename="), a.Name))
+	} else if value, err = FormatParameters(disposition, params); err != nil {
+		return nil, err
+	}
+	if err := part.Header.Set("Content-Disposition", value); err != nil {
+		return nil, err
+	}
+	if a.ContentID != "" {
+		if strings.ContainsAny(a.ContentID, " \t<>") {
+			return nil, fmt.Errorf("%w: content identifier %q", ErrInvalidHeader, a.ContentID)
+		}
+		if err := part.Header.Set("Content-ID", "<"+a.ContentID+">"); err != nil {
+			return nil, err
+		}
+	}
+	return part, nil
+}

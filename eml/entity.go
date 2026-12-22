@@ -57,29 +57,26 @@ type Entity struct {
 	// digest marks a part of a multipart/digest.
 	digest bool
 
-	envelope, separator, body, preamble, closing, epilogue span
+	envelope, separator, body, preamble, epilogue span
 	// delims holds the delimiter line in front of each part.
-	delims   []span
+	delims   []delimLine
+	closing  delimLine
 	boundary string
 	defects  []item.Defect
-}
 
-// NewPart returns a leaf with the given Content-Type value and decoded content.
-// The transfer encoding is chosen when the content is written: 7bit for short
-// ASCII lines of text, quoted-printable for other text, base64 otherwise. The
-// content is read then, not before.
-func NewPart(contentType string, content item.Content) (*Entity, error) {
-	return nil, errNotImplemented
+	// What was set since the entity was read or built: decoded content with
+	// the encoding to write it in ("" until chosen), a body already encoded,
+	// and the text around the delimiters.
+	content, raw             item.Content
+	encoding                 TransferEncoding
+	newPreamble, newEpilogue item.Content
+	changed                  bool
+	// fresh marks an entity put into a tree after it was made.
+	fresh bool
+	// chooser gives another boundary when content holds this one; nil when
+	// the boundary must stay.
+	chooser func() string
 }
-
-// NewMultipart returns a multipart/subtype entity holding parts, with a
-// boundary that is chosen at random.
-func NewMultipart(subtype string, parts ...*Entity) (*Entity, error) {
-	return nil, errNotImplemented
-}
-
-// NewMessagePart returns a message/rfc822 entity holding m.
-func NewMessagePart(m *Message) (*Entity, error) { return nil, errNotImplemented }
 
 // Kind returns the entity's structure.
 func (e *Entity) Kind() EntityKind { return e.kind }
@@ -181,13 +178,46 @@ func (e *Entity) ContentID() string {
 	return ""
 }
 
+// MIMEVersion returns the version the MIME-Version field states, such as "1.0",
+// comments removed (RFC 2045 section 4), or "" when it states none.
+func (e *Entity) MIMEVersion() string {
+	f, ok := e.Header.Lookup("MIME-Version")
+	if !ok {
+		return ""
+	}
+	var v []byte
+	for raw := f.Raw(); len(raw) > 0; {
+		switch c := raw[0]; {
+		case c == '(':
+			raw = raw[skipComment(raw, 0):]
+			continue
+		case !isSpace(c):
+			v = append(v, c)
+		}
+		raw = raw[1:]
+	}
+	major, minor, ok := strings.Cut(string(v), ".")
+	if _, a := digits(major); !ok || !a {
+		return ""
+	}
+	if _, b := digits(minor); !b {
+		return ""
+	}
+	return string(v)
+}
+
 // Body returns a leaf's body as transported, still encoded; nil for other
 // kinds.
 func (e *Entity) Body() item.Content {
-	if e.kind != KindLeaf {
+	switch {
+	case e.kind != KindLeaf:
 		return nil
+	case e.raw != nil:
+		return e.raw
+	case e.content != nil:
+		return &lazyBody{e: e}
 	}
-	return e.content(e.body)
+	return e.ranged(e.body)
 }
 
 // Content returns a leaf's body with its transfer encoding removed, or the
@@ -196,7 +226,10 @@ func (e *Entity) Body() item.Content {
 func (e *Entity) Content() item.Content {
 	switch e.kind {
 	case KindLeaf:
-		raw := e.content(e.body)
+		if e.content != nil {
+			return e.content
+		}
+		raw := e.Body()
 		switch enc := e.TransferEncoding(); enc {
 		case EncodingBase64, EncodingQuotedPrintable, EncodingUUEncode:
 			return &decodedContent{raw: raw, encoding: enc, size: -1}
@@ -262,31 +295,15 @@ func (e *Entity) textBody() (*item.Body, error) {
 		}}, nil
 }
 
-// SetContent replaces a leaf's content with decoded bytes and sets its
-// Content-Transfer-Encoding to match: enc, or one chosen as for [NewPart] when
-// enc is empty. The content is read when the message is written. It returns an
-// error if e is not a leaf.
-func (e *Entity) SetContent(content item.Content, enc TransferEncoding) error {
-	return errNotImplemented
-}
-
 // Parts returns a multipart's parts, nil for other kinds. The slice must not be
 // modified; use InsertPart and RemovePart.
 func (e *Entity) Parts() []*Entity { return e.parts }
-
-// InsertPart puts part before the i-th part, or at the end when i is the number
-// of parts, adding a boundary line and leaving the others as they are. It
-// returns an error if e is not a multipart or i is out of range.
-func (e *Entity) InsertPart(i int, part *Entity) error { return errNotImplemented }
-
-// RemovePart removes the i-th part and the boundary line before it.
-func (e *Entity) RemovePart(i int) error { return errNotImplemented }
 
 // Boundary returns the boundary a multipart is split by, or "".
 func (e *Entity) Boundary() string { return e.boundary }
 
 // Closed reports whether a multipart ends with its closing boundary line.
-func (e *Entity) Closed() bool { return e.closing.n > 0 }
+func (e *Entity) Closed() bool { return e.closing.n > 0 || e.closing.generated }
 
 // Preamble returns the bytes of a multipart before its first boundary line,
 // nil for other kinds.
@@ -294,7 +311,10 @@ func (e *Entity) Preamble() item.Content {
 	if e.kind != KindMultipart {
 		return nil
 	}
-	return e.content(e.preamble)
+	if e.newPreamble != nil {
+		return e.newPreamble
+	}
+	return e.ranged(e.preamble)
 }
 
 // Epilogue returns the bytes of a multipart after its closing boundary line,
@@ -303,7 +323,10 @@ func (e *Entity) Epilogue() item.Content {
 	if e.kind != KindMultipart {
 		return nil
 	}
-	return e.content(e.epilogue)
+	if e.newEpilogue != nil {
+		return e.newEpilogue
+	}
+	return e.ranged(e.epilogue)
 }
 
 // Embedded returns the message entity inside a KindMessage entity, else nil.

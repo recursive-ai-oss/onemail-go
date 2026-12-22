@@ -75,8 +75,3 @@ func (d *Decoder) Read(p []byte) (int, error) {
 // Defects returns the repairs made in what has been read so far, one for each
 // kind, with the offset in the encoded input where it first happened.
 func (d *Decoder) Defects() []item.Defect { return d.state.f }
-
-// NewEncoder returns a writer that applies a transfer encoding to what is
-// written to it. Close must be called to write the end; it does not close w.
-// Line breaks in text written through quoted-printable are written as CRLF.
-func NewEncoder(w io.Writer, e TransferEncoding) io.WriteCloser { return nil }

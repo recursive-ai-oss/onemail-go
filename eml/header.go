@@ -5,7 +5,6 @@ import (
 	"errors"
 	"iter"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"recursiveai.org/go/onemail/item"
@@ -23,12 +22,6 @@ type Field struct {
 	line       []byte
 	colon      int
 	start, end int64
-}
-
-// NewField builds a field from text, encoding and folding it as [Header.Set]
-// does, with CRLF line endings.
-func NewField(name, value string) (Field, error) {
-	return Field{}, errNotImplemented
 }
 
 // Name returns the name as written, without surrounding white space. Compare it
@@ -126,6 +119,9 @@ func (f Field) Range() (start, end int64) { return f.start, f.end }
 // none.
 type Header struct {
 	fields []Field
+	// eol is the line ending new fields take; changed is set by edits.
+	eol     string
+	changed bool
 }
 
 // Len returns the number of fields.
@@ -163,33 +159,6 @@ func (h *Header) Get(name string) string {
 	}
 	return ""
 }
-
-// Set gives the field a new value: the first field of that name is replaced
-// where it stands and any others are removed; with none, one is appended.
-//
-// The value is text, not wire form. Free-text fields (Subject, Comments,
-// Keywords, Content-Description and names this package does not know) get
-// encoded words where they are needed. Fields with a syntax of their own
-// (addresses, identifiers, dates, Content-*) are written as given, non-ASCII
-// as UTF-8 (RFC 6532); SetAddresses, SetDate and [FormatParameters] build
-// those safely. Long values are folded at white space.
-//
-// It returns [ErrInvalidHeader] and changes nothing when the name or value
-// cannot be written.
-func (h *Header) Set(name, value string) error { return errNotImplemented }
-
-// Add appends a field, written as Set writes it, keeping any of the same name.
-func (h *Header) Add(name, value string) error { return errNotImplemented }
-
-// SetAddresses sets an address field such as To. Display names are quoted or
-// encoded as needed. With no addresses the field is removed.
-func (h *Header) SetAddresses(name string, list ...Address) error { return errNotImplemented }
-
-// SetDate sets a date field, written as [FormatDate] writes it.
-func (h *Header) SetDate(name string, t time.Time) error { return errNotImplemented }
-
-// Del removes every field with the name, ignoring ASCII case.
-func (h *Header) Del(name string) {}
 
 var addressFields = []string{"from", "sender", "reply-to", "to", "cc", "bcc",
 	"resent-from", "resent-sender", "resent-to", "resent-cc", "resent-bcc"}

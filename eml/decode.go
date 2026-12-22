@@ -110,6 +110,11 @@ func (s *transferState) quotedPrintable(out, in []byte, atEOF bool) ([]byte, int
 			continue
 		}
 		switch {
+		// Half an escape at the very end.
+		case len(in)-i == 2 && hexDigit(in[i+1]) >= 0:
+			s.f.add(DefectTruncatedQuotedPrintableEscape, s.base+i)
+			out = append(out, in[i:]...)
+			i = len(in)
 		case j < len(in) && in[j] == '\n':
 			i = j + 1
 		case j+1 < len(in) && in[j] == '\r' && in[j+1] == '\n':
