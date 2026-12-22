@@ -83,6 +83,12 @@ func (f Field) IDs() []string {
 // Content-Type and Content-Disposition, free text otherwise).
 func (f Field) Defects() []item.Defect {
 	d := f.byteDefects()
+	f.valueDefects(&d)
+	return d
+}
+
+// valueDefects adds what was repaired in reading the value.
+func (f Field) valueDefects(d *found) {
 	at := int(f.start) + f.colon + 1
 	if f.start < 0 {
 		at = f.colon + 1
@@ -103,7 +109,6 @@ func (f Field) Defects() []item.Defect {
 		list = text
 	}
 	d.merge(list, at)
-	return d
 }
 
 // Range returns the field's byte range in the input, line ending included. Both
@@ -142,10 +147,22 @@ func (h *Header) All() iter.Seq[Field] {
 
 // Lookup returns the first field with the name, ignoring ASCII case. Where
 // mail software disagrees about duplicates, this package reads the first.
-func (h *Header) Lookup(name string) (Field, bool) { return Field{}, false }
+func (h *Header) Lookup(name string) (Field, bool) {
+	for _, f := range h.fields {
+		if isName(f.name(), name) {
+			return f, true
+		}
+	}
+	return Field{}, false
+}
 
 // Get returns the decoded text of the first field with the name, or "".
-func (h *Header) Get(name string) string { return "" }
+func (h *Header) Get(name string) string {
+	if f, ok := h.Lookup(name); ok {
+		return f.Text()
+	}
+	return ""
+}
 
 // Set gives the field a new value: the first field of that name is replaced
 // where it stands and any others are removed; with none, one is appended.
@@ -240,7 +257,7 @@ func (f Field) byteDefects() found {
 			if i+1 >= len(f.line) || f.line[i+1] != '\n' {
 				d.add(DefectBareCarriageReturnInHeader, at+i)
 			}
-		case c < 0x20 && c != '\t' && c != '\n':
+		case c < 0x20 && c != '\t' && c != '\n' || c == 0x7F:
 			d.add(DefectControlCharacterInHeader, at+i)
 		case c >= 0x80 && eight < 0:
 			eight = i
