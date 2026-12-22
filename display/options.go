@@ -1,6 +1,10 @@
 package display
 
-import "recursiveai.org/go/onemail/item"
+import (
+	"strings"
+
+	"recursiveai.org/go/onemail/item"
+)
 
 // Limits bounds the work on one input. A zero field keeps the default and a
 // negative one removes the limit.
@@ -59,6 +63,7 @@ type options struct {
 	policy      func(Request) Decision
 	resolve     func(Reference) (string, bool)
 	webOnly     bool
+	schemes     map[string]bool
 	sameWindow  bool
 
 	// Message view only.
@@ -108,10 +113,26 @@ func WithResolver(f func(Reference) (string, bool)) Option {
 
 // WebURLsOnly limits the URLs that a policy, resolver or attachment function
 // may return to http, https, mailto, tel and base64 raster data URLs. By
-// default relative URLs and schemes of the host application are accepted too;
-// script, data (other than images), file, blob and system handler schemes
-// never are.
+// default relative URLs and fragments are accepted too, and application schemes
+// only when [AllowSchemes] names them. WebURLsOnly refuses all three.
 func WebURLsOnly() Option { return func(o *options) { o.webOnly = true } }
+
+// AllowSchemes lets a policy, resolver or attachment function return URLs of
+// the named application schemes, such as "myapp" for "myapp:attachment/1"; by
+// default none is accepted. Names are compared without case and may end in ":".
+// Script, data, file, blob and system handler schemes stay refused when named,
+// and [WebURLsOnly] overrides this option. Links and references written in the
+// message itself are not affected.
+func AllowSchemes(names ...string) Option {
+	return func(o *options) {
+		if o.schemes == nil {
+			o.schemes = map[string]bool{}
+		}
+		for _, n := range names {
+			o.schemes[asciiLower(strings.TrimSuffix(n, ":"))] = true
+		}
+	}
+}
 
 // LinksInSameWindow leaves out target="_blank", which links carry by default.
 func LinksInSameWindow() Option { return func(o *options) { o.sameWindow = true } }
