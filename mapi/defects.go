@@ -119,7 +119,7 @@ func (o *Object) defects(out []item.Defect) []item.Defect {
 			add(DefectAmbiguousDuplicateProperty)
 		}
 		seen[id] = true
-		narrow = narrow || p.Type().Element() == TypeString8
+		narrow = narrow || p.Type().Element() == TypeString8 && !asciiValues(p)
 	}
 	if narrow {
 		n, source := o.statedCodePage()
@@ -131,4 +131,16 @@ func (o *Object) defects(out []item.Defect) []item.Defect {
 		}
 	}
 	return out
+}
+
+// asciiValues reports that every value of a property read into memory is ASCII,
+// which reads the same in any code page a store states.
+func asciiValues(p Property) bool {
+	for i := range p.Count() {
+		b, ok := p.memory(i)
+		if !ok || slices.ContainsFunc(b, func(c byte) bool { return c >= 0x80 }) {
+			return false
+		}
+	}
+	return true
 }

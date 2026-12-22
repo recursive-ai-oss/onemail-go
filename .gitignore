@@ -26,6 +26,10 @@
 !/dkim/
 !/rtf/
 !/pst/
+!/imap/
 !/mapi/
 !/crypto/
 !/tnef/
+!/display/
+!/sasl/
+!/smtp/
