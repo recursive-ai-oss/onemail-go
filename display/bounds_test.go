@@ -111,7 +111,7 @@ func TestAddressesShowDisguisingCharacters(t *testing.T) {
 	check("Text", Text(`<a href="`+href+`">bank.test</a>`).Text, "bank.test <https://"+encoded+"@x.test/p>")
 	check("Text footnote", Text(`<a href="`+href+`">bank.test</a>`, Links(LinkFootnotes)).Text, "[1] https://"+encoded)
 	check("Text, other scheme", Text(`<a href="ftp://a/`+hiding+`txt.exe">f</a>`).Text, "<ftp://a/"+encoded+"txt.exe>")
-	from := FromText("ftp://a/"+hiding+"txt.exe", Fragment())
+	from := FromText("ftp://a/"+hiding+"txt.exe", Fragment()).HTML
 	if !strings.Contains(from, ">ftp://a/"+encoded+"txt.exe</a>") {
 		t.Errorf("FromText: %q", from)
 	}

@@ -38,7 +38,7 @@ func TestText(t *testing.T) {
 }
 
 func TestFromText(t *testing.T) {
-	got := FromText("  a  b\r\n> > q\n\n<x> \x1b http://e.example/(1).", Fragment())
+	got := FromText("  a  b\r\n> > q\n\n<x> \x1b http://e.example/(1).", Fragment()).HTML
 	want := `<p>&nbsp; a &nbsp;b</p><blockquote type="cite"><blockquote type="cite"><p>q</p></blockquote></blockquote>` +
 		`<p>&lt;x&gt; &nbsp;<a href="http://e.example/(1)">http://e.example/(1)</a>.</p>`
 	if got != want {
@@ -66,7 +66,7 @@ func FuzzText(f *testing.F) {
 			return
 		}
 		Text(html, LineWidth(int(width)), Links(LinkFootnotes))
-		out := FromText(text, Fragment())
+		out := FromText(text, Fragment()).HTML
 		doc, err := onehtml.ParseBytes([]byte(out))
 		if err != nil {
 			t.Fatal(err)

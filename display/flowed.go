@@ -64,6 +64,31 @@ func ParseFlowed(text string, delSp bool) []Paragraph {
 	return out
 }
 
+// ParsePlain reads text that is not flowed as paragraphs, one for each line:
+// leading ">" marks, a space after each allowed, are its quote depth.
+func ParsePlain(text string) []Paragraph {
+	var out []Paragraph
+	for l := range lines(text) {
+		d, rest := quoted(l)
+		out = append(out, Paragraph{d, rest})
+	}
+	return out
+}
+
+// quoted counts the quote marks of a line: ">>", "> >" and "> > " are all two
+// levels.
+func quoted(l string) (depth int, rest string) {
+	i := 0
+	for i < len(l) && l[i] == '>' {
+		depth++
+		i++
+		if i < len(l) && l[i] == ' ' {
+			i++
+		}
+	}
+	return depth, l[i:]
+}
+
 // DecodeFlowed returns a format=flowed body as plain text: paragraphs joined,
 // quoted ones marked with "> ". An unquoted paragraph that starts with ">" gets
 // a leading space, so that it does not read as a quotation.
@@ -72,7 +97,10 @@ func DecodeFlowed(text string, delSp bool) string {
 	for _, p := range ParseFlowed(text, delSp) {
 		switch {
 		case p.QuoteDepth > 0:
-			b.WriteString(strings.Repeat(">", p.QuoteDepth) + " ")
+			b.WriteString(strings.Repeat(">", p.QuoteDepth))
+			if p.Text != "" {
+				b.WriteByte(' ')
+			}
 		case strings.HasPrefix(p.Text, ">"):
 			b.WriteByte(' ')
 		}
@@ -83,7 +111,7 @@ func DecodeFlowed(text string, delSp bool) string {
 }
 
 // EncodeFlowed writes paragraphs as a format=flowed body with CRLF line ends,
-// wrapped at width characters (78 when width is 0 or less) as RFC 3676 section
+// wrapped at width characters (78 when width is 0 or less, and at least 20) as RFC 3676 section
 // 4.2 describes. Words longer than a line are split only with delSp, where the
 // reader can join them again. Trailing spaces of a paragraph are dropped,
 // except in the signature separator. At most 32 quote marks are written.
@@ -91,6 +119,7 @@ func EncodeFlowed(paragraphs []Paragraph, width int, delSp bool) string {
 	if width <= 0 {
 		width = 78
 	}
+	width = max(width, 20)
 	var b strings.Builder
 	for _, p := range paragraphs {
 		marks := strings.Repeat(">", max(0, min(p.QuoteDepth, maxQuoteDepth)))

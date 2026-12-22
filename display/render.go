@@ -464,7 +464,7 @@ func (s *sanitizer) plain(body Body) {
 		return !s.stop
 	}
 	if body.Flowed {
-		for _, p := range ParseFlowed(text, body.DelSp) {
+		for _, p := range body.Paragraphs {
 			to(min(p.QuoteDepth, maxQuoteDepth))
 			if !line(p.Text) {
 				break

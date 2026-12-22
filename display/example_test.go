@@ -79,7 +79,7 @@ func ExampleText() {
 }
 
 func ExampleFromText() {
-	fmt.Println(display.FromText("> Lunch?\nYes, see www.example.com.", display.Fragment()))
+	fmt.Println(display.FromText("> Lunch?\nYes, see www.example.com.", display.Fragment()).HTML)
 	// Output: <blockquote type="cite"><p>Lunch?</p></blockquote><p>Yes, see <a href="http://www.example.com">www.example.com</a>.</p>
 }
 

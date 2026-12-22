@@ -1,6 +1,7 @@
 package display
 
 import (
+	"math"
 	"strconv"
 	"strings"
 	"unicode"
@@ -8,6 +9,7 @@ import (
 
 	"recursiveai.org/go/onehtml"
 	"recursiveai.org/go/onehtml/css"
+	"recursiveai.org/go/onemail/item"
 )
 
 // LinkStyle says how [Text] writes the address of a link.
@@ -45,6 +47,9 @@ type textOptions struct {
 	images    ImageStyle
 	maxInput  int
 	maxOutput int
+
+	ignoreSheets                    bool
+	maxNesting, maxCells, maxSpaces int
 }
 
 // TextOption sets how [Text] works.
@@ -70,10 +75,27 @@ func TextLimits(maxInput, maxOutput int) TextOption {
 	return func(o *textOptions) { o.maxInput, o.maxOutput = maxInput, maxOutput }
 }
 
+// IgnoreStyleSheets leaves the document's style sheets unread, so that only the
+// hidden attribute and style attributes hide an element.
+func IgnoreStyleSheets() TextOption { return func(o *textOptions) { o.ignoreSheets = true } }
+
+// MaxNesting sets how many levels of quotation, and of list indent, add a
+// prefix; deeper ones add none. Zero keeps the default of 32 and a negative
+// value removes the limit.
+func MaxNesting(n int) TextOption { return func(o *textOptions) { o.maxNesting = n } }
+
+// MaxTableCells sets the most table cells written; later ones are left out.
+// Zero keeps the default of 100,000 and a negative value removes the limit.
+func MaxTableCells(n int) TextOption { return func(o *textOptions) { o.maxCells = n } }
+
+// MaxWhitespaceRun sets the longest run of spaces and tabs written. Zero keeps
+// the default of 256 and a negative value removes the limit.
+func MaxWhitespaceRun(n int) TextOption { return func(o *textOptions) { o.maxSpaces = n } }
+
 const (
 	maxTextCSS       = 1_000_000 // bytes of different style sheets and attributes read
 	maxTextAttrs     = 64 << 20  // bytes of attributes read, copies included
-	maxTextPrefixes  = 32        // quote and list levels that add a prefix
+	maxTextPrefixes  = 32        // quote and list levels that add a prefix, by default
 	maxTableCells    = 100_000
 	maxWhitespaceRun = 256
 )
@@ -84,13 +106,15 @@ type PlainText struct {
 	Text string
 	// Truncated reports that a limit left content out.
 	Truncated bool
+	// Defects says which limits were reached, each once, without positions.
+	Defects []item.Defect
 }
 
 // Text converts HTML to readable plain text: paragraphs, lists, quotations,
 // tables and links, without what a screen would not show. It reads hidden
 // elements from the hidden attribute, style attributes and the simple rules of
 // the document's style sheets (a type, a class or an ID), not from the whole
-// cascade. It accepts any input; the same input and options give the same text.
+// cascade; white-space is read the same way. It accepts any input; the same input and options give the same text.
 //
 // Work is bounded by bytes as well as by [TextLimits]: at most 1,000,000 bytes
 // of different styles are read, and at most 64 MiB of attributes (or the output
@@ -111,19 +135,32 @@ func Text(html string, opts ...TextOption) PlainText {
 		limits.MaxOutput = 16 << 20
 	}
 	limits = limits.withDefaults()
+	for v, def := range map[*int]int{&o.maxNesting: maxTextPrefixes, &o.maxCells: maxTableCells, &o.maxSpaces: maxWhitespaceRun} {
+		switch {
+		case *v == 0:
+			*v = def
+		case *v < 0:
+			*v = math.MaxInt
+		}
+	}
 	w := &textWriter{o: &o, max: limits.MaxOutput, css: maxTextCSS, attrs: max(maxTextAttrs, limits.MaxOutput),
-		styles: map[string]textStyle{}, classes: map[[2]string]bool{}}
+		styles: map[string]textStyle{}, classes: map[[2]string]textStyle{}}
 	if len(html) > limits.MaxInput {
 		n := limits.MaxInput
 		for n > 0 && !utf8.RuneStart(html[n]) {
 			n--
 		}
-		html, w.truncated = html[:n], true
+		html = html[:n]
+		w.limit(DefectInputTruncated)
 	}
 	doc, cut := parse(strings.ToValidUTF8(html, "\uFFFD"), 256)
-	w.truncated = w.truncated || cut
+	if cut {
+		w.limit(DefectHTMLLimit)
+	}
 	if doc != nil {
-		w.hidden = w.hiddenRules(doc.Root())
+		if !o.ignoreSheets {
+			w.sheet = w.sheetRules(doc.Root())
+		}
 		w.walk(doc.Root())
 		if len(w.notes) > 0 {
 			w.lineBreak(2)
@@ -144,9 +181,10 @@ func Text(html string, opts ...TextOption) PlainText {
 		for n > 0 && !utf8.RuneStart(out[n]) {
 			n--
 		}
-		out, w.truncated = strings.Clone(strings.TrimRight(out[:n], "\n ")), true
+		out = strings.Clone(strings.TrimRight(out[:n], "\n "))
+		w.limit(DefectOutputTruncated)
 	}
-	return PlainText{out, w.truncated}
+	return PlainText{out, w.truncated, w.defects}
 }
 
 // textWriter lays out text: line breaks and spaces are kept pending until there
@@ -156,6 +194,7 @@ type textWriter struct {
 	out       strings.Builder
 	max       int
 	truncated bool
+	defects   []item.Defect
 
 	line   strings.Builder // the current line without its prefix
 	prefix string          // its prefix
@@ -173,14 +212,14 @@ type textWriter struct {
 	link    *strings.Builder // the text of the link being written
 	notes   []string
 	cells   int
-	hidden  map[string]bool
+	sheet   map[string]textStyle
 	rowUsed bool
 
 	// What is left of the byte budgets, and what has been worked out once for
 	// attribute values that the parser may have copied to many elements.
 	css, attrs int
 	styles     map[string]textStyle
-	classes    map[[2]string]bool // element name and class: hidden
+	classes    map[[2]string]textStyle // by element name and class attribute
 }
 
 type textStyle struct {
@@ -188,9 +227,18 @@ type textStyle struct {
 	whiteSpace string
 }
 
+// limit records that content was left out.
+func (w *textWriter) limit(code item.Code) {
+	w.truncated = true
+	addDefect(&w.defects, code)
+}
+
 func (w *textWriter) prefixNow(marker string) string {
-	p := strings.Repeat("> ", min(w.quotes, maxTextPrefixes))
-	n := min(len(w.indents), maxTextPrefixes)
+	if w.quotes > w.o.maxNesting || len(w.indents) > w.o.maxNesting {
+		addDefect(&w.defects, DefectNestingTooDeep)
+	}
+	p := strings.Repeat("> ", min(w.quotes, w.o.maxNesting))
+	n := min(len(w.indents), w.o.maxNesting)
 	for i, s := range w.indents[:n] {
 		if marker != "" && i == n-1 {
 			s = marker
@@ -218,7 +266,8 @@ func (w *textWriter) finishLine() {
 			}
 			// A prefix wider than the line puts every word on its own.
 			if w.out.Len() >= w.max {
-				w.truncated, w.open = true, false
+				w.open = false
+				w.limit(DefectOutputTruncated)
 				return
 			}
 			w.out.WriteString(strings.TrimRight(prefix+text[:cut], " ") + "\n")
@@ -232,7 +281,7 @@ func (w *textWriter) finishLine() {
 // start makes the line ready for text.
 func (w *textWriter) start() bool {
 	if w.out.Len()+w.line.Len() >= w.max {
-		w.truncated = true
+		w.limit(DefectOutputTruncated)
 		return false
 	}
 	if !w.open || w.breaks > 0 {
@@ -303,7 +352,7 @@ func (w *textWriter) text(s string, keepLines, keepSpaces bool) {
 			}
 			first = false
 			if l = strings.Map(clean, l); l != "" {
-				w.word(boundSpaces(l))
+				w.word(w.boundSpaces(l))
 				w.pre = true
 			}
 		}
@@ -321,7 +370,7 @@ func (w *textWriter) text(s string, keepLines, keepSpaces bool) {
 				word = strings.TrimLeft(word, " ")
 			}
 			if word != "" {
-				w.word(boundSpaces(word))
+				w.word(w.boundSpaces(word))
 			}
 			s = s[i:]
 			continue
@@ -346,15 +395,16 @@ func (w *textWriter) newline() {
 	w.space = false
 }
 
-func boundSpaces(s string) string {
-	if len(s) <= maxWhitespaceRun {
+func (w *textWriter) boundSpaces(s string) string {
+	if len(s) <= w.o.maxSpaces {
 		return s
 	}
 	var b strings.Builder
 	run := 0
 	for _, r := range s {
 		if r == ' ' || r == '\t' {
-			if run++; run > maxWhitespaceRun {
+			if run++; run > w.o.maxSpaces {
+				addDefect(&w.defects, DefectWhitespaceBounded)
 				continue
 			}
 		} else {
@@ -417,7 +467,7 @@ func (w *textWriter) styleOf(style string) textStyle {
 	}
 	var s textStyle
 	if len(style) > w.css {
-		w.truncated = true
+		w.limit(DefectHTMLLimit)
 	} else {
 		w.css -= len(style)
 		s.hidden, s.whiteSpace = hiddenDeclarations(style)
@@ -426,10 +476,33 @@ func (w *textWriter) styleOf(style string) textStyle {
 	return s
 }
 
-// hiddenRules collects the selectors of one type, class or ID that style sheets
-// hide.
-func (w *textWriter) hiddenRules(root onehtml.Node) map[string]bool {
-	hidden := map[string]bool{}
+// sheetRules collects what style sheets say about hiding and white space for
+// selectors of one type, class or ID, those inside "@media screen" included.
+func (w *textWriter) sheetRules(root onehtml.Node) map[string]textStyle {
+	rules := map[string]textStyle{}
+	add := func(rule css.Node) {
+		if rule.Kind() != css.NodeQualifiedRule {
+			return
+		}
+		var read textStyle
+		for d := range rule.Children() {
+			if d.Kind() == css.NodeDeclaration {
+				h, ws := hiddenDeclarations(d.Raw())
+				read.merge(textStyle{h, ws})
+			}
+		}
+		if read == (textStyle{}) {
+			return
+		}
+		for _, p := range rule.Prelude().Split() {
+			if p = p.Trim(); p.Len() <= 3 {
+				key := p.String()
+				s := rules[key]
+				s.merge(read)
+				rules[key] = s
+			}
+		}
+	}
 	for n := range root.Descendants() {
 		if n.Kind() != onehtml.ElementNode || n.Name() != "style" {
 			continue
@@ -439,7 +512,7 @@ func (w *textWriter) hiddenRules(root onehtml.Node) map[string]bool {
 			continue
 		}
 		if len(text) > w.css {
-			w.truncated = true
+			w.limit(DefectHTMLLimit)
 			continue
 		}
 		w.css -= len(text)
@@ -448,57 +521,65 @@ func (w *textWriter) hiddenRules(root onehtml.Node) map[string]bool {
 			continue
 		}
 		for rule := range tree.Nodes() {
-			if rule.Kind() != css.NodeQualifiedRule {
+			if rule.Kind() == css.NodeAtRule && asciiLower(rule.Name()) == "media" && forScreen(rule.Prelude().String()) {
+				for inner := range rule.Children() {
+					add(inner)
+				}
 				continue
 			}
-			hides := false
-			for d := range rule.Children() {
-				if d.Kind() == css.NodeDeclaration {
-					h, _ := hiddenDeclarations(d.Raw())
-					hides = hides || h
-				}
-			}
-			if !hides {
-				continue
-			}
-			for _, p := range rule.Prelude().Split() {
-				if p = p.Trim(); p.Len() <= 3 {
-					hidden[p.String()] = true
-				}
-			}
+			add(rule)
 		}
 	}
-	return hidden
+	return rules
 }
 
-func (w *textWriter) isHidden(n onehtml.Node, name string) bool {
-	if len(w.hidden) == 0 {
-		return false
-	}
-	if w.hidden[name] {
-		return true
-	}
-	if id := n.ID(); id != "" && (w.hidden["#"+id] || w.hidden[name+"#"+id]) {
-		return true
-	}
-	class, ok := n.Get("class")
-	if !ok {
-		return false
-	}
-	key := [2]string{name, class}
-	if hidden, ok := w.classes[key]; ok {
-		return hidden
-	}
-	hidden := false
-	i := 0
-	for c := range strings.FieldsSeq(class) {
-		if i++; i > 32 || hidden {
-			break
+// forScreen reports whether a media query list applies to any screen. Queries
+// with conditions are not evaluated, as there is no screen to measure.
+func forScreen(queries string) bool {
+	for q := range strings.SplitSeq(asciiLower(queries), ",") {
+		switch strings.TrimPrefix(strings.TrimSpace(q), "only ") {
+		case "screen", "all":
+			return true
 		}
-		hidden = w.hidden["."+c] || w.hidden[name+"."+c]
 	}
-	w.classes[key] = hidden
-	return hidden
+	return false
+}
+
+// merge adds what a later or more specific rule says.
+func (s *textStyle) merge(t textStyle) {
+	s.hidden = s.hidden || t.hidden
+	if t.whiteSpace != "" {
+		s.whiteSpace = t.whiteSpace
+	}
+}
+
+// sheetStyle returns what the style sheets say about an element.
+func (w *textWriter) sheetStyle(n onehtml.Node, name string) textStyle {
+	if len(w.sheet) == 0 {
+		return textStyle{}
+	}
+	s := w.sheet[name]
+	if class, ok := n.Get("class"); ok {
+		key := [2]string{name, class}
+		found, ok := w.classes[key]
+		if !ok {
+			i := 0
+			for c := range strings.FieldsSeq(class) {
+				if i++; i > 32 {
+					break
+				}
+				found.merge(w.sheet["."+c])
+				found.merge(w.sheet[name+"."+c])
+			}
+			w.classes[key] = found
+		}
+		s.merge(found)
+	}
+	if id := n.ID(); id != "" {
+		s.merge(w.sheet["#"+id])
+		s.merge(w.sheet[name+"#"+id])
+	}
+	return s
 }
 
 // read takes an element's attributes from the budget. Each one is charged a
@@ -506,7 +587,7 @@ func (w *textWriter) isHidden(n onehtml.Node, name string) bool {
 func (w *textWriter) read(n onehtml.Node) bool {
 	for a := range n.Attrs() {
 		if w.attrs -= len(a.Name()) + len(a.Value()) + 1; w.attrs < 0 {
-			w.truncated = true
+			w.limit(DefectHTMLLimit)
 			return false
 		}
 	}
@@ -542,7 +623,11 @@ func (w *textWriter) walk(root onehtml.Node) {
 			break
 		}
 		name := n.Name()
-		if textSkipped[name] || n.Has("hidden") || w.isHidden(n, name) {
+		if textSkipped[name] || n.Has("hidden") {
+			continue
+		}
+		sheet := w.sheetStyle(n, name)
+		if sheet.hidden {
 			continue
 		}
 		keepLines, keepSpaces := f.keepLines, f.keepSpaces
@@ -554,12 +639,13 @@ func (w *textWriter) walk(root onehtml.Node) {
 			if read.hidden {
 				continue
 			}
-			switch read.whiteSpace {
-			case "pre", "pre-wrap", "break-spaces":
-				keepLines, keepSpaces = true, true
-			case "pre-line":
-				keepLines, keepSpaces = true, false
-			}
+			sheet.merge(read)
+		}
+		switch sheet.whiteSpace {
+		case "pre", "pre-wrap", "break-spaces":
+			keepLines, keepSpaces = true, true
+		case "pre-line":
+			keepLines, keepSpaces = true, false
 		}
 		var leave []func()
 		block := 0
@@ -615,8 +701,8 @@ func (w *textWriter) walk(root onehtml.Node) {
 			w.rowUsed = false
 			leave = append(leave, func() { w.rowUsed = used })
 		case "td", "th":
-			if w.cells++; w.cells > maxTableCells {
-				w.truncated = true
+			if w.cells++; w.cells > w.o.maxCells {
+				w.limit(DefectTableTooLarge)
 				continue
 			}
 			// A cell that starts its own line needs no separator.
@@ -665,7 +751,7 @@ func (w *textWriter) image(n onehtml.Node) {
 	if w.o.images == ImageBracketed {
 		alt = "[" + alt + "]"
 	}
-	w.word(boundSpaces(alt))
+	w.word(w.boundSpaces(alt))
 }
 
 // anchor starts a link and returns what writes its address after the text.
