@@ -69,6 +69,8 @@ type config struct {
 
 	vcardVersion           contact.Version
 	noPhoto, groupsAsLists bool
+
+	store storeConfig
 }
 
 // WithVCardVersion sets the version of the card [ToVCard] writes:

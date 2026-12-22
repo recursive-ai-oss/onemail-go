@@ -35,7 +35,7 @@ func outlook(it item.Item) (*mapi.Message, bool) {
 //     message or task.
 //
 // Any other format or kind of item gives a [*FormatError], and nothing is
-// written. Stores are not written by this call.
+// written. Stores are converted by [ConvertStore].
 func Convert(w io.Writer, it item.Item, to item.Format) (item.LossReport, error) {
 	m, isOutlook := outlook(it)
 	mime, isMIME := it.(*eml.Message)
@@ -63,7 +63,7 @@ func Convert(w io.Writer, it item.Item, to item.Format) (item.LossReport, error)
 			opts = append(opts, msg.AsTemplate())
 		}
 		findings, err := msg.Write(w, m, opts...)
-		return append(report, losses(findings)...), err
+		return append(report, convert.MessageFileLosses(findings)...), err
 	case to == item.FormatICS && isOutlook:
 		cal, report, err := convert.ToICalendar(m)
 		if err != nil {
@@ -78,23 +78,12 @@ func Convert(w io.Writer, it item.Item, to item.Format) (item.LossReport, error)
 	return nil, &FormatError{to}
 }
 
-// losses puts what writing a message file changed into a loss report.
-func losses(findings []msg.Finding) item.LossReport {
-	var out item.LossReport
-	for _, f := range findings {
-		kind := item.LossDropped
-		switch f.Code {
-		// Nothing of content: an empty string says no more than a missing one.
-		case msg.FindingPropertyAdjusted, msg.FindingStringConverted, msg.FindingEmptyStringDropped:
-			kind = item.LossInternal
-		case msg.FindingDuplicateProperty, msg.FindingStringNotRepresentable, msg.FindingUnsupportedCodePage,
-			msg.FindingFixedValueResized, msg.FindingOddStringLength:
-			kind = item.LossApproximated
-		}
-		out = append(out, item.Loss{Family: item.FamilyMAPI, Name: f.Property, Kind: kind, Code: f.Code,
-			Reason: f.String(), Path: f.Location})
-	}
-	return out
+// ConvertStore converts the store, message file or directory at source into a
+// new destination in the form of the target, as [convert.Store] does: folders
+// are kept where the target has them, nothing already there is overwritten,
+// and what was skipped or not carried is in the report.
+func ConvertStore(ctx context.Context, source, destination string, to convert.Target, opts ...convert.Option) (convert.StoreReport, error) {
+	return convert.Store(ctx, source, destination, to, opts...)
 }
 
 // Send submits a message through the server at address (host:port), as

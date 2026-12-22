@@ -5,6 +5,9 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
+	"recursiveai.org/go/onemail/convert"
 	"strings"
 
 	"recursiveai.org/go/onemail"
@@ -121,3 +124,21 @@ func ExampleSend() {
 
 // credentials is what the server asks for; see the sasl package.
 var credentials sasl.Credentials
+
+func ExampleConvertStore() {
+	dir, err := os.MkdirTemp("", "example")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(dir)
+	source := filepath.Join(dir, "message.eml")
+	if err := os.WriteFile(source, []byte("Subject: Hello\r\n\r\nHi.\r\n"), 0o600); err != nil {
+		panic(err)
+	}
+	report, err := onemail.ConvertStore(context.Background(), source, filepath.Join(dir, "out.pst"), convert.TargetPST)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(report.Written, "written")
+	// Output: 1 written
+}
