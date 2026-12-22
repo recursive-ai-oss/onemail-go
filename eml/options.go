@@ -67,6 +67,7 @@ type config struct {
 	dates       map[item.DateSource]item.Date
 	defects     []item.Defect
 	singleBlock bool
+	unpacker    Unpacker
 }
 
 // WithLimits sets resource limits.
