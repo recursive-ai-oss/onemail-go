@@ -159,7 +159,10 @@ func Cards(it item.Item, opts ...CardOption) ([]Card, error) {
 		var cards []Card
 		// An alternative and an attachment often hold the same calendar.
 		seen := map[string]bool{}
-		for _, p := range parts {
+		for _, p := range parts[:min(len(parts), o.maxCards)] {
+			if len(cards) == o.maxCards {
+				break
+			}
 			c, err := p.Calendar()
 			if err != nil {
 				continue // past a limit of the parser: no card
@@ -414,7 +417,7 @@ func (c *Card) action(m *calendar.Component, attendees []calendar.Attendee, canc
 	case calendar.Add:
 		return "Added to series"
 	case calendar.Refresh:
-		return "Update requested"
+		return "Latest version requested"
 	case calendar.Publish, "":
 		if cancelled {
 			return "Cancelled"

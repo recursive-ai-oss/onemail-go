@@ -50,6 +50,16 @@ var (
 	nthClasses     = set(`nth-child nth-last-child nth-of-type nth-last-of-type`)
 )
 
+// cssIdent and cssString write a name and a string with no "<", which could
+// end the style element.
+func cssIdent(s string) string {
+	return strings.ReplaceAll(css.SerializeIdent(s), `\<`, `\3C `)
+}
+
+func cssString(s string) string {
+	return strings.ReplaceAll(css.SerializeString(s), "<", `\3C `)
+}
+
 func cssOptions() []css.ParseOption {
 	return []css.ParseOption{css.WithMaxInput(-1), css.WithMaxNesting(64)}
 }
@@ -180,7 +190,7 @@ func (s *sanitizer) rule(b []byte, rule css.Node) []byte {
 			case property == "font-family":
 				var n string
 				if n, ok = familyName(values(d.Value())); ok {
-					value, family = css.SerializeString(namePrefix+n), true
+					value, family = cssString(namePrefix+n), true
 				}
 			case faceProperties[property]:
 				value, ok = s.value(values(d.Value()), KindFont, "@font-face", 0)
@@ -336,7 +346,7 @@ func (s *sanitizer) value(vs []css.ComponentValue, kind ResourceKind, where stri
 				spaced = true
 				continue
 			case css.TokenIdent:
-				text = css.SerializeIdent(t.Value)
+				text = cssIdent(t.Value)
 			case css.TokenNumber:
 				text = t.Repr
 			case css.TokenPercentage:
@@ -348,12 +358,12 @@ func (s *sanitizer) value(vs []css.ComponentValue, kind ResourceKind, where stri
 				}
 				text = t.Repr + t.Unit
 			case css.TokenHash:
-				text = "#" + strings.TrimPrefix(css.SerializeIdent("h"+t.Value), "h")
+				text = "#" + strings.TrimPrefix(cssIdent("h"+t.Value), "h")
 			case css.TokenString:
 				if !t.Terminated {
 					return "", false
 				}
-				text = css.SerializeString(t.Value)
+				text = cssString(t.Value)
 			case css.TokenUnicodeRange:
 				if kind != KindFont {
 					return "", false
@@ -373,7 +383,7 @@ func (s *sanitizer) value(vs []css.ComponentValue, kind ResourceKind, where stri
 				if !ok {
 					return "", false
 				}
-				text = "url(" + css.SerializeString(u) + ")"
+				text = "url(" + cssString(u) + ")"
 			default:
 				return "", false
 			}
@@ -397,7 +407,7 @@ func (s *sanitizer) value(vs []css.ComponentValue, kind ResourceKind, where stri
 						return "", false
 					}
 				}
-				text = name + "(" + css.SerializeString(u) + ")"
+				text = name + "(" + cssString(u) + ")"
 			case functions[name] && depth < maxFunctions:
 				inner, ok := s.value(values(v.Children()), kind, where, depth+1)
 				if !ok {
@@ -486,7 +496,7 @@ func (s *sanitizer) familyValue(vs []css.ComponentValue, shorthand bool) (string
 		}
 		var tail string
 		if name, is := familyName(part[from:]); is && s.faces[asciiLower(name)] {
-			tail = css.SerializeString(namePrefix + name)
+			tail = cssString(namePrefix + name)
 		} else if tail, ok = s.value(part[from:], KindFont, "font", 0); !ok {
 			return "", false
 		}
@@ -516,7 +526,7 @@ func mediaQuery(vs []css.ComponentValue) (string, bool) {
 				return false
 			case t.Kind == css.TokenWhitespace:
 			case t.Kind == css.TokenIdent:
-				b = append(b, css.SerializeIdent(t.Value))
+				b = append(b, cssIdent(t.Value))
 			case t.Kind == css.TokenNumber:
 				b = append(b, t.Repr)
 			case t.Kind == css.TokenDimension && onlyBytes(t.Unit, "", 16):
@@ -525,7 +535,7 @@ func mediaQuery(vs []css.ComponentValue) (string, bool) {
 				b = append(b, ":")
 			case t.Kind == css.TokenComma:
 				b = append(b, ",")
-			case t.Kind == css.TokenDelim && (t.Value == "/" || t.Value == "<" || t.Value == ">" || t.Value == "="):
+			case t.Kind == css.TokenDelim && (t.Value == "/" || t.Value == ">" || t.Value == "="):
 				b = append(b, t.Value)
 			default:
 				return false
@@ -536,7 +546,7 @@ func mediaQuery(vs []css.ComponentValue) (string, bool) {
 	if len(vs) > 256 || !write(vs) || len(b) == 0 {
 		return "", false
 	}
-	// A "(" straight after a word would make a function of it.
+	// The spaces keep a "(" after a word from making a function of it.
 	return strings.Join(b, " "), true
 }
 
@@ -649,14 +659,14 @@ func (c *compound) add(vs []css.ComponentValue, inNot bool) (int, bool) {
 				c.root = true
 			}
 		default:
-			c.name = css.SerializeIdent(t.Value)
+			c.name = cssIdent(t.Value)
 		}
 		return 1, true
 	case css.TokenHash:
 		if c.element {
 			return 0, false
 		}
-		c.simple.WriteString("#" + css.SerializeIdent(namePrefix+t.Value))
+		c.simple.WriteString("#" + cssIdent(namePrefix+t.Value))
 		return 1, true
 	case css.TokenDelim:
 		switch {
@@ -664,7 +674,7 @@ func (c *compound) add(vs []css.ComponentValue, inNot bool) (int, bool) {
 			c.name = "*"
 			return 1, true
 		case t.Value == "." && len(vs) > 1 && vs[1].Token().Kind == css.TokenIdent && vs[1].Kind() == css.ValueToken && !c.element:
-			c.simple.WriteString("." + css.SerializeIdent(namePrefix+vs[1].Token().Value))
+			c.simple.WriteString("." + cssIdent(namePrefix+vs[1].Token().Value))
 			return 2, true
 		}
 	case css.TokenColon:
@@ -739,7 +749,7 @@ func attributeSelector(vs []css.ComponentValue) (string, bool) {
 	case "class", "id", "style":
 		return "", false
 	}
-	out := "[" + css.SerializeIdent(ts[0].Value)
+	out := "[" + cssIdent(ts[0].Value)
 	ts = ts[1:]
 	if len(ts) == 0 {
 		return out + "]", true
@@ -752,7 +762,7 @@ func attributeSelector(vs []css.ComponentValue) (string, bool) {
 		ts[1].Kind != css.TokenIdent && ts[1].Kind != css.TokenString {
 		return "", false
 	}
-	out += op + "=" + css.SerializeString(ts[1].Value)
+	out += op + "=" + cssString(ts[1].Value)
 	switch ts = ts[2:]; {
 	case len(ts) == 0:
 	case len(ts) == 1 && ts[0].Kind == css.TokenIdent && (asciiLower(ts[0].Value) == "i" || asciiLower(ts[0].Value) == "s"):

@@ -124,7 +124,7 @@ func rasterData(u string) (string, bool) {
 // files or start programs.
 var deniedSchemes = set(`javascript vbscript livescript file blob filesystem about view-source jar intent res
 	mhtml mk ms-msdt search-ms search shell chrome resource moz-extension chrome-extension ms-help its ms-its
-	hcp ldap ws wss ftp`)
+	hcp ldap ws wss ftp cid`)
 
 // returned checks a URL that a caller's function gave.
 func (s *sanitizer) returned(raw string) (string, bool) {

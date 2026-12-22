@@ -86,14 +86,14 @@ func DecodeFlowed(text string, delSp bool) string {
 // wrapped at width characters (78 when width is 0 or less) as RFC 3676 section
 // 4.2 describes. Words longer than a line are split only with delSp, where the
 // reader can join them again. Trailing spaces of a paragraph are dropped,
-// except in the signature separator.
+// except in the signature separator. At most 32 quote marks are written.
 func EncodeFlowed(paragraphs []Paragraph, width int, delSp bool) string {
 	if width <= 0 {
 		width = 78
 	}
 	var b strings.Builder
 	for _, p := range paragraphs {
-		marks := strings.Repeat(">", max(p.QuoteDepth, 0))
+		marks := strings.Repeat(">", max(0, min(p.QuoteDepth, maxQuoteDepth)))
 		text := p.Text
 		if text != "-- " {
 			text = strings.TrimRight(text, " ")
@@ -109,7 +109,7 @@ func EncodeFlowed(paragraphs []Paragraph, width int, delSp bool) string {
 			}
 			room = max(room, 1)
 			cut := len(text)
-			if text != "-- " && utf8.RuneCountInString(text) > room {
+			if text != "-- " && longer(text, room) {
 				cut = wrapAt(text, room, delSp)
 			}
 			b.WriteString(prefix)
@@ -122,6 +122,20 @@ func EncodeFlowed(paragraphs []Paragraph, width int, delSp bool) string {
 		}
 	}
 	return b.String()
+}
+
+// longer reports whether text has more than n characters, looking no further.
+func longer(text string, n int) bool {
+	if len(text) <= n {
+		return false
+	}
+	for i := range text {
+		if n == 0 {
+			return i < len(text)
+		}
+		n--
+	}
+	return false
 }
 
 // wrapAt returns where to end a line of at most room characters: after a space,

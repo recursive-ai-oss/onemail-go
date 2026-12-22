@@ -139,8 +139,8 @@ func (s *sanitizer) assemble() string {
 	var b []byte
 	b = append(b, "<style>"...)
 	b = append(b, boxRule...)
-	// A "<" could end the style element; in CSS it can be written as an escape.
-	b = append(b, strings.ReplaceAll(string(s.css), "<", `\3C `)...)
+	// The rules hold no "<": see cssString.
+	b = append(b, s.css...)
 	b = append(b, `</style><div class="`+boxClass+`"><div class="`+scopeClass...)
 	for _, a := range s.body {
 		if a.name == "class" {
@@ -408,35 +408,52 @@ func appendAttr(b []byte, name, value string) []byte {
 	return append(b, '"')
 }
 
-// stabilize parses the output and writes it again until it stops changing. A
-// tree that does not survive being serialised and parsed again is what
-// mutation attacks use.
+// stabilize parses the output and writes it again until it stops changing and
+// every part of the message is inside its box, in a page with and without a
+// doctype. A tree that does not survive being serialised and parsed again is
+// what mutation attacks use: an end tag that loses its own start tag can close
+// the box instead.
 func stabilize(html string) (string, bool) {
 	for range 4 {
-		next, ok := reserialize(html)
+		next, inside, ok := reserialize("<!DOCTYPE html>", html)
 		if !ok {
 			return "", false
 		}
-		if next == html {
-			return html, true
+		if next == html && inside {
+			if next, inside, ok = reserialize("", html); !ok {
+				return "", false
+			}
+			if next == html && inside {
+				return html, true
+			}
 		}
 		html = next
 	}
 	return "", false
 }
 
+// The places a node of the sanitiser's output can be in.
+const (
+	atTop = iota // html, head and body
+	inBox
+	inMessage
+)
+
 // reserialize writes the parse of the sanitiser's own output, keeping only
-// allowed elements and attribute names.
-func reserialize(html string) (string, bool) {
-	doc, err := onehtml.ParseBytes([]byte(html), onehtml.WithEncoding("utf-8"), onehtml.WithScripting(true),
+// allowed elements and attribute names, with the box written around whatever
+// was found. inside reports that the parse had everything in the box already.
+func reserialize(doctype, html string) (out string, inside, ok bool) {
+	doc, err := onehtml.ParseBytes([]byte(doctype+html), onehtml.WithEncoding("utf-8"), onehtml.WithScripting(true),
 		onehtml.WithLimits(onehtml.Limits{MaxInputBytes: -1, MaxAttributes: -1, MaxTotalAttributes: -1,
 			MaxDepth: 1 << 16, MaxNodes: 1 << 23, MaxErrors: 1}))
 	if err != nil {
-		return "", false
+		return "", false, false
 	}
+	var style, scope []byte
 	b := make([]byte, 0, len(html))
-	stack := children(nil, doc.Root(), 0)
-	preOpen := false
+	stack := children(nil, doc.Root(), atTop)
+	preOpen, boxes, scopes := false, 0, 0
+	inside = true
 	for len(stack) > 0 {
 		f := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
@@ -449,6 +466,7 @@ func reserialize(html string) (string, bool) {
 		switch n.Kind() {
 		case onehtml.TextNode:
 			t := n.Data()
+			inside = inside && f.depth == inMessage
 			if preOpen && strings.HasPrefix(t, "\n") {
 				b = append(b, '\n')
 			}
@@ -456,36 +474,59 @@ func reserialize(html string) (string, bool) {
 			b = appendText(b, t)
 		case onehtml.ElementNode:
 			name := n.Name()
+			class, _ := n.Get("class")
 			switch {
 			case n.Namespace() != onehtml.HTML:
-				return "", false
+				return "", false, false
 			case name == "html" || name == "head" || name == "body":
-				stack = children(stack, n, 0)
+				stack = children(stack, n, atTop)
 			case name == "style":
 				css := n.TextContent()
-				if strings.Contains(css, "<") {
-					return "", false
+				if strings.Contains(css, "<") || style != nil {
+					return "", false, false
 				}
-				b = append(append(append(b, "<style>"...), css...), "</style>"...)
+				style = []byte(css)
+			// The message's own class names are prefixed, so these two are
+			// the box.
+			case name == "div" && class == boxClass:
+				boxes++
+				inside = inside && f.depth == atTop
+				stack = children(stack, n, inBox)
+			case name == "div" && (class == scopeClass || strings.HasPrefix(class, scopeClass+" ")):
+				scopes++
+				inside = inside && f.depth == inBox
+				if scope == nil {
+					for a := range n.Attrs() {
+						if v := a.Name(); v == "class" || v == "dir" || v == "lang" || v == "style" {
+							scope = appendAttr(scope, v, a.Value())
+						}
+					}
+				}
+				stack = children(stack, n, inMessage)
 			case keptElements[name]:
+				inside = inside && f.depth == inMessage
 				b = append(append(b, '<'), name...)
 				for a := range n.Attrs() {
-					if allowedAttribute(name, a.Name()) || a.Name() == "rel" || a.Name() == "target" || a.Name() == "referrerpolicy" {
-						b = appendAttr(b, a.Name(), a.Value())
+					if v := a.Name(); allowedAttribute(name, v) || v == "rel" || v == "target" || v == "referrerpolicy" {
+						b = appendAttr(b, v, a.Value())
 					}
 				}
 				b = append(b, '>')
 				preOpen = name == "pre"
 				if !voidElements[name] {
 					stack = append(stack, frame{end: name})
-					stack = children(stack, n, 0)
+					stack = children(stack, n, inMessage)
 				}
 			default:
-				return "", false
+				return "", false, false
 			}
 		}
 	}
-	return string(b), true
+	if scope == nil {
+		scope = appendAttr(nil, "class", scopeClass)
+	}
+	out = "<style>" + string(style) + `</style><div class="` + boxClass + `"><div` + string(scope) + ">" + string(b) + "</div></div>"
+	return out, inside && boxes == 1 && scopes == 1, true
 }
 
 func set(words string) map[string]bool {

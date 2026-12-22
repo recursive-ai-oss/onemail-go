@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"recursiveai.org/go/onehtml"
-	"recursiveai.org/go/onehtml/css"
 )
 
 // attrShape says how an allowed attribute's value is checked.
@@ -244,7 +243,7 @@ func (s *sanitizer) bodyAttributes(n onehtml.Node) {
 			}
 		case "background":
 			if u, ok := s.load(value, KindBackground, "body background"); ok {
-				style = slices.Insert(style, 0, "background-image:url("+css.SerializeString(u)+")")
+				style = slices.Insert(style, 0, "background-image:url("+cssString(u)+")")
 			}
 		default:
 			s.change(AttributeRemoved, name)
