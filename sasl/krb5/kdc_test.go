@@ -138,7 +138,16 @@ func (k *kdc) config(realms ...string) *Config {
 	return c
 }
 
+// change runs f between requests. It also hands what the test set in k's fields
+// before to the goroutines that serve requests.
+func (k *kdc) change(f func()) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	f()
+}
+
 func (k *kdc) client(t testing.TB, password string, opts ...Option) *Client {
+	k.change(func() {})
 	t.Helper()
 	c, err := NewWithPassword("alice", password, append([]Option{WithConfig(k.config())}, opts...)...)
 	if err != nil {
