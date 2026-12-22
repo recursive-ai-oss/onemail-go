@@ -9,6 +9,7 @@ import (
 	"time"
 
 	cl "recursiveai.org/go/onemail/contentline"
+	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/mapi"
 )
 
@@ -31,9 +32,9 @@ func (ic *icalConv) series(cal *cl.Component, m *mapi.Message, app *mapi.Appoint
 	for _, d := range defects {
 		switch d.Code {
 		case mapi.DefectAmbiguousShortMonth:
-			ic.r.property(mapi.PidLidAppointmentRecur, "", Approximated, "ambiguous-short-month", "RFC 5545 skips a month too short for the day")
+			ic.r.property(mapi.PidLidAppointmentRecur, "", item.LossApproximated, "ambiguous-short-month", "RFC 5545 skips a month too short for the day")
 		case mapi.DefectAmbiguousFirstInstance:
-			ic.r.property(mapi.PidLidAppointmentRecur, "", Approximated, "ambiguous-first-instance", "the series starts on the first day of its pattern")
+			ic.r.property(mapi.PidLidAppointmentRecur, "", item.LossApproximated, "ambiguous-first-instance", "the series starts on the first day of its pattern")
 		}
 	}
 	first, found := time.Time{}, false
@@ -41,7 +42,7 @@ func (ic *icalConv) series(cal *cl.Component, m *mapi.Message, app *mapi.Appoint
 		first, found = pattern.FirstDay()
 	}
 	if !ok || !found {
-		ic.r.property(mapi.PidLidAppointmentRecur, "", Dropped, "unsupported-calendar", "the pattern has no iCalendar rule; one event is written")
+		ic.r.property(mapi.PidLidAppointmentRecur, "", item.LossDropped, "unsupported-calendar", "the pattern has no iCalendar rule; one event is written")
 		e.start, e.end = when{t: z.local(app.Start), zone: z}, when{t: z.local(app.End), zone: z}
 		if app.Start.IsZero() {
 			e.start = when{}
@@ -129,7 +130,7 @@ func (ic *icalConv) series(cal *cl.Component, m *mapi.Message, app *mapi.Appoint
 			budget -= repeated
 		} else {
 			o.summary, o.location, o.description, o.categories, o.attendees = "", "", "", nil, nil
-			ic.r.property(mapi.PidLidAppointmentRecur, "", Approximated, CodeLimitExceeded, "later changed instances do not repeat the series")
+			ic.r.property(mapi.PidLidAppointmentRecur, "", item.LossApproximated, CodeLimitExceeded, "later changed instances do not repeat the series")
 		}
 		o.recurrenceID = at(x.OriginalStart.Time())
 		o.start, o.end = span(x.Start.Time(), x.End.Time())
@@ -228,7 +229,7 @@ func (ic *icalConv) task(cal *cl.Component, m *mapi.Message, task *mapi.Task) er
 		uid = fmt.Sprintf("%x", id) + uidDomain
 	} else {
 		uid = madeUID(task.Subject, task.StartDate, task.DueDate)
-		ic.r.property(mapi.PidLidTaskGlobalId, "", Approximated, "uid-synthesized", "the UID is made from the subject and dates")
+		ic.r.property(mapi.PidLidTaskGlobalId, "", item.LossApproximated, "uid-synthesized", "the UID is made from the subject and dates")
 	}
 
 	v := child(cal, "VTODO")
@@ -254,7 +255,7 @@ func (ic *icalConv) task(cal *cl.Component, m *mapi.Message, task *mapi.Task) er
 			}
 			line(v, "RRULE", rule)
 		} else {
-			ic.r.property(mapi.PidLidTaskRecurrence, "", Dropped, "recurrence-not-carried", "the recurrence has no iCalendar form")
+			ic.r.property(mapi.PidLidTaskRecurrence, "", item.LossDropped, "recurrence-not-carried", "the recurrence has no iCalendar form")
 		}
 	}
 
@@ -277,7 +278,7 @@ func (ic *icalConv) task(cal *cl.Component, m *mapi.Message, task *mapi.Task) er
 	default:
 		line(v, "STATUS", "IN-PROCESS")
 		if status != mapi.TaskInProgress {
-			ic.r.property(mapi.PidLidTaskStatus, "", Approximated, "task-status-weakened", "iCalendar has no such status")
+			ic.r.property(mapi.PidLidTaskStatus, "", item.LossApproximated, "task-status-weakened", "iCalendar has no such status")
 		}
 	}
 	if p := task.PercentComplete; p != nil && *p >= 0 && *p <= 1 {

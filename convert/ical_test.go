@@ -8,10 +8,11 @@ import (
 	"time"
 
 	"recursiveai.org/go/onemail/convert"
+	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/mapi"
 )
 
-func write(t testing.TB, m *mapi.Message, opts ...convert.Option) (string, convert.Report) {
+func write(t testing.TB, m *mapi.Message, opts ...convert.Option) (string, item.LossReport) {
 	t.Helper()
 	cal, report, err := convert.ToICalendar(m, opts...)
 	if err != nil {
@@ -105,7 +106,7 @@ func TestSeriesRepeatLimit(t *testing.T) {
 	if n := strings.Count(got, "DESCRIPTION:aaa"); n != 1 {
 		t.Errorf("description written %d times", n)
 	}
-	if !slices.ContainsFunc(report, func(l convert.Loss) bool { return l.Code == convert.CodeLimitExceeded }) {
+	if !slices.ContainsFunc(report, func(l item.Loss) bool { return l.Code == convert.CodeLimitExceeded }) {
 		t.Error("the cut is not reported")
 	}
 }
@@ -137,8 +138,8 @@ func TestMeetingRequest(t *testing.T) {
 		"DTSTAMP:20240402T080000Z",
 		`LOCATION:Room 1\; east`,
 	)
-	want := convert.Loss{Family: convert.FamilyMAPI, Name: "{00020329-0000-0000-c000-000000000046}/\"Colour\"", Kind: convert.Dropped, Code: "no-ical-mapping"}
-	if !slices.ContainsFunc(report, func(l convert.Loss) bool { l.Reason = ""; return l == want }) {
+	want := item.Loss{Family: item.FamilyMAPI, Name: "{00020329-0000-0000-c000-000000000046}/\"Colour\"", Kind: item.LossDropped, Code: "no-ical-mapping"}
+	if !slices.ContainsFunc(report, func(l item.Loss) bool { l.Reason = ""; return l == want }) {
 		t.Errorf("the property without a mapping is not reported: %v", report)
 	}
 	if !report.ContentLoss() {
@@ -154,7 +155,7 @@ func TestTask(t *testing.T) {
 		mapi.Int32(mapi.PidLidTaskStatus, 3),
 	))
 	has(t, got, "BEGIN:VTODO", "DUE;VALUE=DATE:20240405", "STATUS:IN-PROCESS")
-	if !slices.ContainsFunc(report, func(l convert.Loss) bool { return l.Code == "task-status-weakened" }) {
+	if !slices.ContainsFunc(report, func(l item.Loss) bool { return l.Code == "task-status-weakened" }) {
 		t.Error("a waiting task is not reported")
 	}
 }

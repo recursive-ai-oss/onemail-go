@@ -3,6 +3,7 @@ package convert
 import (
 	"fmt"
 
+	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/mapi"
 )
 
@@ -59,26 +60,26 @@ func lossName(k mapi.Key, p *mapi.Property) string {
 
 // sweep reports every property of an object that the conversion did not use:
 // bookkeeping and derived values as internal, the rest as dropped with code.
-func (r *reporter) sweep(o *mapi.Object, path string, used, derived keySet, code Code) {
+func (r *reporter) sweep(o *mapi.Object, path string, used, derived keySet, code item.Code) {
 	for p := range o.Props.All() {
 		k := p.Key()
 		if used[k] {
 			continue
 		}
-		l := Loss{Family: FamilyMAPI, Name: lossName(k, &p), Path: path}
+		l := item.Loss{Family: item.FamilyMAPI, Name: lossName(k, &p), Path: path}
 		switch {
 		case derived[k]:
-			l.Kind, l.Code, l.Reason = Internal, CodeDerivedProperty, "follows from other values"
+			l.Kind, l.Code, l.Reason = item.LossInternal, CodeDerivedProperty, "follows from other values"
 		case bookkeeping[k]:
-			l.Kind, l.Code, l.Reason = Internal, CodeStoreBookkeeping, "belongs to the store"
+			l.Kind, l.Code, l.Reason = item.LossInternal, CodeStoreBookkeeping, "belongs to the store"
 		default:
-			l.Kind, l.Code, l.Reason = Dropped, code, "has no form in the target"
+			l.Kind, l.Code, l.Reason = item.LossDropped, code, "has no form in the target"
 		}
-		r.add(l)
+		r.Add(l)
 	}
 }
 
 // property reports something about one property.
-func (r *reporter) property(k mapi.Key, path string, kind Kind, code Code, reason string) {
-	r.add(Loss{Family: FamilyMAPI, Name: lossName(k, nil), Kind: kind, Code: code, Reason: reason, Path: path})
+func (r *reporter) property(k mapi.Key, path string, kind item.LossKind, code item.Code, reason string) {
+	r.Add(item.Loss{Family: item.FamilyMAPI, Name: lossName(k, nil), Kind: kind, Code: code, Reason: reason, Path: path})
 }

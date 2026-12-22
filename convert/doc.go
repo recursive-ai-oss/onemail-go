@@ -2,7 +2,7 @@
 // items (package mapi) to and from iCalendar, vCard and MIME.
 //
 // Nothing converts behind the caller's back, and nothing is lost silently.
-// Each conversion returns its result together with a [Report] that names what
+// Each conversion returns its result together with a [item.LossReport] that names what
 // it could not carry: every property of the source is carried, derivable from
 // what was carried, or listed.
 //

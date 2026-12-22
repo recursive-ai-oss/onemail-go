@@ -148,7 +148,7 @@ func limited[T any](r *reporter, list []T, max int, name, path string) []T {
 	if len(list) <= max {
 		return list
 	}
-	r.add(Loss{Family: FamilyMAPI, Name: name, Kind: Dropped, Code: CodeLimitExceeded, Reason: "over the limit of the conversion", Path: path})
+	r.Add(item.Loss{Family: item.FamilyMAPI, Name: name, Kind: item.LossDropped, Code: CodeLimitExceeded, Reason: "over the limit of the conversion", Path: path})
 	return list[:max]
 }
 
@@ -157,9 +157,9 @@ func (r *reporter) blobDefects(k mapi.Key, path string, defects []item.Defect) {
 	for _, d := range defects {
 		switch d.Code {
 		case mapi.DefectCountOutOfRange:
-			r.property(k, path, Approximated, CodeLimitExceeded, "more entries than the limit allows")
+			r.property(k, path, item.LossApproximated, CodeLimitExceeded, "more entries than the limit allows")
 		case mapi.DefectTruncated, mapi.DefectValueOutOfRange, mapi.DefectUnexpectedVersion:
-			r.property(k, path, Approximated, CodeDamagedStructure, "the structure is damaged")
+			r.property(k, path, item.LossApproximated, CodeDamagedStructure, "the structure is damaged")
 		}
 	}
 }
