@@ -12,7 +12,8 @@ type GSSTarget struct {
 }
 
 // GSSSource makes GSS-API security contexts. The caller supplies it: a Kerberos
-// library, or the operating system's security interface.
+// library (package sasl/krb5 is one), or the operating system's security
+// interface.
 type GSSSource interface {
 	NewContext(target GSSTarget) (GSSContext, error)
 }
