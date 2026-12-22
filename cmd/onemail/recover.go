@@ -134,7 +134,7 @@ func recoverOLM(input, output string, o recoverOptions) (*outcome, error) {
 			continue
 		}
 		r := recovered{Source: it.EntryName(), Status: "live"}
-		if status, _, _ := it.Recovery(); status == olm.Partial {
+		if rec := it.Provenance().Recovery; rec != nil && rec.Status == item.RecoveredPartial {
 			r.Status = "partial"
 		}
 		for _, d := range it.Defects() {

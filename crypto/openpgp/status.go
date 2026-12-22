@@ -16,7 +16,8 @@ import (
 // holds no script, style or link.
 //
 // Show it outside whatever displays the content, where the message cannot
-// imitate it, and show only [Result.Message] as the message.
+// imitate it, and show only [Result.Message] as the message. [Render] does
+// both.
 func StatusHTML(r *Result) string {
 	if r == nil || !r.IsOpenPGP() {
 		return ""

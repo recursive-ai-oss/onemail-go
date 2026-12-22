@@ -44,6 +44,35 @@ func (f Field) Raw() []byte {
 	return v
 }
 
+// Unfolded returns the value with its folds removed (RFC 5322 section 2.2.3:
+// a line ending before a space or tab) and white space at both ends trimmed.
+// Encoded words are left as written; [Field.Text] decodes them.
+func (f Field) Unfolded() []byte {
+	raw := f.Raw()
+	out := make([]byte, 0, len(raw))
+	for i := 0; i < len(raw); i++ {
+		c, n := raw[i], 1
+		if c == '\r' && i+1 < len(raw) && raw[i+1] == '\n' {
+			n = 2
+		}
+		if (c == '\n' || n == 2) && i+n < len(raw) && (raw[i+n] == ' ' || raw[i+n] == '\t') {
+			i += n - 1
+			continue
+		}
+		out = append(out, c)
+	}
+	return bytes.Trim(out, " \t\r\n")
+}
+
+// ValueOffset returns where [Field.Raw] begins in the input, just after the
+// colon. It is -1 for a field that was built rather than read.
+func (f Field) ValueOffset() int64 {
+	if f.line == nil || f.start < 0 {
+		return -1
+	}
+	return f.start + int64(f.colon) + 1
+}
+
 // Text returns the value unfolded and trimmed, with encoded words
 // (RFC 2047) decoded. It suits free text such as Subject. Use Addresses, Date,
 // IDs or [ParseParameters] for fields with a syntax of their own.

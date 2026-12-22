@@ -85,7 +85,7 @@ func WithoutChecksum() Option {
 }
 
 // WithRecovery reads what it can of a damaged archive and says how whole each
-// item is (see [Item.Recovery]). An entry that fails its checksum or ends early
+// item is (see [item.Recovery], in the item's Provenance). An entry that fails its checksum or ends early
 // yields what can be decoded, and an archive whose directory is damaged or
 // missing is searched entry by entry, which keeps its list of entries in
 // memory.

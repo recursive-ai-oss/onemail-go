@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"recursiveai.org/go/onemail/convert"
 	"recursiveai.org/go/onemail/display"
 	"recursiveai.org/go/onemail/eml"
 	"recursiveai.org/go/onemail/internal/losslog"
@@ -739,13 +740,60 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 	return b.Buffer.Write(p)
 }
 
+// exported is the MIME form of an item that has one of its own: what the
+// caller's exporter gives, or else an Outlook item as [convert.ToMIME] writes
+// it. It is nil for any other item, which is then rebuilt.
+func (c *composer) exported(it item.Item) (*eml.Message, item.LossReport, error) {
+	if c.export != nil {
+		if m, losses, err := c.export(it); m != nil || err != nil {
+			return m, losses, err
+		}
+	}
+	if m, ok := mapi.Of(it); ok {
+		// Messages that hold themselves, or far too many others, are left to
+		// rebuilding, which bounds what it copies.
+		if all, err := holdsAtMost(m, maxRebuiltInAll); err != nil || !all {
+			return nil, nil, err
+		}
+		return convert.ToMIME(m)
+	}
+	return nil, nil, nil
+}
+
+// holdsAtMost reports that no more than most messages are embedded in m, at
+// every depth together.
+func holdsAtMost(m *mapi.Message, most int) (bool, error) {
+	for stack := []*mapi.Message{m}; len(stack) > 0; {
+		next := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		attachments, err := next.AttachmentTable()
+		if err != nil {
+			return false, err
+		}
+		for _, a := range attachments {
+			inner, err := a.Message()
+			if err != nil {
+				return false, err
+			}
+			if inner == nil {
+				continue
+			}
+			if most--; most < 0 {
+				return false, nil
+			}
+			stack = append(stack, inner)
+		}
+	}
+	return true, nil
+}
+
 // standalone returns a copy of an item as a MIME message of its own, or nil
 // when it does not fit in what may be carried. A MIME message is copied byte
 // for byte, and the original's tree is not touched.
 func (c *composer) standalone(it item.Item, depth int) (*eml.Message, error) {
 	m, ok := it.(*eml.Message)
-	if !ok && c.export != nil {
-		exported, losses, err := c.export(it)
+	if !ok {
+		exported, losses, err := c.exported(it)
 		if err != nil {
 			return nil, err
 		}

@@ -1,10 +1,12 @@
 package olm
 
 import (
+	"cmp"
 	"slices"
 	"sync"
 
 	"recursiveai.org/go/onearchive/zip"
+	"recursiveai.org/go/onemail/item"
 )
 
 // DamageKind classifies what recovery found wrong with an archive.
@@ -114,4 +116,42 @@ func (a *Archive) noteDamage() {
 // damagedEntry reports whether recovery found the named entry damaged.
 func (a *Archive) damagedEntry(name string) bool {
 	return slices.ContainsFunc(a.Damage(), func(d Damage) bool { return d.Entry == name })
+}
+
+// recoveryOf is what an item read with [WithRecovery] says of itself: live when
+// everything it names reads cleanly, partial when its record file or an
+// attachment is damaged, or missing from a damaged archive. holds are the
+// entries of its attachments.
+func (a *Archive) recoveryOf(it *Item, l located, damaged, lost bool, holds []string) *item.Recovery {
+	r := &item.Recovery{Status: item.RecoveredLive, Reason: "the record and what it names read cleanly",
+		Ranges: []item.Range{{Offset: l.entry.Offset, Length: l.length}}}
+	switch {
+	case damaged:
+		r.Status, r.Reason = item.RecoveredPartial, "read from a damaged record file"
+		holds = append(holds, l.entry.Name)
+	case lost:
+		r.Status, r.Reason = item.RecoveredPartial, "an attachment is damaged or missing"
+	default:
+		return r
+	}
+	for _, d := range a.Damage() {
+		if d.Entry == "" || !slices.Contains(holds, d.Entry) {
+			continue
+		}
+		if d.Length > 0 {
+			r.Lost = append(r.Lost, item.Range{Offset: d.Offset, Length: d.Length})
+		}
+		r.Defects = append(r.Defects, item.Defect{Family: Family, Code: DefectEntryDamaged, Offset: d.Offset, File: d.Entry})
+	}
+	slices.SortFunc(r.Lost, func(x, y item.Range) int { return cmp.Compare(x.Offset, y.Offset) })
+	merged := r.Lost[:0]
+	for _, x := range r.Lost {
+		if n := len(merged); n > 0 && x.Offset <= merged[n-1].Offset+merged[n-1].Length {
+			merged[n-1].Length = max(merged[n-1].Length, x.Offset+x.Length-merged[n-1].Offset)
+			continue
+		}
+		merged = append(merged, x)
+	}
+	r.Lost = merged
+	return r
 }

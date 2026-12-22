@@ -13,6 +13,7 @@ import (
 	pgp "recursiveai.org/go/onecrypto/openpgp"
 	"recursiveai.org/go/onecrypto/policy"
 	"recursiveai.org/go/onemail/crypto/internal/sender"
+	"recursiveai.org/go/onemail/crypto/internal/show"
 	"recursiveai.org/go/onemail/eml"
 )
 
@@ -405,7 +406,7 @@ func Encrypt(m *eml.Message, to pgp.Keyring, opts ...WriteOption) (*eml.Message,
 // counts: anyone can add another to a public certificate.
 func blind(m *eml.Message, to pgp.Keyring, at time.Time, p *policy.Policy) (named, hidden pgp.Keyring) {
 	headers := []*eml.Header{&m.Root.Header}
-	if in := headerEntity(m); in != m.Root {
+	if in := show.HeaderEntity(m); in != m.Root {
 		headers = append(headers, &in.Header)
 	}
 	visible, bcc := sender.Recipients(headers...)

@@ -15,8 +15,8 @@ import (
 // addresses of a trusted one, escaped; a signer that is not trusted is not
 // named. It holds no script, style or link.
 //
-// [Result.Content] may be nil while there is something to say;
-// [recursiveai.org/go/onemail/display.Render] shows a nil content as nothing.
+// [Render] puts the block above what is to be shown, which is
+// [Result.Message].
 //
 // Show it outside whatever displays the content, where the message cannot
 // imitate it.
@@ -98,7 +98,7 @@ func StatusHTML(r *Result) string {
 	}
 	// Headers inside the signed content are covered; the ones a mail program
 	// shows for the message are not.
-	if signed {
+	if signed && !r.headersShown {
 		say("The signature does not cover the headers shown for the message, such as its subject and date.")
 	}
 	if r.has(DefectUnprotectedWrapper) {

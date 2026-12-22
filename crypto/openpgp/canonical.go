@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"recursiveai.org/go/onemail/crypto/internal/sender"
+	"recursiveai.org/go/onemail/crypto/internal/show"
 	"recursiveai.org/go/onemail/eml"
 	"recursiveai.org/go/onemail/item"
 )
@@ -53,7 +54,7 @@ func split(m *eml.Message) (outer []eml.Field, entity *eml.Message, err error) {
 	}
 	// A message wrapped to have its header fields protected keeps none of the
 	// hidden recipients either.
-	if in := headerEntity(c); in != c.Root {
+	if in := show.HeaderEntity(c); in != c.Root {
 		for i := in.Header.Len() - 1; i >= 0; i-- {
 			if sender.IsBcc(in.Header.At(i).Name()) {
 				in.Header.Remove(i)

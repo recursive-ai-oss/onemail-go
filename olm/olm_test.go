@@ -239,13 +239,22 @@ func TestRecoveryMarksDamage(t *testing.T) {
 		data[desc]++
 	}
 	a := open(t, data, olm.WithRecovery())
-	var got []olm.RecoveryStatus
+	var got []item.RecoveryStatus
 	for _, it := range items(t, a) {
-		s, _, _ := it.Recovery()
-		got = append(got, s)
+		r := it.Provenance().Recovery
+		if r == nil || len(r.Ranges) != 1 {
+			t.Fatalf("recovery %+v", r)
+		}
+		if r.Status == item.RecoveredPartial && (len(r.Lost) == 0 || len(r.Defects) == 0) {
+			t.Errorf("nothing said to be lost: %+v", r)
+		}
+		got = append(got, r.Status)
 	}
-	if !slices.Equal(got, []olm.RecoveryStatus{olm.Partial, olm.Live}) {
+	if !slices.Equal(got, []item.RecoveryStatus{item.RecoveredPartial, item.RecoveredLive}) {
 		t.Errorf("statuses %v, damage %v", got, a.Damage())
+	}
+	if r := items(t, open(t, archive(t, file{inbox + "1.xml", emails(email("a"))})))[0].Provenance().Recovery; r != nil {
+		t.Errorf("recovery without WithRecovery: %+v", r)
 	}
 }
 

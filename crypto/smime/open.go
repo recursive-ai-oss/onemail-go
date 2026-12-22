@@ -39,6 +39,8 @@ func Open(m *eml.Message, opts ...OpenOption) (*Result, error) {
 	if err := o.run(m); err != nil {
 		return nil, err
 	}
+	o.res.source = m
+	o.res.build()
 	return o.res, nil
 }
 

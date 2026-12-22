@@ -1,6 +1,7 @@
 package pst
 
 import (
+	"context"
 	"crypto/rand"
 	"fmt"
 	"slices"
@@ -399,11 +400,22 @@ func (f *FolderWriter) addMessage(m *mapi.Message, rows *rowStore, kind ndb.NIDT
 // write during Complete can leave the header half written, and [Open] may then
 // give a damaged store with little or nothing readable in it rather than [ErrFormat].
 func (b *Builder) Complete() (ndb.Summary, error) {
+	return b.CompleteContext(context.Background())
+}
+
+// CompleteContext is [Builder.Complete], stopping with the error of ctx when
+// ctx is done, which is looked for between folders and before the header is
+// written. A builder stopped that way has failed, and its output is not a
+// store.
+func (b *Builder) CompleteContext(ctx context.Context) (ndb.Summary, error) {
 	if err := b.usable(); err != nil {
 		return ndb.Summary{}, err
 	}
 	var s ndb.Summary
-	err := b.complete()
+	err := b.complete(ctx)
+	if err == nil {
+		err = ctx.Err()
+	}
 	if err == nil {
 		s, err = b.w.Complete()
 	}
@@ -476,9 +488,12 @@ func (f *FolderWriter) folderFields() *fields {
 	return out
 }
 
-func (b *Builder) complete() error {
+func (b *Builder) complete(ctx context.Context) error {
 	// Children come after their parents in the order made.
 	for _, f := range slices.Backward(b.folders) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err := b.writeFolder(f); err != nil {
 			return err
 		}

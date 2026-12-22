@@ -8,7 +8,7 @@ import (
 )
 
 // CalendarOf returns the iCalendar form of an Outlook appointment, meeting
-// message or task, as [ToICalendar] makes it with default options, or of an
+// message or task, from whatever file it was read (see [mapi.Of]), as [ToICalendar] makes it with default options, or of an
 // Outlook for Mac appointment or task, as [OLMToICalendar] does, and nil for
 // any other item. It does not give the loss report: it is for showing an item,
 // as display.CardCalendar does, not for converting one.
@@ -20,7 +20,7 @@ func CalendarOf(it item.Item) (*calendar.Calendar, error) {
 		c, _, err := OLMToICalendar(o)
 		return c, err
 	}
-	m, ok := it.(*mapi.Message)
+	m, ok := mapi.Of(it)
 	if !ok {
 		return nil, nil
 	}

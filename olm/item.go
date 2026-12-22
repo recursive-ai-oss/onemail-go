@@ -13,20 +13,6 @@ import (
 	"recursiveai.org/go/onemail/item"
 )
 
-// RecoveryStatus says how whole an item read with [WithRecovery] is.
-type RecoveryStatus uint8
-
-// The statuses.
-const (
-	// NotRecovering: the archive was opened without [WithRecovery].
-	NotRecovering RecoveryStatus = iota
-	// Live: everything the item names reads cleanly.
-	Live
-	// Partial: its record file or an attachment is damaged or missing from a
-	// damaged archive.
-	Partial
-)
-
 // Item is one record of an archive. It implements [item.Item].
 //
 // An item holds its record in memory; its attachments are read from the
@@ -38,7 +24,6 @@ type Item struct {
 	entryIndex int
 	mail       bool
 	prov       item.Provenance
-	recovery   RecoveryStatus
 
 	subject     *string
 	from, to    []item.Address
@@ -83,6 +68,8 @@ func (a *Archive) newItem(el *Element, l located, place int, folder []string, ma
 		maxDefects: a.cfg.limits.MaxDefects,
 	}
 	lost := false
+	// The zip entries the record's attachments are read from.
+	var holds []string
 	switch el.Name {
 	case "email":
 		it.from = it.addresses("OPFMessageCopyFromAddresses")
@@ -143,14 +130,14 @@ func (a *Archive) newItem(el *Element, l located, place int, folder []string, ma
 				return nil, err
 			}
 			lost = lost || gone
+			if c, ok := attachment.Content.(*content); ok {
+				holds = append(holds, c.entry.Name)
+			}
 			it.attachments = append(it.attachments, attachment)
 		}
 	}
 	if a.cfg.recovery {
-		it.recovery = Live
-		if damaged || lost && len(a.Damage()) > 0 {
-			it.recovery = Partial
-		}
+		it.prov.Recovery = a.recoveryOf(it, l, damaged, lost && len(a.Damage()) > 0, holds)
 	}
 	return it, nil
 }
@@ -410,12 +397,6 @@ func (it *Item) EntryIndex() int { return it.entryIndex }
 
 // InMailTree reports whether the record is filed among the mail folders.
 func (it *Item) InMailTree() bool { return it.mail }
-
-// Recovery says how whole the item is when the archive was opened with
-// [WithRecovery], and the range of the file its record entry covers.
-func (it *Item) Recovery() (status RecoveryStatus, offset, length int64) {
-	return it.recovery, it.prov.Offset, it.prov.Length
-}
 
 // Categories returns the names of the item's categories.
 func (it *Item) Categories() []string {

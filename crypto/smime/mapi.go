@@ -139,6 +139,8 @@ func OpenMAPI(m *mapi.Message, opts ...OpenOption) (*Result, error) {
 		return nil, err
 	} else if len(a) > 1 && r.IsSMIME() && !r.has(DefectUnprotectedWrapper) {
 		r.Defects = append(r.Defects, defect(DefectUnprotectedWrapper))
+		// What is shown depends on whether the message verifies.
+		r.build()
 	}
 	return r, nil
 }

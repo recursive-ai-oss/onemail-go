@@ -10,21 +10,10 @@ import (
 	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/mapi"
 	"recursiveai.org/go/onemail/msg"
-	"recursiveai.org/go/onemail/pst"
 	"recursiveai.org/go/onemail/smtp"
 )
 
 // outlook returns the Outlook model of an item that has one.
-func outlook(it item.Item) (*mapi.Message, bool) {
-	switch m := it.(type) {
-	case *mapi.Message:
-		return m, true
-	case *pst.Message:
-		return m.Message, true
-	}
-	return nil, false
-}
-
 // Convert writes one item to w in another format and reports what that did not
 // carry:
 //
@@ -37,7 +26,7 @@ func outlook(it item.Item) (*mapi.Message, bool) {
 // Any other format or kind of item gives a [*FormatError], and nothing is
 // written. Stores are converted by [ConvertStore].
 func Convert(w io.Writer, it item.Item, to item.Format) (item.LossReport, error) {
-	m, isOutlook := outlook(it)
+	m, isOutlook := mapi.Of(it)
 	mime, isMIME := it.(*eml.Message)
 	switch {
 	case to == item.FormatEML && isMIME:
@@ -94,22 +83,14 @@ func Send(ctx context.Context, address string, m *eml.Message, opts ...smtp.Opti
 	return smtp.SendMail(ctx, address, smtp.FromMessage(m), opts...)
 }
 
-// export is how an Outlook item attached to a new message is converted.
-func export(it item.Item) (*eml.Message, item.LossReport, error) {
-	if m, ok := outlook(it); ok {
-		return convert.ToMIME(m)
-	}
-	return nil, nil, nil
-}
-
 // Reply makes a reply to the sender of original, as [compose.Reply] does. Use
 // [compose.ReplyAll] to answer everybody.
 func Reply(original item.Item, opts ...compose.Option) (*compose.Result, error) {
-	return compose.Reply(original, append([]compose.Option{compose.WithExporter(export)}, opts...)...)
+	return compose.Reply(original, opts...)
 }
 
 // Forward makes a forward of original, as [compose.Forward] does, with an
 // attached Outlook item converted to MIME. It has no recipients.
 func Forward(original item.Item, opts ...compose.Option) (*compose.Result, error) {
-	return compose.Forward(original, append([]compose.Option{compose.WithExporter(export)}, opts...)...)
+	return compose.Forward(original, opts...)
 }

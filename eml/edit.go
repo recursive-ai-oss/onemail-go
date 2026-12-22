@@ -231,6 +231,10 @@ func (e *Entity) SetEpilogue(content item.Content) error {
 	return nil
 }
 
+// AddPart adds part after the last part of a multipart, as [Entity.InsertPart]
+// at the end does, with the same errors.
+func (e *Entity) AddPart(part *Entity) error { return e.InsertPart(len(e.parts), part) }
+
 // InsertPart puts part before the i-th part, or at the end when i is the number
 // of parts, adding a boundary line and leaving the others as they are. It
 // returns an error if e is not a multipart or i is out of range.

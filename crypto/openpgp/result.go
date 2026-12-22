@@ -246,8 +246,9 @@ type Result struct {
 	// Defects are those of the message as a whole; layers have their own.
 	Defects []item.Defect
 
-	shown        *eml.Message
-	depthReached bool
+	// source is the message opened and shown its form for display.
+	source, shown *eml.Message
+	depthReached  bool
 	// The two senders of a protected-sender-mismatch.
 	claimedAddress, outerAddress string
 }

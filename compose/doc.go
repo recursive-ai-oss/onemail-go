@@ -47,7 +47,10 @@
 //
 // # Outlook originals
 //
-// The result is a MIME message. An Outlook item attached to a forward is
-// rebuilt from what [item.Item] shows, and reported with
-// [DefectParentSynthesized], unless [WithExporter] supplies a full conversion.
+// The result is a MIME message. An Outlook item attached to a forward (see
+// [mapi.Of]) is converted by [convert.ToMIME], and what that does not carry is
+// listed in [Result.Report]. Any other item that is not a MIME message, such as
+// one of an Outlook for Mac archive, is rebuilt from what [item.Item] shows and
+// reported with [DefectParentSynthesized]. [WithExporter] supplies another
+// conversion for either.
 package compose

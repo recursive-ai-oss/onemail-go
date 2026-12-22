@@ -213,8 +213,9 @@ type Exporter func(item.Item) (*eml.Message, item.LossReport, error)
 // WithExporter supplies the MIME form of an original, or of a message attached
 // to it, that is not a MIME message, where one is attached to the new message.
 // Its losses are listed in [Result.Report]. Without it, or when it returns no
-// message and no error, such a message is rebuilt from the shared view and
-// reported with [DefectParentSynthesized]. An error stops composing.
+// message and no error, an Outlook item is converted by [convert.ToMIME] and
+// any other is rebuilt from the shared view and reported with
+// [DefectParentSynthesized]. An error stops composing.
 func WithExporter(export Exporter) Option {
 	return func(c *config) { c.export = export }
 }

@@ -232,7 +232,8 @@ type Result struct {
 	Signers []*SignerResult
 	// Content is the innermost protected content reached. It is nil when
 	// nothing could be opened or a signature does not hold. Use this, and not
-	// the message around it, to show what was signed or encrypted.
+	// the message around it, to get at what was signed or encrypted. To show it
+	// to a reader, use [Render] or [Result.Message].
 	Content *eml.Message
 	// Unverified is set instead of Content when a signature does not hold, for
 	// showing with a warning.
@@ -243,6 +244,10 @@ type Result struct {
 
 	untrustedSender bool // the outer From is not the signer's
 	depthReached    bool
+	// source is the message opened, shown its form for display, and
+	// headersShown that the signed header fields are in it.
+	source, shown *eml.Message
+	headersShown  bool
 }
 
 // IsSMIME reports whether the message has an S/MIME layer.
