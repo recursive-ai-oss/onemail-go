@@ -46,3 +46,10 @@ not be used in advertising or otherwise to promote the sale, use or other
 dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
+
+## MS-OXPROPS property names
+
+`mapi/names_table.go` lists the property names, identifiers, property sets and
+types of Microsoft's [MS-OXPROPS] Exchange Server Protocols Master Property
+List. The Open Specifications documentation permits distributing portions of it
+in implementations of the technologies it describes.
