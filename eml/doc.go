@@ -14,7 +14,3 @@
 //
 // A *Message is an [item.Item].
 package eml
-
-import "errors"
-
-var errNotImplemented = errors.New("eml: not implemented")

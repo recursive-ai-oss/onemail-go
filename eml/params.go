@@ -21,6 +21,10 @@ type Param struct {
 	// Value is decoded: quoting, continuations, charsets (RFC 2231) and
 	// encoded words are resolved.
 	Value string
+	// Charset and Language are those an RFC 2231 extended value states, and
+	// Extended reports that it took that form.
+	Charset, Language string
+	Extended          bool
 }
 
 // Params are parameters in the order their names first appear. Names are
@@ -193,13 +197,33 @@ func (s *segment) offset(other *segment) int {
 	return 0
 }
 
+// extendedSegment returns the segment that starts an extended value, or nil.
+func (p *rawParam) extendedSegment() *segment {
+	for i := range p.parts {
+		if p.parts[i].number == 0 && p.parts[i].extended {
+			return &p.parts[i]
+		}
+	}
+	if len(p.parts) == 0 {
+		return p.whole
+	}
+	return nil
+}
+
 // ParseParameters splits a Content-Type or Content-Disposition value into the
 // leading value, in lower case, and its parameters. At most 1024 parameters are
 // read.
 func ParseParameters(b []byte) (value string, params Params, defects []item.Defect) {
 	v := parseValue(b)
 	for _, p := range v.params {
-		params = append(params, Param{p.name, p.value(&v.defects)})
+		decoded := Param{Name: p.name, Value: p.value(&v.defects)}
+		if first := p.extendedSegment(); first != nil {
+			decoded.Extended = true
+			if fields := bytes.SplitN(first.value, []byte("'"), 3); len(fields) == 3 {
+				decoded.Charset, decoded.Language = string(fields[0]), string(fields[1])
+			}
+		}
+		params = append(params, decoded)
 	}
 	return v.value, params, v.defects
 }
