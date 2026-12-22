@@ -328,7 +328,14 @@ func TestRecoveryWithoutDirectory(t *testing.T) {
 	if got := subjects(items(t, a)); !slices.Equal(got, []string{"one", "two"}) {
 		t.Errorf("%q", got)
 	}
-	if len(a.Damage()) == 0 || a.Damage()[0].Kind != olm.DirectoryUnusable {
-		t.Errorf("%+v", a.Damage())
+	if d := a.Damage(); len(d) != 1 || d[0].Kind != olm.DirectoryUnusable {
+		t.Errorf("%+v", d)
+	}
+	// Nothing to find is an empty archive, not an error.
+	for _, junk := range []string{"", "not an archive"} {
+		a := open(t, []byte(junk), olm.WithRecovery())
+		if got := items(t, a); len(got) != 0 || len(a.Damage()) != 1 {
+			t.Errorf("%q: %d items, %+v", junk, len(got), a.Damage())
+		}
 	}
 }

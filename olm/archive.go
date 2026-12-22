@@ -149,17 +149,29 @@ func Open(name string, opts ...Option) (*Archive, error) {
 // once, to find the folders, and no record.
 //
 // It returns [ErrFormat] when r is not a zip file whose directory can be read,
-// or holds neither anything under Local/ nor a category list.
+// or holds neither anything under Local/ nor a category list. With
+// [WithRecovery], a file with nothing to recover opens as an empty archive
+// whose [Archive.Damage] says so.
 func NewFile(r io.ReaderAt, size int64, opts ...Option) (*Archive, error) {
 	a := &Archive{cfg: newConfig(opts), src: &source{r: r}, folder: map[folderKey]*Folder{}}
 	a.log = &defectLog{max: a.cfg.limits.MaxDefects}
 	a.damage.max = a.cfg.limits.MaxDefects
 	var err error
+	nothing := false
 	if a.zip, err = openZip(a.src, size, &a.cfg); err != nil {
 		if failed := a.src.failure(); failed != nil {
 			return nil, failed
 		}
-		return nil, fmt.Errorf("%w: %w", ErrFormat, err)
+		if !a.cfg.recovery || !errors.Is(err, zip.ErrFormat) {
+			return nil, fmt.Errorf("%w: %w", ErrFormat, err)
+		}
+		// No entry was found: go on with an archive that holds none.
+		if a.zip, err = zip.OpenBytes(emptyZip); err != nil {
+			return nil, err
+		}
+		nothing = true
+		a.damage.add(Damage{Kind: DirectoryUnusable, Length: size})
+		a.log.add(DefectArchiveRecovered, "")
 	}
 	found := false
 	err = a.walk(func(e *zip.Entry) {
@@ -171,7 +183,7 @@ func NewFile(r io.ReaderAt, size int64, opts ...Option) (*Archive, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !found && !(a.cfg.recovery && len(a.zip.Damage()) > 0) {
+	if !found && !nothing && !(a.cfg.recovery && len(a.zip.Damage()) > 0) {
 		return nil, ErrFormat
 	}
 	slices.SortFunc(a.folders, func(x, y *Folder) int {
@@ -189,6 +201,9 @@ func NewFile(r io.ReaderAt, size int64, opts ...Option) (*Archive, error) {
 	a.noteDamage()
 	return a, nil
 }
+
+// emptyZip is an end of central directory record alone (APPNOTE 4.3.16).
+var emptyZip = append([]byte("PK\x05\x06"), make([]byte, 18)...)
 
 // openZip opens the zip with its own entry limits off: this package applies
 // them itself, so that what is within a limit is still read.
