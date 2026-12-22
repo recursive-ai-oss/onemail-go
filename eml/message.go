@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"recursiveai.org/go/onemail/internal/filetype"
 	"recursiveai.org/go/onemail/item"
 )
 
@@ -335,7 +336,7 @@ func (m *Message) attachment(e *Entity, disposition string) item.Attachment {
 	// Only a type the part does not state, or the one that says nothing, is
 	// guessed from the file name.
 	if _, _, stated := e.statedType(); e.kind == KindLeaf && (!stated && !e.digest || a.ContentType == "application/octet-stream") {
-		if t := typeByName(a.FileName); t != "" {
+		if t := filetype.ByName(a.FileName); t != "" {
 			a.ContentType, a.ContentTypeInferred = t, true
 		}
 	}
