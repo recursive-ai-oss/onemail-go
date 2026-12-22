@@ -6,7 +6,7 @@ require (
 	recursiveai.org/go/onehtml v1.6.1
 	recursiveai.org/go/oneimage v1.1.0
 	recursiveai.org/go/onemail v0.0.0-00010101000000-000000000000
-	recursiveai.org/go/onerender v1.5.0
+	recursiveai.org/go/onerender v1.5.1
 )
 
 require (

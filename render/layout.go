@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	"recursiveai.org/go/onehtml"
-	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onerender"
 	"recursiveai.org/go/onerender/pdf"
 )
@@ -38,9 +37,6 @@ func (j *job) layOut(scale float64, most int) (*layout, error) {
 	if err := p.LayoutContext(j.ctx); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEngine, err)
 	}
-	if err := checkRows(p.Tree()); err != nil {
-		return nil, err
-	}
 	pd, err := p.PaginateContext(j.ctx, onerender.PagedOptions{
 		Width: j.o.page.Width, Height: j.o.page.Height, Margin: j.o.page.Margin, MaxPages: most,
 	})
@@ -48,67 +44,6 @@ func (j *job) layOut(scale float64, most int) (*layout, error) {
 		return nil, fmt.Errorf("%w: %w", ErrEngine, err)
 	}
 	return &layout{page: p, dom: dom, paged: pd}, nil
-}
-
-// maxRowWork bounds the cost of finding page breaks in nested table rows.
-const maxRowWork = 1 << 22
-
-// checkRows refuses table rows nested so that pagination would not end. The
-// engine looks into a row's cells twice at each level of nesting, so its work
-// doubles with each, and it cannot be cancelled while it does: a few hundred
-// bytes of hostile mail would hold a processor for years. The rows counted are
-// those the styles make, anonymous ones included (CSS 2.2 section 17.2.1).
-func checkRows(t *onerender.Tree) error {
-	type step struct {
-		id     onerender.NodeID
-		parent onerender.Display
-		rows   int // the rows around the node
-	}
-	var work int64
-	stack := []step{{id: t.Root()}}
-	for len(stack) > 0 {
-		s := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		var display onerender.Display
-		rows := s.rows
-		if st := t.Style(s.id); st != nil {
-			display = st.Display
-			if display == onerender.DisplayNone {
-				continue
-			}
-			if makesRow(display, s.parent) {
-				if rows < 62 {
-					rows++
-				}
-				work += 1 << min(rows-1, 40)
-				if work > maxRowWork {
-					return fmt.Errorf("%w: %w", ErrEngine,
-						&item.LimitError{Limit: "nested table rows", Max: maxRowWork})
-				}
-			}
-		}
-		for c := t.FirstChild(s.id); c != onerender.NoNode; c = t.NextSibling(c) {
-			stack = append(stack, step{c, display, rows})
-		}
-	}
-	return nil
-}
-
-func makesRow(display, parent onerender.Display) bool {
-	switch display {
-	case onerender.DisplayTableRow:
-		return true
-	case onerender.DisplayTableCell:
-		return parent != onerender.DisplayTableRow
-	case onerender.DisplayTableRowGroup, onerender.DisplayTableHeaderGroup, onerender.DisplayTableFooterGroup:
-		return false
-	}
-	switch parent {
-	case onerender.DisplayTable, onerender.DisplayInlineTable, onerender.DisplayTableRowGroup,
-		onerender.DisplayTableHeaderGroup, onerender.DisplayTableFooterGroup:
-		return true
-	}
-	return false
 }
 
 // linkTargets gives the writer the places that links within the message go to.

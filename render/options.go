@@ -24,8 +24,7 @@ var (
 	// [Limits.MaxDuration].
 	ErrTimeLimit = errors.New("render: time limit")
 	// ErrEngine reports that the layout engine could not produce the output,
-	// for example a PDF that would not meet the profile asked for, or table
-	// rows nested too deeply to paginate.
+	// for example a PDF that would not meet the profile asked for.
 	ErrEngine = errors.New("render: layout engine")
 )
 

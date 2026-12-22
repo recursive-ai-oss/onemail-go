@@ -10,5 +10,5 @@ recursiveai.org/go/onepdf/fonts v1.0.1/go.mod h1:iToDUhROhW0S1MfZlUKQobOjHTXUWAV
 recursiveai.org/go/onepdf/fonts v1.0.1 h1:nG1wV0vO+N76aGuPQiMMct2lv6vBJzFmNa4dBMBRcRg=
 recursiveai.org/go/onepdf v1.0.1/go.mod h1:SK/ZnfTl1bQ3RgrNmQ8i1IR04Ck5XRqUdtLpBXf3RK8=
 recursiveai.org/go/onepdf v1.0.1 h1:pAn2urVfQbmxFzgazufsxzNtbBFCstVscjRXBdZmnQw=
-recursiveai.org/go/onerender v1.5.0/go.mod h1:Oltp0mjmzzIdKWEtK8078Ox4iMkHp4ljsVGx0pd4vWs=
-recursiveai.org/go/onerender v1.5.0 h1:HqYjdPQ8dGbCYdYBnhLH0yrEc6dLoT2JFuUe8MqL7ws=
+recursiveai.org/go/onerender v1.5.1/go.mod h1:Oltp0mjmzzIdKWEtK8078Ox4iMkHp4ljsVGx0pd4vWs=
+recursiveai.org/go/onerender v1.5.1 h1:uUy3SOZQnmkyMK+a9+RRNy2khdrlyZcUAq2vgkkUI6I=

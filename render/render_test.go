@@ -387,12 +387,8 @@ func FuzzDocumentRender(f *testing.F) {
 	})
 }
 
-// TestNestedRows: the engine's work doubles with each nested table row, so
-// deep nesting is refused, and the nesting that real mail has is not.
+// TestNestedRows: table rows nested deeper than real mail has them must end.
 func TestNestedRows(t *testing.T) {
-	nested := func(open, shut string, n int) *eml.Message {
-		return mail(t, strings.Repeat(open, n)+"x"+strings.Repeat(shut, n))
-	}
 	for name, open := range map[string]string{
 		"rows":             `<div style="display:table-row">`,
 		"cells":            `<div style="display:table-cell">`,
@@ -400,13 +396,9 @@ func TestNestedRows(t *testing.T) {
 		"inherited":        `<div style="display:table-row"><div style="display:inherit">`,
 		"by a style sheet": `<style>i{display:table-row}</style><i>`,
 	} {
-		_, err := render.PDF(io.Discard, nested(open, "", 60))
-		if !errors.Is(err, item.ErrLimit) {
+		if _, err := render.PDF(io.Discard, mail(t, strings.Repeat(open, 60)+"x")); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
-	}
-	if _, err := render.PDF(io.Discard, nested("<table><tr><td>a", "</td></tr></table>", 14)); err != nil {
-		t.Errorf("14 nested tables: %v", err)
 	}
 }
 
