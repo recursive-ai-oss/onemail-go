@@ -270,9 +270,10 @@ type onsetRule struct {
 // Bounds on the work a VTIMEZONE can ask for: yearly changes from 1601 to
 // 9999 are fewer than maxOnsets.
 const (
-	maxObservances = 1000
+	maxObservances = 500
+	maxZoneRules   = 100
 	maxOnsets      = 20_000
-	maxZoneEmpty   = 20_000
+	maxZoneEmpty   = 2000
 )
 
 func newFileZone(v *cl.Component) *fileZone {
@@ -298,7 +299,7 @@ func newFileZone(v *cl.Component) *fileZone {
 		slices.Sort(o.fixed)
 		for _, p := range x.Properties("RRULE") {
 			r, ok := cl.ParseRule(p.Value(), "")
-			if !ok || rules >= maxObservances {
+			if !ok || rules >= maxZoneRules {
 				continue
 			}
 			rules++

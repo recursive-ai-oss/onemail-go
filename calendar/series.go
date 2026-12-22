@@ -10,6 +10,14 @@ import (
 	cl "recursiveai.org/go/onemail/contentline"
 )
 
+// maxRules bounds the RRULEs, and the EXRULEs, of one component; RFC 5545
+// expects one. maxQueued bounds the instances held back to keep order, which
+// only an override that moves a long series far back can reach.
+const (
+	maxRules  = 100
+	maxQueued = 1 << 17
+)
+
 // frame is how the wall-clock times of one value map to instants.
 type frame struct {
 	kind cl.TimeKind
@@ -25,7 +33,10 @@ func (r *run) frame(t cl.Time) frame {
 	case cl.TimeUTC:
 		f.zone = utcZone
 	case cl.TimeZoned:
-		f.zone, _ = r.zones.Resolve(t.TZID)
+		if f.zone, _ = r.zones.Resolve(t.TZID); f.zone == nil {
+			// No instant can be claimed, so the time is a floating one.
+			f.kind, f.tzid = cl.TimeFloating, ""
+		}
 	}
 	return f
 }
@@ -293,7 +304,11 @@ func (s *series) exclude() {
 
 func (s *series) rules(name string, report bool) []cl.Rule {
 	var out []cl.Rule
-	for _, p := range s.master.Properties(name) {
+	for i, p := range s.master.Properties(name) {
+		if i == maxRules {
+			s.run.x.report.add(DefectInvalidRule, p.Offset())
+			break
+		}
 		rule, ok := cl.ParseRule(p.Value(), s.start.TZID)
 		switch {
 		case !ok:
@@ -625,7 +640,7 @@ func (s *series) advance() bool {
 				s.sources = nil
 			}
 		}
-		if len(s.queue) > 0 && s.queue[0].instant < bound {
+		if len(s.queue) > 0 && (s.queue[0].instant < bound || len(s.queue) >= maxQueued) {
 			p := heap.Pop(&s.queue).(*pending)
 			if s.emitted && p.instant == s.lastInstant && p.wall == s.lastWall && p.Origin != OriginOverride {
 				continue // the same instance from two sources

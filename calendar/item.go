@@ -90,7 +90,7 @@ func (c *Component) itemDate(t cl.Time) (item.Date, bool) {
 	case cl.TimeUTC:
 		return item.Date{Time: t.Wall, ZoneKnown: true}, true
 	case cl.TimeZoned:
-		if z, ok := c.cal.Zones().Resolve(t.TZID); ok {
+		if z, ok := c.Calendar().Zones().Resolve(t.TZID); ok {
 			instant, _ := z.UTC(t.Wall)
 			offset := int(t.Wall.Sub(instant) / time.Second)
 			return item.Date{Time: instant.In(time.FixedZone("", offset)), ZoneKnown: true}, true
@@ -185,7 +185,7 @@ func (c *Component) Attachments() ([]item.Attachment, error) {
 }
 
 // Defects returns those of the whole calendar.
-func (c *Component) Defects() []item.Defect { return slices.Clone(c.cal.Defects()) }
+func (c *Component) Defects() []item.Defect { return slices.Clone(c.Calendar().Defects()) }
 
 // Provenance gives the component's byte range when it is unchanged.
 func (c *Component) Provenance() item.Provenance {

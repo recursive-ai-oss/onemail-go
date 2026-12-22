@@ -1,6 +1,7 @@
 package calendar
 
 import (
+	"cmp"
 	"slices"
 	"time"
 
@@ -79,6 +80,10 @@ func newRuleGen(r cl.Rule, start int64, isDate bool, maxEmpty int) ruleGen {
 			r.ByDay = []cl.WeekdayNum{{Day: t.Weekday()}}
 		}
 	}
+	// Sorted, so that matching a day is a search and not a walk.
+	r.ByMonthDay, r.ByYearDay, r.ByWeekNo = sorted(r.ByMonthDay), sorted(r.ByYearDay), sorted(r.ByWeekNo)
+	r.ByDay = slices.Clone(r.ByDay)
+	slices.SortFunc(r.ByDay, compareDays)
 	if !r.HasWeekStart {
 		r.WeekStart = time.Monday
 	}
@@ -103,6 +108,10 @@ func newRuleGen(r cl.Rule, start int64, isDate bool, maxEmpty int) ruleGen {
 	}
 	g.r = r
 	return g
+}
+
+func compareDays(a, b cl.WeekdayNum) int {
+	return cmp.Or(cmp.Compare(a.Day, b.Day), cmp.Compare(a.Ordinal, b.Ordinal))
 }
 
 // ignoresOrdinals reports a BYDAY number where the frequency allows none.
@@ -362,7 +371,12 @@ func (g *ruleGen) match(d int64) bool {
 	}
 	// either reports whether a list names the n-th of count, from either end.
 	either := func(list []int, n, count int) bool {
-		return len(list) == 0 || slices.Contains(list, n) || slices.Contains(list, n-count-1)
+		if len(list) == 0 {
+			return true
+		}
+		_, fromStart := slices.BinarySearch(list, n)
+		_, fromEnd := slices.BinarySearch(list, n-count-1)
+		return fromStart || fromEnd
 	}
 	yd, yearDays := t.YearDay(), time.Date(y, 12, 31, 0, 0, 0, 0, time.UTC).YearDay()
 	monthDays := time.Date(y, m+1, 0, 0, 0, 0, 0, time.UTC).Day()
@@ -390,7 +404,10 @@ func (g *ruleGen) match(d int64) bool {
 	if r.Freq == cl.Yearly && len(r.ByMonth) == 0 {
 		pos, count = yd, yearDays
 	}
-	return slices.ContainsFunc(r.ByDay, func(w cl.WeekdayNum) bool {
-		return w.Day == t.Weekday() && (w.Ordinal == 0 || w.Ordinal == (pos-1)/7+1 || w.Ordinal == -((count-pos)/7+1))
-	})
+	for _, ordinal := range [3]int{0, (pos-1)/7 + 1, -((count-pos)/7 + 1)} {
+		if _, ok := slices.BinarySearchFunc(r.ByDay, cl.WeekdayNum{Ordinal: ordinal, Day: t.Weekday()}, compareDays); ok {
+			return true
+		}
+	}
+	return false
 }

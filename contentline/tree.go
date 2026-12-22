@@ -100,15 +100,15 @@ func (p *Property) ParamValues(name string) []string {
 	return out
 }
 
-// Encoding returns the transfer encoding as named by an ENCODING parameter or
-// a bare vCard 2.1 parameter, or "".
+// Encoding returns the transfer encoding named by an ENCODING parameter or a
+// bare vCard 2.1 parameter, in upper case, or "".
 func (p *Property) Encoding() string {
 	for _, q := range p.params {
 		if len(q.Values) > 0 && equalFold(q.Name, "ENCODING") {
-			return q.Values[0]
+			return UpperASCII(q.Values[0])
 		}
 		if q.Values == nil && (equalFold(q.Name, "BASE64") || equalFold(q.Name, "QUOTED-PRINTABLE")) {
-			return q.Name
+			return UpperASCII(q.Name)
 		}
 	}
 	return ""

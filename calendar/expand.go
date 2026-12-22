@@ -58,7 +58,7 @@ func (c *Calendar) Expand(opts ...Option) *Expansion {
 // Expand returns the occurrences of a VCALENDAR's components, or of the series
 // one event, to-do or journal belongs to.
 func (c *Component) Expand(opts ...Option) *Expansion {
-	x := &Expansion{source: c.cal, cfg: newConfig(opts)}
+	x := &Expansion{source: c.Calendar(), cfg: newConfig(opts)}
 	if c.Is("VCALENDAR") {
 		for _, m := range c.Children() {
 			if m.Is("VEVENT") || m.Is("VTODO") || m.Is("VJOURNAL") {
@@ -67,7 +67,7 @@ func (c *Component) Expand(opts ...Option) *Expansion {
 		}
 		return x
 	}
-	for _, m := range c.cal.Items() {
+	for _, m := range c.Calendar().Items() {
 		if m.Component == c.Component || c.UID() != "" && m.UID() == c.UID() && m.Is(c.Name()) {
 			x.members = append(x.members, m)
 		}

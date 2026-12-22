@@ -63,6 +63,10 @@ func (c *Calendar) wrapAll(list []*cl.Component) []*Component {
 	return out
 }
 
+// Component returns the typed view of a component of the calendar's
+// document.
+func (c *Calendar) Component(x *cl.Component) *Component { return c.wrap(x) }
+
 // Calendars returns the VCALENDAR objects in order.
 func (c *Calendar) Calendars() []*Component {
 	return c.wrapAll(c.doc.Root.Components("VCALENDAR"))

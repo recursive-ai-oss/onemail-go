@@ -1,7 +1,6 @@
 package calendar
 
 import (
-	"slices"
 	"strconv"
 	"strings"
 
@@ -21,13 +20,19 @@ type Component struct {
 
 // Calendar returns the calendar the component was read from, whose VTIMEZONEs
 // its times refer to.
-func (c *Component) Calendar() *Calendar { return c.cal }
+func (c *Component) Calendar() *Calendar {
+	if c.cal == nil {
+		// A Component made by hand has no file zones.
+		c.cal = &Calendar{doc: cl.New()}
+	}
+	return c.cal
+}
 
 // Children returns the direct child components.
-func (c *Component) Children() []*Component { return c.cal.wrapAll(c.Components("")) }
+func (c *Component) Children() []*Component { return c.Calendar().wrapAll(c.Components("")) }
 
 // Alarms returns the VALARM components.
-func (c *Component) Alarms() []*Component { return c.cal.wrapAll(c.Components("VALARM")) }
+func (c *Component) Alarms() []*Component { return c.Calendar().wrapAll(c.Components("VALARM")) }
 
 // TextOf returns the unescaped text of the first property of this name.
 func (c *Component) TextOf(name string) (string, bool) {
@@ -414,9 +419,7 @@ func (c *Component) SetDuration(d cl.Duration) error {
 		return err
 	}
 	for _, n := range []string{"DTEND", "DUE"} {
-		if slices.ContainsFunc(c.Properties(n), func(*cl.Property) bool { return true }) {
-			c.RemoveProperties(n)
-		}
+		c.RemoveProperties(n)
 	}
 	return nil
 }

@@ -117,24 +117,21 @@ func (r *Reader) Lines() iter.Seq[Line] {
 // feed is one line end.
 func (r *Reader) physical(pos int) (end, next int) {
 	d := r.data
-	i := bytes.IndexByte(d[pos:], '\n')
-	var span []byte
+	// One search for either byte: looking for each in turn would rescan a file
+	// that uses only one of them.
+	i := bytes.IndexAny(d[pos:], "\r\n")
 	if i < 0 {
-		span = d[pos:]
-	} else {
-		span = d[pos : pos+i]
+		return len(d), len(d)
 	}
-	cr := bytes.IndexByte(span, '\r')
-	if cr < 0 {
-		if i < 0 {
-			return len(d), len(d)
-		}
-		r.defects.addOnce(DefectBareLineFeed, pos+i)
-		return pos + i, pos + i + 1
+	end = pos + i
+	if d[end] == '\n' {
+		r.defects.addOnce(DefectBareLineFeed, end)
+		return end, end + 1
 	}
-	end = pos + cr
 	j := end + 1
-	for j < len(d) && d[j] == '\r' {
+	// Runs longer than this are read as separate line ends, which keeps a file
+	// of nothing but carriage returns linear.
+	for j < len(d) && j-end < 16 && d[j] == '\r' {
 		j++
 	}
 	if j < len(d) && d[j] == '\n' {
@@ -207,7 +204,30 @@ func (r *Reader) Next() (Line, bool) {
 	orphan := isWSP(r.data[start])
 	g := logical{max: r.cfg.limits.MaxLineBytes}
 	g.add(r.data[start:end])
-	for next < len(r.data) && isWSP(r.data[next]) {
+	qp := false
+	for next < len(r.data) {
+		// vCard 2.1 ends a quoted-printable line with "=" to continue it, on a
+		// line whose leading space, if any, is part of the value.
+		if !orphan && !r.cfg.noQP && !g.cut && g.n > 0 && g.bytes()[g.n-1] == '=' {
+			// The parameters are early in the line; looking no further keeps
+			// this linear.
+			if !qp && g.n < 4096 {
+				head := scanLine(g.bytes())
+				qp = head.colon >= 0 && g.n > head.colon+1 && encodingOf(head.params) == encQP
+			}
+			if qp {
+				r.defects.add(DefectQuotedPrintableSoftBreak, start)
+				g.trimLast()
+				e, n := r.physical(next)
+				g.add(r.data[next:e])
+				next = n
+				l.Folded = true
+				continue
+			}
+		}
+		if !isWSP(r.data[next]) {
+			break
+		}
 		e, n := r.physical(next)
 		g.add(r.data[next+1 : e])
 		next = n
@@ -217,22 +237,6 @@ func (r *Reader) Next() (Line, bool) {
 	if !orphan {
 		scan = scanLine(g.bytes())
 		enc := encodingOf(scan.params)
-		// vCard 2.1 ends a quoted-printable line with "=" to continue it.
-		if enc == encQP && !r.cfg.noQP && scan.colon >= 0 {
-			for next < len(r.data) && g.n > scan.colon+1 && !g.cut && g.bytes()[g.n-1] == '=' {
-				r.defects.add(DefectQuotedPrintableSoftBreak, start)
-				g.trimLast()
-				e, n := r.physical(next)
-				g.add(r.data[next:e])
-				next = n
-				for next < len(r.data) && isWSP(r.data[next]) {
-					e, n := r.physical(next)
-					g.add(r.data[next+1 : e])
-					next = n
-				}
-				l.Folded = true
-			}
-		}
 		// vCard 2.1 writers also continue base64 data without indenting it.
 		if enc == encBase64 && !r.cfg.noB64 && scan.colon >= 0 {
 			joined := false

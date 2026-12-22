@@ -98,7 +98,12 @@ func (c *Card) Attachments() ([]item.Attachment, error) {
 }
 
 // Defects returns those of the whole file.
-func (c *Card) Defects() []item.Defect { return slices.Clone(c.file.Defects()) }
+func (c *Card) Defects() []item.Defect {
+	if c.file == nil {
+		return nil
+	}
+	return slices.Clone(c.file.Defects())
+}
 
 // Provenance gives the card's byte range when it is unchanged.
 func (c *Card) Provenance() item.Provenance {

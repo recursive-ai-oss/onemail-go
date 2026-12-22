@@ -175,7 +175,7 @@ func (c *Card) value(p *cl.Property) Value {
 	}
 	v := Value{
 		Value: c.Text(p), Types: types(p), AltID: param("ALTID"), Language: param("LANGUAGE"),
-		ValueType: param("VALUE"), Label: param("LABEL"), Property: p,
+		ValueType: param("VALUE"), Label: strings.NewReplacer(`\n`, "\n", `\N`, "\n").Replace(param("LABEL")), Property: p,
 	}
 	for _, s := range p.ParamValues("PID") {
 		v.PID = append(v.PID, strings.Split(s, ",")...)
