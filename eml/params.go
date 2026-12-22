@@ -49,7 +49,10 @@ type segment struct {
 }
 
 type rawParam struct {
-	name string
+	// first is room for the one form most parameters have.
+	first segment
+	used  bool
+	name  string
 	// plain is the first name=value, whole the first name*=value.
 	plain, whole *segment
 	parts        []segment
@@ -228,6 +231,16 @@ func ParseParameters(b []byte) (value string, params Params, defects []item.Defe
 	return v.value, params, v.defects
 }
 
+// keep returns a copy of s that lasts as long as p.
+func (p *rawParam) keep(s segment) *segment {
+	if !p.used {
+		p.first, p.used = s, true
+		return &p.first
+	}
+	c := s
+	return &c
+}
+
 // structured is a value with its parameters not yet decoded.
 type structured struct {
 	value   string
@@ -251,15 +264,22 @@ func (v *structured) boundary() ([]byte, bool) {
 	return nil, false
 }
 
-func parseValue(b []byte) (out structured) {
-	f := &out.defects
-	end := endOfSegment(b, 0)
+// headValue returns the value that stands before the parameters, in lower case,
+// and where it ends.
+func headValue(b []byte) (value string, end int) {
+	end = endOfSegment(b, 0)
 	first := stripComments(b[:end])
 	// Comments may also stand around the "/" of a media type.
 	if i := bytes.IndexByte(first, '('); i >= 0 {
 		first = bytes.TrimRight(first[:i], " \t\r\n")
 	}
-	out.value = strings.ToLower(string(first))
+	return strings.ToLower(string(first)), end
+}
+
+func parseValue(b []byte) (out structured) {
+	f := &out.defects
+	value, end := headValue(b)
+	out.value = value
 	var byName map[string]*rawParam
 	count := 0
 	for i := end + 1; i < len(b); i = end + 1 {
@@ -307,22 +327,40 @@ func parseValue(b []byte) (out structured) {
 				s.number, key = n, key[:star]
 			}
 		}
-		p := byName[key]
+		var p *rawParam
+		if byName != nil {
+			p = byName[key]
+		} else {
+			for _, q := range out.params {
+				if q.name == key {
+					p = q
+					break
+				}
+			}
+		}
 		if p == nil {
 			p = &rawParam{name: key}
-			if byName == nil {
-				byName = map[string]*rawParam{}
+			if out.params == nil {
+				out.params = make([]*rawParam, 0, 2)
 			}
-			byName[key] = p
 			out.params = append(out.params, p)
+			// Many names are looked up in a map, so that they take linear time.
+			if byName != nil {
+				byName[key] = p
+			} else if len(out.params) > 16 {
+				byName = map[string]*rawParam{}
+				for _, q := range out.params {
+					byName[q.name] = q
+				}
+			}
 		}
 		switch {
 		case s.number >= 0:
 			p.parts = append(p.parts, s)
 		case s.extended && p.whole == nil:
-			p.whole = &s
+			p.whole = p.keep(s)
 		case !s.extended && p.plain == nil:
-			p.plain = &s
+			p.plain = p.keep(s)
 		default:
 			f.add(DefectDuplicateParameter, i)
 		}

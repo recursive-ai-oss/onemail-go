@@ -3,6 +3,7 @@ package smtp
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"slices"
@@ -177,6 +178,12 @@ func (c *Client) Send(ctx context.Context, msg *Message, opts ...SendOption) (*R
 }
 
 func ascii(b []byte) bool {
+	for len(b) >= 8 {
+		if binary.LittleEndian.Uint64(b)&0x8080808080808080 != 0 {
+			return false
+		}
+		b = b[8:]
+	}
 	for _, c := range b {
 		if c >= 0x80 {
 			return false
@@ -292,7 +299,18 @@ func (c *Client) prepare(msg *Message, sc *sendConfig) (p *plan, err error) {
 	}
 
 	size, eight := int64(-1), false
-	if msg.stream == nil {
+	// A message held in memory whose line ends need no change is measured and
+	// sent from its own bytes.
+	var held []byte
+	if msg.data != nil && msg.tree == nil && (cfg.noNormalize || binary || normalized(msg.data)) {
+		held = msg.data[len(h.all):]
+		size, eight = int64(len(h.sent)+len(held)), !ascii(h.sent) || !ascii(held)
+	}
+	if held != nil && !(facts.binary && !binaryOK || eight && !eightOK) {
+		body.Close()
+		body = io.NopCloser(nil)
+		p.content = io.MultiReader(bytes.NewReader(h.sent), bytes.NewReader(held))
+	} else if msg.stream == nil {
 		if size, eight, err = measure(content(h, body)); err != nil {
 			return nil, err
 		}
@@ -482,7 +500,12 @@ func (c *Client) abandon(ctx context.Context) error {
 
 func (c *Client) sendData(ctx context.Context, p *plan) error {
 	w := c.conn.dataWriter(ctx)
-	buf := make([]byte, 32<<10)
+	n := int64(32 << 10)
+	if size := p.result.Size; size >= 0 {
+		// One byte more, so that the end is seen without growing.
+		n = min(n, size+1)
+	}
+	buf := make([]byte, max(n, 512))
 	for {
 		n, err := p.content.Read(buf)
 		if p.sevenBit && !ascii(buf[:n]) {

@@ -103,7 +103,7 @@ type mhtmlScope struct {
 // MHTMLOf returns the view of e, and false when e is neither a
 // multipart/related nor an HTML part with a Content-Location.
 func MHTMLOf(e *Entity) (*MHTML, bool) {
-	t, _ := e.ContentType()
+	t := e.mediaType()
 	_, located := e.Header.Lookup("Content-Location")
 	if !(t == "multipart/related" && e.kind == KindMultipart) && !(t == "text/html" && e.kind == KindLeaf && located) {
 		return nil, false
@@ -125,10 +125,10 @@ func FindMHTML(e *Entity) (*MHTML, bool) {
 	for len(stack) > 0 {
 		n := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		if t, _ := n.e.ContentType(); t == "multipart/related" && n.e.kind == KindMultipart {
+		if t := n.e.mediaType(); t == "multipart/related" && n.e.kind == KindMultipart {
 			var around []*Entity
 			for p := n.parent; p != nil; p = p.parent {
-				if t, _ := p.e.ContentType(); t == "multipart/related" {
+				if t := p.e.mediaType(); t == "multipart/related" {
 					around = append(around, p.e)
 				}
 			}
@@ -216,7 +216,7 @@ func headerURI(e *Entity, name string) string {
 
 func newResource(e *Entity, around string) *Resource {
 	r := &Resource{ContentID: e.ContentID(), ContentLocation: headerURI(e, "Content-Location"), Entity: e}
-	r.MediaType, _ = e.ContentType()
+	r.MediaType = e.mediaType()
 	r.base = entityBase(e, around)
 	if r.ContentLocation != "" {
 		// The location is not the base of itself.

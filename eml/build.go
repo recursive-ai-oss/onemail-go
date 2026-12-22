@@ -177,7 +177,7 @@ func appendWords(out []byte, s string, c charset.Encoding, first int) []byte {
 	}
 	name := c.Name()
 	overhead := len("=??q??=") + len(name)
-	cost := func(b []byte) (q, b64 int) {
+	qLength := func(b []byte) (q int) {
 		for _, x := range b {
 			if x == ' ' || qSafe(x) && x != '+' && x != '/' {
 				q++
@@ -185,26 +185,40 @@ func appendWords(out []byte, s string, c charset.Encoding, first int) []byte {
 				q += 3
 			}
 		}
-		return q, (len(b) + 2) / 3 * 4
+		return q
 	}
-	q, b64 := cost(encode(s))
-	useQ := q <= b64
+	all := encode(s)
+	useQ := qLength(all) <= (len(all)+2)/3*4
 	for room := first - overhead; len(s) > 0; room = 75 - overhead {
 		n := 0
 		var data []byte
-		for n < len(s) {
+		for q := 0; n < len(s); {
 			_, w := utf8.DecodeRuneInString(s[n:])
-			next := encode(s[:n+w])
-			q, b64 := cost(next)
-			size := b64
+			// UTF-8 is counted a character at a time. Another charset may keep
+			// state, so the whole word is encoded again.
+			var next []byte
+			nextQ, length := q, n+w
+			if c == charset.UTF8 {
+				for i := n; i < n+w; i++ {
+					one := [1]byte{s[i]}
+					nextQ += qLength(one[:])
+				}
+			} else {
+				next = encode(s[:n+w])
+				nextQ, length = qLength(next), len(next)
+			}
+			size := (length + 2) / 3 * 4
 			if useQ {
-				size = q
+				size = nextQ
 			}
 			// A word holds at least one character.
 			if size > room && n > 0 {
 				break
 			}
-			n, data = n+w, next
+			n, q, data = n+w, nextQ, next
+		}
+		if c == charset.UTF8 {
+			data = all[len(all)-len(s):][:n]
 		}
 		if len(out) > 0 && out[len(out)-1] != ' ' {
 			out = append(out, ' ')
@@ -266,7 +280,8 @@ func (h *Header) adapt(f Field) Field {
 // the Header stay as they are.
 func (h *Header) edit() []Field {
 	h.changed = true
-	return slices.Clone(h.fields)
+	// Room for one more, so that adding a field copies the list once.
+	return append(make([]Field, 0, len(h.fields)+1), h.fields...)
 }
 
 // Set gives the field a new value: the first field of that name is replaced

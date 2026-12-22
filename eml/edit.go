@@ -5,6 +5,7 @@ package eml
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -113,7 +114,7 @@ func (e *Entity) SetBoundary(boundary string) error {
 	if !validBoundary(boundary) {
 		return fmt.Errorf("%w: boundary %q", ErrInvalidHeader, boundary)
 	}
-	t, _ := e.ContentType()
+	t := e.mediaType()
 	e.chooser = nil
 	e.setBoundary(t, boundary)
 	return nil
@@ -326,7 +327,7 @@ func (e *Entity) resolve() error {
 		return err
 	}
 	defer r.Close()
-	mediaType, _ := e.ContentType()
+	mediaType := e.mediaType()
 	// Only text and embedded messages are written in a form that depends on
 	// what they hold.
 	var shape textShape
@@ -385,7 +386,19 @@ type textShape struct {
 }
 
 func (s *textShape) Write(p []byte) (int, error) {
-	for _, c := range p {
+	for i := 0; i < len(p); i++ {
+		// Eight printable ASCII characters at a time: they change nothing but
+		// the length of the line.
+		for !s.cr && i+8 <= len(p) && allPrintable(binary.LittleEndian.Uint64(p[i:])) {
+			if s.line += 8; s.line > maxLine {
+				s.long = true
+			}
+			i += 8
+		}
+		if i >= len(p) {
+			break
+		}
+		c := p[i]
 		if s.cr && c != '\n' {
 			s.bare = true
 		}
@@ -412,6 +425,13 @@ func (s *textShape) Write(p []byte) (int, error) {
 		}
 	}
 	return len(p), nil
+}
+
+// allPrintable reports whether each byte of x is from 0x20 to 0x7E.
+func allPrintable(x uint64) bool {
+	const ones, high = 0x0101010101010101, 0x8080808080808080
+	del := x ^ 0x7F*ones
+	return (x|(x-0x20*ones)&^x|(del-ones)&^del)&high == 0
 }
 
 // finder looks for a line that reads as a delimiter of a boundary, across
@@ -560,7 +580,7 @@ func (e *Entity) checkBoundary() error {
 		if !validBoundary(next) {
 			return fmt.Errorf("%w: boundary %q", ErrInvalidHeader, next)
 		}
-		t, _ := e.ContentType()
+		t := e.mediaType()
 		e.setBoundary(t, next)
 	}
 }

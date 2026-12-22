@@ -145,27 +145,62 @@ func (c *crlfReader) Read(p []byte) (int, error) {
 		}
 		n, err := c.r.Read(c.in[:])
 		c.err = err
-		out := c.buf[:0]
-		for _, b := range c.in[:n] {
-			if c.cr {
-				c.cr = false
-				out = append(out, '\r', '\n')
-				if b == '\n' {
-					continue
-				}
-			}
-			switch b {
-			case '\r':
-				c.cr = true
-			case '\n':
-				out = append(out, '\r', '\n')
-			default:
-				out = append(out, b)
-			}
-		}
+		out := c.appendCRLF(c.buf[:0], c.in[:n])
 		c.buf, c.out = out, out
 	}
 	n := copy(p, c.out)
 	c.out = c.out[n:]
 	return n, nil
+}
+
+// appendCRLF appends in to dst, a line at a time, with bare CR and LF made
+// CRLF. A CR that ends in is held until what follows it is known.
+func (c *crlfReader) appendCRLF(dst, in []byte) []byte {
+	if c.cr && len(in) > 0 {
+		c.cr = false
+		dst = append(dst, '\r', '\n')
+		if in[0] == '\n' {
+			in = in[1:]
+		}
+	}
+	for len(in) > 0 {
+		lf := bytes.IndexByte(in, '\n')
+		line := in
+		if lf >= 0 {
+			line = in[:lf]
+		}
+		switch cr := bytes.IndexByte(line, '\r'); {
+		case cr < 0 && lf < 0:
+			return append(dst, line...)
+		case cr < 0:
+			dst = append(append(dst, line...), '\r', '\n')
+			in = in[lf+1:]
+		case lf >= 0 && cr == lf-1:
+			dst = append(dst, in[:lf+1]...)
+			in = in[lf+1:]
+		case cr == len(in)-1:
+			c.cr = true
+			return append(dst, in[:cr]...)
+		default:
+			// A bare CR inside the line.
+			dst = append(append(dst, in[:cr]...), '\r', '\n')
+			in = in[cr+1:]
+		}
+	}
+	return dst
+}
+
+// normalized reports whether data has no bare CR or LF.
+func normalized(data []byte) bool {
+	for len(data) > 0 {
+		lf := bytes.IndexByte(data, '\n')
+		if lf < 0 {
+			return bytes.IndexByte(data, '\r') < 0
+		}
+		if cr := bytes.IndexByte(data[:lf], '\r'); cr < 0 || cr != lf-1 {
+			return false
+		}
+		data = data[lf+1:]
+	}
+	return true
 }

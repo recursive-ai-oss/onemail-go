@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"slices"
+	"sync"
 
 	"recursiveai.org/go/onemail/pst/ndb"
 )
@@ -97,6 +98,20 @@ func (h *HeapBuilder) alloc(n int) (HID, []byte, error) {
 	return HID(uint32(b.index)<<16 | uint32(len(b.ends))<<5), b.data[start:], nil
 }
 
+// blockBuffers holds zeroed buffers for heap blocks. A store holds many small
+// heaps, and each would otherwise cost a block of fresh memory.
+var blockBuffers = sync.Pool{New: func() any { return new([heapBlockData]byte) }}
+
+// release gives the buffer of a written block back: the writer has its own copy
+// of the bytes.
+func release(b *openBlock) {
+	if cap(b.data) == heapBlockData {
+		clear(b.data)
+		blockBuffers.Put((*[heapBlockData]byte)(b.data[:heapBlockData]))
+	}
+	b.data = nil
+}
+
 // open seals the current block and starts the next.
 func (h *HeapBuilder) open() error {
 	if h.blocks >= heapMaxBlocks {
@@ -108,7 +123,7 @@ func (h *HeapBuilder) open() error {
 		}
 	}
 	i := h.blocks
-	b := &openBlock{data: make([]byte, blockHeader(i), heapBlockData), index: i}
+	b := &openBlock{data: blockBuffers.Get().(*[heapBlockData]byte)[:blockHeader(i)], index: i}
 	if i == 0 || isBitmap(i) {
 		b.pinned = true
 	}
@@ -155,6 +170,7 @@ func (h *HeapBuilder) seal(more bool) error {
 		}
 	} else {
 		err = h.tree.Add(b.data)
+		release(b)
 	}
 	h.cur = nil
 	return err
@@ -186,6 +202,7 @@ func (h *HeapBuilder) Finish() (ndb.DataInfo, error) {
 		if err := h.tree.Fill(b.slot, b.data); err != nil {
 			return ndb.DataInfo{}, err
 		}
+		release(b)
 	}
 	return h.tree.Finish()
 }

@@ -268,9 +268,15 @@ func (d *Data) ReadAt(p []byte, off int64) (n int, err error) {
 	return n, nil
 }
 
+// section reads the data. It tells its length, so that the whole can be read
+// into one buffer.
+type section struct{ *io.SectionReader }
+
+func (section) Close() error { return nil }
+
 // Open returns a reader of the data from its start.
 func (d *Data) Open() (io.ReadCloser, error) {
-	return io.NopCloser(io.NewSectionReader(d, 0, d.size)), nil
+	return section{io.NewSectionReader(d, 0, d.size)}, nil
 }
 
 // Subnode is an entry of a subnode tree (MS-PST section 2.2.2.8.3.3).

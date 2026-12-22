@@ -66,7 +66,20 @@ type decodedContent struct {
 	size     int64
 }
 
+// wholeDecode is the largest body held in memory that is decoded in one step.
+const wholeDecode = 64 << 10
+
+// decoded reads a body decoded in one step, and tells its length.
+type decoded struct{ *bytes.Reader }
+
+func (decoded) Close() error { return nil }
+
 func (c *decodedContent) Open() (io.ReadCloser, error) {
+	if span, ok := c.raw.(*spanContent); ok && span.src.data != nil && span.n <= wholeDecode {
+		state := transferState{encoding: c.encoding}
+		out, _ := state.decode(make([]byte, 0, span.n), span.src.data[span.off:span.off+span.n], true)
+		return decoded{bytes.NewReader(out)}, nil
+	}
 	r, err := c.raw.Open()
 	if err != nil {
 		return nil, err

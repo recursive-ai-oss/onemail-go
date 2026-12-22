@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"sync"
 )
 
 // Limits of the structures a BlockBuilder writes (MS-PST sections 2.2.2.8.3.2
@@ -133,7 +134,11 @@ func (b *BlockBuilder) Data(data []byte) (DataInfo, error) {
 // WriteData writes what r yields as a data tree, a block at a time.
 func (b *BlockBuilder) WriteData(r io.Reader) (DataInfo, error) {
 	t := b.Tree()
-	chunk := make([]byte, maxBlockData)
+	// Each block is copied out as it is written, so the buffer can serve the
+	// next value.
+	held := chunks.Get().(*[maxBlockData]byte)
+	defer chunks.Put(held)
+	chunk := held[:]
 	for {
 		n, err := io.ReadFull(r, chunk)
 		if n > 0 {
@@ -149,6 +154,9 @@ func (b *BlockBuilder) WriteData(r io.Reader) (DataInfo, error) {
 		}
 	}
 }
+
+// chunks holds the buffers WriteData reads into.
+var chunks = sync.Pool{New: func() any { return new([maxBlockData]byte) }}
 
 // TreeWriter writes a data tree block by block.
 type TreeWriter struct {

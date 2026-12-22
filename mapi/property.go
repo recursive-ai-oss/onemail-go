@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"io"
 	"math"
+	"strings"
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -227,9 +228,14 @@ func (p Property) memory(i int) ([]byte, bool) {
 }
 
 // memoryContent is a value of a multi-valued property held in memory.
+// sized is a reader that tells its length, so that it is read into one buffer.
+type sized struct{ *bytes.Reader }
+
+func (sized) Close() error { return nil }
+
 type memoryContent []byte
 
-func (m memoryContent) Open() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(m)), nil }
+func (m memoryContent) Open() (io.ReadCloser, error) { return sized{bytes.NewReader(m)}, nil }
 func (m memoryContent) Size() (int64, error)         { return int64(len(m)), nil }
 
 // ValueSize returns the number of bytes of value i.
@@ -441,8 +447,15 @@ func FromFileTime(v uint64) (time.Time, bool) {
 }
 
 func utf16Bytes(s string) []byte {
-	b := make([]byte, 0, len(s)*2)
-	for _, r := range s {
+	ascii := 0
+	for ascii < len(s) && s[ascii] < utf8.RuneSelf {
+		ascii++
+	}
+	b := make([]byte, 2*ascii, len(s)*2)
+	for i := range ascii {
+		b[2*i] = s[i]
+	}
+	for _, r := range s[ascii:] {
 		if r >= 0x10000 && r <= 0x10FFFF {
 			r -= 0x10000
 			b = binary.LittleEndian.AppendUint16(b, uint16(0xD800+r>>10))
@@ -467,25 +480,45 @@ func narrowString(b []byte, enc charset.Encoding) string {
 // pair is dropped, and unpaired surrogates become U+FFFD.
 func utf16String(b []byte) string {
 	b = b[:len(b)&^1]
-	out := make([]byte, 0, len(b)/2)
-	for i := 0; i < len(b); i += 2 {
+	var out strings.Builder
+	out.Grow(len(b) / 2)
+	// Characters gather in chunk on their way to out, four at a time while
+	// they are ASCII.
+	var chunk [128]byte
+	n := 0
+	for i := 0; i < len(b); {
+		if n > len(chunk)-utf8.UTFMax {
+			out.Write(chunk[:n])
+			n = 0
+		}
+		if i+8 <= len(b) && n <= len(chunk)-4 {
+			v := binary.LittleEndian.Uint64(b[i:])
+			// All four are below 0x80 and none is the NUL that ends the text.
+			if v&0xFF80FF80FF80FF80 == 0 && (v-0x0001000100010001)&0x8000800080008000 == 0 {
+				chunk[n], chunk[n+1], chunk[n+2], chunk[n+3] = byte(v), byte(v>>16), byte(v>>32), byte(v>>48)
+				n, i = n+4, i+8
+				continue
+			}
+		}
 		r := rune(binary.LittleEndian.Uint16(b[i:]))
+		i += 2
 		if r == 0 {
 			break
 		}
 		if utf16.IsSurrogate(r) {
-			if i+3 < len(b) {
-				if pair := utf16.DecodeRune(r, rune(binary.LittleEndian.Uint16(b[i+2:]))); pair != utf8.RuneError {
-					out = utf8.AppendRune(out, pair)
-					i += 2
-					continue
-				}
+			pair := utf8.RuneError
+			if i+1 < len(b) {
+				pair = utf16.DecodeRune(r, rune(binary.LittleEndian.Uint16(b[i:])))
 			}
-			r = utf8.RuneError
+			if pair != utf8.RuneError {
+				i += 2
+			}
+			r = pair
 		}
-		out = utf8.AppendRune(out, r)
+		n += utf8.EncodeRune(chunk[n:], r)
 	}
-	return string(out)
+	out.Write(chunk[:n])
+	return out.String()
 }
 
 // AppTime returns the value of a floating-time property as a time: days since

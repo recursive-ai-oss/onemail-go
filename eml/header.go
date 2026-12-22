@@ -2,6 +2,7 @@ package eml
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"iter"
 	"strings"
@@ -247,8 +248,12 @@ func (f Field) byteDefects() found {
 		}
 	}
 	eight := -1
-	for i, c := range f.line {
-		switch {
+	for i := 0; i < len(f.line); i++ {
+		if i+8 <= len(f.line) && allPrintable(binary.LittleEndian.Uint64(f.line[i:])) {
+			i += 7
+			continue
+		}
+		switch c := f.line[i]; {
 		case c == 0:
 			d.add(DefectNULInHeader, at+i)
 		case c == '\r':

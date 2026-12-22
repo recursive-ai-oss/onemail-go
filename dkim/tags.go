@@ -54,7 +54,7 @@ func ParseTags(b []byte) (Tags, error) {
 		}
 	}
 	s := string(b)
-	var tags Tags
+	tags := make(Tags, 0, min(strings.Count(s, ";")+1, maxTags))
 	duplicate := false
 	for at := 0; ; {
 		end := len(s)

@@ -63,14 +63,12 @@ type Body struct {
 // Text reads the body and decodes it. Line endings are left as stored. The
 // whole body is held in memory; use Content to stream a large one.
 func (b *Body) Text() (string, error) {
-	r, err := b.Content.Open()
-	if err != nil {
-		return "", err
-	}
-	defer r.Close()
-	data, err := io.ReadAll(r)
-	if err != nil {
-		return "", err
+	data, ok := b.Content.(byteContent)
+	if !ok {
+		var err error
+		if data, err = readContent(b.Content); err != nil {
+			return "", err
+		}
 	}
 	if b.Decode == nil {
 		return string(data), nil
@@ -108,4 +106,24 @@ type Attachment struct {
 	Missing bool
 	// Embedded opens the attached item; nil when the attachment is not an item.
 	Embedded func() (Item, error)
+}
+
+// expected bounds the room made for content on the word of its reader.
+const expected = 4 << 20
+
+// readContent reads all of c, into one buffer when its reader tells the length.
+func readContent(c Content) ([]byte, error) {
+	r, err := c.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	s, ok := r.(interface{ Size() int64 })
+	if !ok {
+		return io.ReadAll(r)
+	}
+	var b bytes.Buffer
+	b.Grow(int(max(0, min(s.Size(), expected))) + bytes.MinRead)
+	_, err = b.ReadFrom(r)
+	return b.Bytes(), err
 }

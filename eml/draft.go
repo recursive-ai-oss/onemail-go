@@ -239,15 +239,25 @@ func (d *Draft) multipart(subtype string, parts []*Entity) (*Entity, error) {
 }
 
 func textPart(text, subtype string) (*Entity, error) {
-	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\n", "\r\n")
+	// Line ends become CRLF; a CR alone is left as it is.
+	data := make([]byte, 0, len(text)+strings.Count(text, "\n"))
+	for rest := text; ; {
+		i := strings.IndexByte(rest, '\n')
+		if i < 0 {
+			data = append(data, rest...)
+			break
+		}
+		data = append(append(data, strings.TrimSuffix(rest[:i], "\r")...), '\r', '\n')
+		rest = rest[i+1:]
+	}
 	charset := "us-ascii"
-	for i := 0; i < len(text); i++ {
-		if text[i] >= 0x80 {
+	for _, c := range data {
+		if c >= 0x80 {
 			charset = "utf-8"
 			break
 		}
 	}
-	return NewPart("text/"+subtype+"; charset="+charset, item.Bytes([]byte(text)))
+	return NewPart("text/"+subtype+"; charset="+charset, item.Bytes(data))
 }
 
 func (d *Draft) attachment(a Attachment) (*Entity, error) {

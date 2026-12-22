@@ -88,16 +88,23 @@ func sum(c item.Content) (uint16, int64, error) {
 }
 
 func sumBytes(b []byte) (total uint16) {
-	// Eight bytes at a time, as four 16-bit sums of two bytes each. A step adds
-	// at most 510 to each, so 128 steps fit before they are added up.
-	for len(b) >= 8 {
-		var lanes uint64
-		for range min(len(b)/8, 128) {
-			x := binary.LittleEndian.Uint64(b)
-			lanes += x&0x00ff00ff00ff00ff + x>>8&0x00ff00ff00ff00ff
-			b = b[8:]
+	// Thirty-two bytes at a time, as two sets of four 16-bit sums, each of two
+	// bytes a step. A step adds at most 1020 to each, so 64 steps fit before
+	// they are added up.
+	const mask = 0x00ff00ff00ff00ff
+	for len(b) >= 32 {
+		var first, second uint64
+		for range min(len(b)/32, 64) {
+			w := b[:32]
+			x, y := binary.LittleEndian.Uint64(w), binary.LittleEndian.Uint64(w[8:])
+			first += x&mask + x>>8&mask + y&mask + y>>8&mask
+			x, y = binary.LittleEndian.Uint64(w[16:]), binary.LittleEndian.Uint64(w[24:])
+			second += x&mask + x>>8&mask + y&mask + y>>8&mask
+			b = b[32:]
 		}
-		total += uint16(lanes) + uint16(lanes>>16) + uint16(lanes>>32) + uint16(lanes>>48)
+		for _, lanes := range [...]uint64{first, second} {
+			total += uint16(lanes) + uint16(lanes>>16) + uint16(lanes>>32) + uint16(lanes>>48)
+		}
 	}
 	for _, c := range b {
 		total += uint16(c)

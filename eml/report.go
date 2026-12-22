@@ -88,7 +88,7 @@ func ReportOf(e *Entity) (*Report, bool) {
 		}
 	}
 	if r.Machine != nil {
-		mt, _ := r.Machine.ContentType()
+		mt := r.Machine.mediaType()
 		r.Kind = reportKind(mt)
 	}
 	if r.Type == "" || r.Machine == nil || r.Kind != ReportOther && r.Type != r.Kind.String() {
@@ -118,7 +118,7 @@ func (r *Report) HeadersOnly() bool {
 	if r.Original == nil {
 		return false
 	}
-	switch t, _ := r.Original.ContentType(); t {
+	switch t := r.Original.mediaType(); t {
 	case "text/rfc822-headers", "message/rfc822-headers", "message/global-headers":
 		return true
 	}
@@ -136,7 +136,7 @@ func (r *Report) OriginalMessage(opts ...Option) (*Message, error) {
 	if o.kind == KindMessage && o.embedded != nil {
 		return NewMessage(o.embedded), nil
 	}
-	t, _ := o.ContentType()
+	t := o.mediaType()
 	if !r.HeadersOnly() && t != "message/rfc822" && t != "message/global" {
 		return nil, nil
 	}

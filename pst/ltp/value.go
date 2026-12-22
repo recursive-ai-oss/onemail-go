@@ -110,6 +110,11 @@ func (v Value) Size() (int64, error) {
 	return int64(len(b)), err
 }
 
+// memory reads a value held in memory, and tells its length.
+type memory struct{ *bytes.Reader }
+
+func (memory) Close() error { return nil }
+
 // Open returns a reader of the value. It returns [ErrUnreadable] when the value
 // is damaged.
 func (v Value) Open() (io.ReadCloser, error) {
@@ -122,7 +127,7 @@ func (v Value) Open() (io.ReadCloser, error) {
 	case d != nil:
 		return d.Open()
 	}
-	return io.NopCloser(bytes.NewReader(b)), nil
+	return memory{bytes.NewReader(b)}, nil
 }
 
 // Bytes returns the whole value, a copy. It returns nil and no error for a

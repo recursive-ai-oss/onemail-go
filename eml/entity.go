@@ -128,6 +128,20 @@ func (e *Entity) ContentType() (mediaType string, params Params) {
 	return "text/plain", nil
 }
 
+// mediaType is ContentType without the parameters, which cost the most to
+// read.
+func (e *Entity) mediaType() string {
+	if f, ok := e.Header.Lookup("Content-Type"); ok {
+		value, _ := headValue(f.Raw())
+		if t, ok := parseMediaType(value); ok {
+			return t
+		}
+	} else if e.digest {
+		return "message/rfc822"
+	}
+	return "text/plain"
+}
+
 // statedType returns the type the header states, if it is usable.
 func (e *Entity) statedType() (mediaType string, params Params, ok bool) {
 	f, ok := e.Header.Lookup("Content-Type")

@@ -270,7 +270,7 @@ func (m *Message) bodyEntity(want string) *Entity {
 		stack = stack[:len(stack)-1]
 		switch e.kind {
 		case KindLeaf:
-			if t, _ := e.ContentType(); t == want {
+			if t := e.mediaType(); t == want {
 				if d, _ := e.Disposition(); d != "attachment" {
 					return e
 				}
@@ -279,7 +279,7 @@ func (m *Message) bodyEntity(want string) *Entity {
 			if len(e.parts) == 0 {
 				continue
 			}
-			switch t, _ := e.ContentType(); t {
+			switch t := e.mediaType(); t {
 			case "multipart/alternative":
 				// The last matching child wins, so it is looked at first.
 				stack = append(stack, e.parts...)
@@ -320,7 +320,7 @@ func (m *Message) attachments() []item.Attachment {
 		stack = stack[:len(stack)-1]
 		e := n.e
 		if e.kind == KindMultipart {
-			t, _ := e.ContentType()
+			t := e.mediaType()
 			for i := len(e.parts) - 1; i >= 0; i-- {
 				stack = append(stack, next{e.parts[i], t == "multipart/alternative"})
 			}
@@ -334,7 +334,7 @@ func (m *Message) attachments() []item.Attachment {
 			continue
 		}
 		disposition, _ := e.Disposition()
-		if mediaType, _ := e.ContentType(); n.alternative && disposition != "attachment" &&
+		if mediaType := e.mediaType(); n.alternative && disposition != "attachment" &&
 			strings.HasPrefix(mediaType, "text/") {
 			continue
 		}
@@ -345,7 +345,7 @@ func (m *Message) attachments() []item.Attachment {
 
 func (m *Message) attachment(e *Entity, disposition string) item.Attachment {
 	a := item.Attachment{FileName: e.FileName(), ContentID: e.ContentID(), Content: e.Content()}
-	a.ContentType, _ = e.ContentType()
+	a.ContentType = e.mediaType()
 	a.Inline = disposition != "attachment" && a.ContentID != ""
 	if f, ok := e.Header.Lookup("Content-Location"); ok {
 		a.ContentLocation = f.Text()

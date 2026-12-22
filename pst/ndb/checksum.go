@@ -39,6 +39,12 @@ func Decode(data []byte, method Encryption, bid BID) {
 }
 
 func substitute(data []byte, table *[256]byte) {
+	for len(data) >= 8 {
+		d := data[:8]
+		d[0], d[1], d[2], d[3] = table[d[0]], table[d[1]], table[d[2]], table[d[3]]
+		d[4], d[5], d[6], d[7] = table[d[4]], table[d[5]], table[d[6]], table[d[7]]
+		data = data[8:]
+	}
 	for i, b := range data {
 		data[i] = table[b]
 	}

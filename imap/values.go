@@ -182,6 +182,10 @@ func literalAt(line []byte, pos int) (size int64, ok bool) {
 	return size, true
 }
 
+// trustedLiteral is how much room is made for a literal before its bytes are
+// there, so that most messages are read into one buffer of their own size.
+const trustedLiteral = 4 << 20
+
 // literal reads the bytes of a literal of the given size.
 func (r *Reader) literal(res *Response, name []byte, size int64, pos int) (Value, error) {
 	if size > r.lim.MaxLiteral {
@@ -206,8 +210,9 @@ func (r *Reader) literal(res *Response, name []byte, size int64, pos int) (Value
 	if err := r.hold(size); err != nil {
 		return Value{}, err
 	}
-	// Grown as the bytes arrive: the announced size is only a claim.
-	data := make([]byte, 0, min(size, 64<<10))
+	// The announced size is only a claim: beyond trustedLiteral the buffer
+	// grows as the bytes arrive.
+	data := make([]byte, 0, min(size, trustedLiteral))
 	for int64(len(data)) < size {
 		if len(data) == cap(data) {
 			data = slices.Grow(data, int(min(size-int64(len(data)), int64(len(data)))))

@@ -1,6 +1,9 @@
 package dkim
 
-import "bytes"
+import (
+	"bytes"
+	"strings"
+)
 
 // field is one header field of a message, located in its bytes.
 type field struct {
@@ -19,7 +22,7 @@ type message struct {
 // splitMessage indexes the header block. ok is false when it has more than max
 // fields (max < 0: no limit).
 func splitMessage(data []byte, max int) (m *message, ok bool) {
-	m = &message{data: data, byName: map[string][]int{}, body: len(data)}
+	m = &message{data: data, fields: make([]field, 0, 16), body: len(data)}
 	for at := 0; at < len(data); {
 		end := len(data)
 		if i := bytes.IndexByte(data[at:], '\n'); i >= 0 {
@@ -34,20 +37,49 @@ func splitMessage(data []byte, max int) (m *message, ok bool) {
 			m.fields[len(m.fields)-1].end = end
 		} else {
 			if max >= 0 && len(m.fields) >= max {
-				return m, false
+				return m.index(), false
 			}
-			f := field{start: at, end: end}
-			if i := bytes.IndexByte(line, ':'); i >= 0 {
-				f.name = lower(string(bytes.TrimRight(line[:i], " \t")))
-			}
-			if f.name != "" {
-				m.byName[f.name] = append(m.byName[f.name], len(m.fields))
-			}
-			m.fields = append(m.fields, f)
+			m.fields = append(m.fields, field{start: at, end: end})
 		}
 		at = end
 	}
-	return m, true
+	return m.index(), true
+}
+
+// index names the fields found. The names share one lower-case copy of the
+// header block.
+func (m *message) index() *message {
+	if len(m.fields) == 0 {
+		m.byName = map[string][]int{}
+		return m
+	}
+	header := lower(string(m.data[:m.fields[len(m.fields)-1].end]))
+	m.byName = make(map[string][]int, len(m.fields))
+	// Most names occur once: their lists are cut from one array.
+	first := make([]int, len(m.fields))
+	for n := range m.fields {
+		f := &m.fields[n]
+		line := header[f.start:f.end]
+		// A continuation line cannot hold the colon of the name.
+		if i := strings.IndexByte(line, '\n'); i >= 0 {
+			line = line[:i+1]
+		}
+		i := strings.IndexByte(line, ':')
+		if i < 0 {
+			continue
+		}
+		f.name = strings.TrimRight(line[:i], " \t")
+		if f.name == "" {
+			continue
+		}
+		if at, ok := m.byName[f.name]; ok {
+			m.byName[f.name] = append(at, n)
+		} else {
+			first[n] = n
+			m.byName[f.name] = first[n : n+1 : n+1]
+		}
+	}
+	return m
 }
 
 func (m *message) raw(i int) []byte { return m.data[m.fields[i].start:m.fields[i].end] }

@@ -34,7 +34,11 @@ func Detect(r io.ReaderAt, size int64) bool {
 	return ok
 }
 
-// Open opens the message file at path. Close releases it.
+// readWhole is the largest file Open reads into memory at once.
+const readWhole = 4 << 20
+
+// Open opens the message file at path. A file of up to 4 MiB is read whole and
+// closed at once; a larger one is read as it is used. Close releases it.
 func Open(path string, opts ...Option) (*File, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -42,6 +46,17 @@ func Open(path string, opts ...Option) (*File, error) {
 	}
 	info, err := f.Stat()
 	if err == nil {
+		if size := info.Size(); info.Mode().IsRegular() && size <= readWhole {
+			// The container is read in many small pieces: a message of the
+			// usual size is cheaper to take in one.
+			data := make([]byte, size)
+			if _, err = f.ReadAt(data, 0); err == nil {
+				f.Close()
+				return Parse(data, opts...)
+			}
+			f.Close()
+			return nil, err
+		}
 		var out *File
 		if out, err = NewFile(f, info.Size(), opts...); err == nil {
 			out.closer = f

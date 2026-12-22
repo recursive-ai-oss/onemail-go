@@ -71,6 +71,10 @@ func (e *encoder) Write(p []byte) (int, error) {
 		return 0, e.err
 	}
 	n := len(p)
+	if cap(e.out) == 0 && (e.encoding == EncodingBase64 || e.encoding == EncodingQuotedPrintable) {
+		// One buffer of the size the output will have, up to a flush's worth.
+		e.out = make([]byte, 0, min(len(p)+len(p)/2+128, 32<<10+256))
+	}
 	switch e.encoding {
 	case EncodingBase64:
 		e.base64(p)
@@ -79,6 +83,9 @@ func (e *encoder) Write(p []byte) (int, error) {
 			if !e.cr && !e.blank {
 				if n := e.plain(p[i:]); n > 0 {
 					i += n - 1
+					if len(e.out) >= 32<<10 {
+						e.flush()
+					}
 					continue
 				}
 			}

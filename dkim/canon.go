@@ -80,6 +80,9 @@ func lowerByte(c byte) byte {
 
 var crlf = []byte("\r\n")
 
+// sinkBuffer is how many canonical bytes are gathered for one write to the hash.
+const sinkBuffer = 4 << 10
+
 // bodySink receives canonical body bytes, hashes those within the limit and
 // notes where in the source the last hashed one came from.
 type bodySink struct {
@@ -103,18 +106,16 @@ func (s *bodySink) write(p []byte, sourceEnd int) {
 	}
 	s.hashed += int64(len(p))
 	s.coveredUntil = sourceEnd
-	if len(p) >= 4<<10 {
-		// A long line goes straight to the hash rather than be copied.
+	if len(s.buf)+len(p) > cap(s.buf) {
 		s.h.Write(s.buf)
-		s.h.Write(p)
 		s.buf = s.buf[:0]
-		return
+		if len(p) >= cap(s.buf)/2 {
+			// A long line goes straight to the hash rather than be copied.
+			s.h.Write(p)
+			return
+		}
 	}
 	s.buf = append(s.buf, p...)
-	if len(s.buf) >= 32<<10 {
-		s.h.Write(s.buf)
-		s.buf = s.buf[:0]
-	}
 }
 
 // canonicalBody feeds the canonical form of body to s (RFC 6376 sections 3.4.3
@@ -122,6 +123,10 @@ func (s *bodySink) write(p []byte, sourceEnd int) {
 func canonicalBody(s *bodySink, body []byte, c Canonicalization) {
 	relaxed := c == Relaxed
 	empties, emptyStart, written := 0, 0, false
+	if s.buf == nil {
+		s.buf = make([]byte, 0, min(len(body)+64, sinkBuffer))
+	}
+	var scratch []byte
 	for at := 0; at < len(body); {
 		line, end := body[at:], len(body)
 		if i := bytes.IndexByte(line, '\n'); i >= 0 {
@@ -140,22 +145,11 @@ func canonicalBody(s *bodySink, body []byte, c Canonicalization) {
 			p += bytes.IndexByte(body[p:], '\n') + 1
 			s.write(crlf, p)
 		}
-		if relaxed {
-			for len(line) > 0 {
-				i := bytes.IndexAny(line, " \t")
-				if i < 0 {
-					s.write(line, end)
-					break
-				}
-				s.write(line[:i], end)
-				line = bytes.TrimLeft(line[i:], " \t")
-				if len(line) > 0 {
-					s.write([]byte{' '}, end)
-				}
-			}
-		} else {
-			s.write(line, end)
+		if relaxed && !tidy(line) {
+			scratch = appendRelaxed(scratch[:0], line)
+			line = scratch
 		}
+		s.write(line, end)
 		s.write(crlf, end)
 		written = true
 		at = end
@@ -165,6 +159,39 @@ func canonicalBody(s *bodySink, body []byte, c Canonicalization) {
 	}
 	s.h.Write(s.buf)
 	s.buf = s.buf[:0]
+}
+
+// tidy reports whether relaxed canonicalisation leaves a line as it is: no tab,
+// no two spaces in a row and no space at the end.
+func tidy(line []byte) bool {
+	if bytes.IndexByte(line, '\t') >= 0 {
+		return false
+	}
+	spaced := false
+	for _, b := range line {
+		if b == ' ' && spaced {
+			return false
+		}
+		spaced = b == ' '
+	}
+	return !spaced
+}
+
+// appendRelaxed appends line with each run of spaces and tabs made one space and
+// none left at the end.
+func appendRelaxed(dst, line []byte) []byte {
+	gap := false
+	for _, b := range line {
+		if b == ' ' || b == '\t' {
+			gap = true
+			continue
+		}
+		if gap {
+			dst, gap = append(dst, ' '), false
+		}
+		dst = append(dst, b)
+	}
+	return dst
 }
 
 // CanonicalBody returns body in canonical form.

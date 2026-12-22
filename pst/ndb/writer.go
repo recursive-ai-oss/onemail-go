@@ -24,6 +24,8 @@ type writerConfig struct {
 	encryption Encryption
 	spool      func() (Spool, error)
 	run        int
+	// created says that the output is a file that did not exist before.
+	created bool
 }
 
 // WithEncryption sets how data blocks are obfuscated: none, permute (the
@@ -101,7 +103,7 @@ func Create(name string, opts ...WriterOption) (*Writer, error) {
 	if err != nil {
 		return nil, err
 	}
-	w, err := NewWriter(f, opts...)
+	w, err := NewWriter(f, append(opts[:len(opts):len(opts)], func(c *writerConfig) { c.created = true })...)
 	if err != nil {
 		f.Close()
 		os.Remove(name)
@@ -131,11 +133,15 @@ func NewWriter(out Output, opts ...WriterOption) (*Writer, error) {
 	w.counters[NIDTypeNormalMessage] = 0x10000
 	w.counters[NIDTypeAssocMessage] = 0x8000
 	w.blocks = NewBlockBuilder(cfg.encryption, w.takeBID, w.place)
-	if err := out.Truncate(0); err != nil {
-		return nil, err
-	}
-	if err := out.Sync(); err != nil {
-		return nil, err
+	// A file created just now holds nothing that could be taken for a store.
+	// One that is being replaced has its old header gone for good first.
+	if !cfg.created {
+		if err := out.Truncate(0); err != nil {
+			return nil, err
+		}
+		if err := out.Sync(); err != nil {
+			return nil, err
+		}
 	}
 	if err := w.openRange(0); err != nil {
 		return nil, err
