@@ -1,0 +1,206 @@
+package smime
+
+import (
+	"bytes"
+	"encoding/asn1"
+	"errors"
+	"slices"
+
+	"recursiveai.org/go/onecrypto"
+	"recursiveai.org/go/onecrypto/cms"
+	"recursiveai.org/go/onecrypto/policy"
+	"recursiveai.org/go/onemail/eml"
+)
+
+var (
+	oidSignedData        = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 7, 2}
+	oidEnvelopedData     = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 7, 3}
+	oidAuthEnvelopedData = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 1, 23}
+	oidCompressedData    = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 1, 9}
+)
+
+// pkcs7 opens an application/pkcs7-mime entity (RFC 8551 section 3.2) and
+// returns its content, or nil when there is none to give.
+func (o *opener) pkcs7(l *Layer, e *eml.Entity, how int) ([]byte, error) {
+	_, params := e.ContentType()
+	smimeType := lower(params.Get("smime-type"))
+	switch smimeType {
+	case "enveloped-data":
+		l.Kind = Enveloped
+	case "authenveloped-data":
+		l.Kind = AuthEnveloped
+	case "compressed-data":
+		l.Kind = Compressed
+	case "certs-only":
+		l.Kind = CertsOnly
+	default:
+		l.Kind = SignedOpaque
+	}
+	if how == pkcs7ByName {
+		l.Defects = append(l.Defects, defect(DefectRecognisedByFileName))
+	}
+	limit := o.cfg.limits.content()
+	data, over, err := readLimited(e.Content(), limit+min(maxOverhead, 1<<62-limit))
+	if err != nil {
+		return nil, readError{err}
+	}
+	if over {
+		l.fail(StatusLimitExceeded, onecrypto.ErrLimit)
+		return nil, nil
+	}
+	ci, err := cms.ParseContentInfo(data, o.policy.Limits)
+	if err != nil {
+		l.failFor(err)
+		return nil, nil
+	}
+	var want []string
+	switch t := ci.ContentType; {
+	case t.Equal(oidSignedData):
+		l.Kind, want = SignedOpaque, []string{"signed-data"}
+	case t.Equal(oidEnvelopedData):
+		l.Kind, want = Enveloped, []string{"enveloped-data"}
+	case t.Equal(oidAuthEnvelopedData):
+		l.Kind, want = AuthEnveloped, []string{"authenveloped-data"}
+	case t.Equal(oidCompressedData):
+		l.Kind, want = Compressed, []string{"compressed-data"}
+	default:
+		l.fail(StatusUnsupported, errors.New("smime: CMS content of type "+t.String()))
+		return nil, nil
+	}
+	var content []byte
+	switch l.Kind {
+	case SignedOpaque:
+		content = o.opaque(l, data)
+		if l.Kind == CertsOnly {
+			want = []string{"certs-only"}
+		}
+	case Compressed:
+		content = o.decompress(l, data)
+	default:
+		content = o.decrypt(l, data)
+	}
+	switch {
+	case smimeType == "":
+		l.Defects = append(l.Defects, defect(DefectSMIMETypeMissing))
+	case !slices.Contains(want, smimeType):
+		l.Defects = append(l.Defects, defect(DefectSMIMETypeMismatch))
+	}
+	return content, nil
+}
+
+func (o *opener) opaque(l *Layer, data []byte) []byte {
+	sd, err := cms.ParseSignedData(data, o.policy.Limits)
+	if err != nil {
+		l.failFor(err)
+		return nil
+	}
+	o.certificates(l, sd)
+	if len(sd.Signers) == 0 {
+		if !sd.Detached {
+			structure(l, "content without a signer")
+			return nil
+		}
+		l.Kind, l.Status = CertsOnly, StatusCertificatesOnly
+		return nil
+	}
+	if sd.Detached {
+		structure(l, "a signed message without its content")
+		return nil
+	}
+	// Anything else signed with a mail key is not mail (RFC 8551 section 3.5).
+	if !sd.ContentType.Equal(cms.OIDData) {
+		structure(l, "the signature is not over mail content")
+		return nil
+	}
+	if int64(len(sd.Content)) > o.cfg.limits.content() {
+		l.fail(StatusLimitExceeded, onecrypto.ErrLimit)
+		return nil
+	}
+	content := sd.Content
+	if content == nil {
+		content = []byte{}
+	}
+	l.Covered, l.CoveredLength = content, int64(len(content))
+	res, err := sd.Verify(o.verifyOptions())
+	o.signers(l, sd, res, err)
+	return content
+}
+
+func (o *opener) decrypt(l *Layer, data []byte) []byte {
+	var recipients []*cms.RecipientInfo
+	var algorithm asn1.ObjectIdentifier
+	var err error
+	if l.Kind == AuthEnveloped {
+		var ed *cms.AuthEnvelopedData
+		if ed, err = cms.ParseAuthEnvelopedData(data, o.policy.Limits); err == nil {
+			recipients, algorithm = ed.Recipients, ed.ContentEncryptionAlgorithm.Algorithm
+		}
+	} else {
+		var ed *cms.EnvelopedData
+		if ed, err = cms.ParseEnvelopedData(data, o.policy.Limits); err == nil {
+			recipients, algorithm = ed.Recipients, ed.ContentEncryptionAlgorithm.Algorithm
+		}
+		l.Defects = append(l.Defects, defect(DefectUnauthenticatedEncryption))
+	}
+	if err != nil {
+		l.failFor(err)
+		return nil
+	}
+	l.Recipients, l.ContentAlgorithm = len(recipients), algorithm
+	if len(o.cfg.keys) == 0 {
+		l.fail(StatusNoDecryptionKey, errors.New("smime: no decryption key was given"))
+		return nil
+	}
+	plain, res, err := cms.DecryptBytes(data, o.cfg.keys, &cms.DecryptOptions{
+		LegacyCiphers:         o.cfg.legacy,
+		RefusePKCS1v15:        o.cfg.refusePKCS1,
+		RequireAuthentication: o.cfg.requireAuth,
+		Time:                  o.cfg.at,
+		Policy:                o.policy,
+	})
+	switch {
+	case err == nil:
+	case errors.Is(err, onecrypto.ErrDecryption):
+		// One answer whatever was wrong (RFC 3218 section 2.3).
+		l.fail(StatusDecryptionFailed, onecrypto.ErrDecryption)
+		return nil
+	case errors.Is(err, onecrypto.ErrWrongKey):
+		l.fail(StatusNoMatchingKey, err)
+		return nil
+	case errors.Is(err, onecrypto.ErrPolicy) && legacyCipher(algorithm) && !o.cfg.legacy:
+		l.fail(StatusUnsupported, err)
+		return nil
+	default:
+		l.failFor(err)
+		return nil
+	}
+	l.Status, l.Cipher, l.Authenticated = StatusDecrypted, res.Cipher, res.Authenticated
+	if res.Key >= 0 && res.Key < len(o.cfg.keys) {
+		l.Recipient = o.cfg.keys[res.Key].Certificate
+	}
+	if res.Cipher == policy.TripleDESCBC || res.Cipher == policy.RC2CBC {
+		l.Defects = append(l.Defects, defect(DefectLegacyCipher))
+	}
+	if plain == nil {
+		plain = []byte{}
+	}
+	return plain
+}
+
+// legacyCipher reports Triple DES and RC2 (RFC 3370 section 5).
+func legacyCipher(a asn1.ObjectIdentifier) bool {
+	return a.Equal(asn1.ObjectIdentifier{1, 2, 840, 113549, 3, 7}) || a.Equal(asn1.ObjectIdentifier{1, 2, 840, 113549, 3, 2})
+}
+
+func (o *opener) decompress(l *Layer, data []byte) []byte {
+	var out bytes.Buffer
+	if _, err := cms.Decompress(&out, bytes.NewReader(data), o.policy); err != nil {
+		l.failFor(err)
+		return nil
+	}
+	l.Status = StatusDecompressed
+	if out.Len() == 0 {
+		return []byte{}
+	}
+	return out.Bytes()
+}
