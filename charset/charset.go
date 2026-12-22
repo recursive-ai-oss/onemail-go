@@ -8,6 +8,9 @@
 // Decoding never fails: bytes a charset cannot map become U+FFFD and are
 // reported as an [Issue]. Line endings are kept, and a byte order mark is kept
 // as U+FEFF.
+//
+// [Lookup] finds an [Encoding] by its label and [CodePage] by its number;
+// [DecodeUnknown] reads text that names none.
 package charset
 
 import (

@@ -13,6 +13,9 @@
 // Properties are named by a [Key]: an [ID] such as [PidTagSubject], or a
 // [PropertyName] such as [PidLidLocation].
 //
+// The readers of packages msg, pst and tnef return a [Message]; [NewMessage]
+// starts an empty one.
+//
 // Objects are safe for concurrent reading only when nothing modifies them and
 // every lazily read value and loader is.
 package mapi

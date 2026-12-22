@@ -4,6 +4,9 @@
 // message with no header block. A format is recognised by how it begins, so a
 // cut or damaged file is still named, and a recognised file may yet be refused
 // by its reader.
+//
+// [Bytes] tells the format of a slice, [ReaderAt] of a file and [FS] of a
+// directory tree.
 package sniff
 
 import (
