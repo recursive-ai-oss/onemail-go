@@ -1,0 +1,32 @@
+// Package pst reads the folders and messages of PST and OST files (MS-PST
+// section 2.4): ANSI, Unicode and the 4 KiB page form of Outlook 2013 and
+// later.
+//
+// [Open] reads the folder tree. Messages are read as they are listed, one at a
+// time, so memory does not grow with the size of a folder:
+//
+//	for m, err := range store.Messages() {
+//		if err != nil {
+//			return err
+//		}
+//		subject, _ := m.Subject()
+//		fmt.Println(subject)
+//	}
+//
+// A [Message] is a [mapi.Message], and so an
+// [recursiveai.org/go/onemail/item.Item]. Small values are read with the
+// message; long ones, such as large bodies and attachments, stay in the file
+// until asked for, so a message is usable only while its store is open.
+//
+// Damage never stops reading: what is wrong is recorded, in [Store.Defects]
+// and on the message concerned, and what can still be read is returned. Errors
+// are failures to read the underlying bytes, and [ErrFormat].
+//
+// The layers below are public: recursiveai.org/go/onemail/pst/ltp (heaps,
+// tables and properties) and recursiveai.org/go/onemail/pst/ndb (nodes and
+// blocks).
+//
+// A store may be used from several goroutines at once if its io.ReaderAt may,
+// as *os.File and *bytes.Reader do. A message, with its recipients,
+// attachments and embedded messages, is for one goroutine at a time.
+package pst
