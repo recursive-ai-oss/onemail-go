@@ -32,9 +32,9 @@ func (ic *icalConv) series(cal *cl.Component, m *mapi.Message, app *mapi.Appoint
 	for _, d := range defects {
 		switch d.Code {
 		case mapi.DefectAmbiguousShortMonth:
-			ic.r.property(mapi.PidLidAppointmentRecur, "", item.LossApproximated, "ambiguous-short-month", "RFC 5545 skips a month too short for the day")
+			ic.r.property(mapi.PidLidAppointmentRecur, "", item.LossApproximated, CodeAmbiguousShortMonth, "RFC 5545 skips a month too short for the day")
 		case mapi.DefectAmbiguousFirstInstance:
-			ic.r.property(mapi.PidLidAppointmentRecur, "", item.LossApproximated, "ambiguous-first-instance", "the series starts on the first day of its pattern")
+			ic.r.property(mapi.PidLidAppointmentRecur, "", item.LossApproximated, CodeAmbiguousFirstInstance, "the series starts on the first day of its pattern")
 		}
 	}
 	first, found := time.Time{}, false
@@ -42,7 +42,7 @@ func (ic *icalConv) series(cal *cl.Component, m *mapi.Message, app *mapi.Appoint
 		first, found = pattern.FirstDay()
 	}
 	if !ok || !found {
-		ic.r.property(mapi.PidLidAppointmentRecur, "", item.LossDropped, "unsupported-calendar", "the pattern has no iCalendar rule; one event is written")
+		ic.r.property(mapi.PidLidAppointmentRecur, "", item.LossDropped, CodeUnsupportedCalendar, "the pattern has no iCalendar rule; one event is written")
 		e.start, e.end = when{t: z.local(app.Start), zone: z}, when{t: z.local(app.End), zone: z}
 		if app.Start.IsZero() {
 			e.start = when{}
@@ -200,7 +200,7 @@ func (ic *icalConv) exception(inner *mapi.Message, x *mapi.Exception, o *event, 
 	if description != "" {
 		o.description = description
 	}
-	ic.r.sweep(&inner.Object, path, used, appointmentDerived, "no-ical-mapping")
+	ic.r.sweep(&inner.Object, path, used, appointmentDerived, CodeNoICalMapping)
 	return nil
 }
 
@@ -229,7 +229,7 @@ func (ic *icalConv) task(cal *cl.Component, m *mapi.Message, task *mapi.Task) er
 		uid = fmt.Sprintf("%x", id) + uidDomain
 	} else {
 		uid = madeUID(task.Subject, task.StartDate, task.DueDate)
-		ic.r.property(mapi.PidLidTaskGlobalId, "", item.LossApproximated, "uid-synthesized", "the UID is made from the subject and dates")
+		ic.r.property(mapi.PidLidTaskGlobalId, "", item.LossApproximated, CodeUIDSynthesized, "the UID is made from the subject and dates")
 	}
 
 	v := child(cal, "VTODO")
@@ -255,7 +255,7 @@ func (ic *icalConv) task(cal *cl.Component, m *mapi.Message, task *mapi.Task) er
 			}
 			line(v, "RRULE", rule)
 		} else {
-			ic.r.property(mapi.PidLidTaskRecurrence, "", item.LossDropped, "recurrence-not-carried", "the recurrence has no iCalendar form")
+			ic.r.property(mapi.PidLidTaskRecurrence, "", item.LossDropped, CodeRecurrenceNotCarried, "the recurrence has no iCalendar form")
 		}
 	}
 
@@ -278,7 +278,7 @@ func (ic *icalConv) task(cal *cl.Component, m *mapi.Message, task *mapi.Task) er
 	default:
 		line(v, "STATUS", "IN-PROCESS")
 		if status != mapi.TaskInProgress {
-			ic.r.property(mapi.PidLidTaskStatus, "", item.LossApproximated, "task-status-weakened", "iCalendar has no such status")
+			ic.r.property(mapi.PidLidTaskStatus, "", item.LossApproximated, CodeTaskStatusWeakened, "iCalendar has no such status")
 		}
 	}
 	if p := task.PercentComplete; p != nil && *p >= 0 && *p <= 1 {
@@ -300,11 +300,11 @@ func (ic *icalConv) task(cal *cl.Component, m *mapi.Message, task *mapi.Task) er
 		return err
 	}
 	for _, r := range limited(&ic.r, recipients, ic.c.limits.MaxRecipients, "PidTagRecipientType", "recipient") {
-		ic.r.sweep(&r.Object, "recipient", keys(), keys(), "no-ical-mapping")
+		ic.r.sweep(&r.Object, "recipient", keys(), keys(), CodeNoICalMapping)
 	}
 	if err := ic.attachments(m, map[*mapi.Message]bool{}); err != nil {
 		return err
 	}
-	ic.r.sweep(&m.Object, "", used, taskDerived, "no-ical-mapping")
+	ic.r.sweep(&m.Object, "", used, taskDerived, CodeNoICalMapping)
 	return nil
 }

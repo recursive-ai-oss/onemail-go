@@ -289,7 +289,7 @@ func (ic *icalConv) description(m *mapi.Message, path string, used keySet) (stri
 		used.add(mapi.PidTagBody)
 		if _, ok := m.Props.Get(mapi.PidTagRtfCompressed); ok {
 			used.add(mapi.PidTagRtfCompressed)
-			ic.r.property(mapi.PidTagRtfCompressed, path, item.LossDropped, "rtf-body-not-carried", "the plain text is the DESCRIPTION")
+			ic.r.property(mapi.PidTagRtfCompressed, path, item.LossDropped, CodeRTFBodyNotCarried, "the plain text is the DESCRIPTION")
 		}
 	} else {
 		used.add(mapi.PidTagRtfCompressed)
@@ -348,7 +348,7 @@ func (ic *icalConv) appointment(cal *cl.Component, m *mapi.Message, app *mapi.Ap
 	counter := flag1(m, mapi.PidLidAppointmentCounterProposal)
 	meth := method(app.Kind, counter)
 	if meth == "" {
-		ic.r.property(mapi.PidTagMessageClass, "", item.LossApproximated, "forward-notification-has-no-method", "RFC 5546 has no method for it")
+		ic.r.property(mapi.PidTagMessageClass, "", item.LossApproximated, CodeForwardNotificationHasNoMethod, "RFC 5546 has no method for it")
 	} else {
 		line(cal, "METHOD", meth)
 	}
@@ -412,7 +412,7 @@ func (ic *icalConv) appointment(cal *cl.Component, m *mapi.Message, app *mapi.Ap
 	if e.uid, ok = globalUID(app.CleanGlobalObjectID); !ok {
 		if e.uid, ok = globalUID(app.GlobalObjectID); !ok {
 			e.uid = madeUID(app.Subject, app.Start, app.End)
-			ic.r.property(mapi.PidLidGlobalObjectId, "", item.LossApproximated, "uid-synthesized", "the UID is made from the subject and times")
+			ic.r.property(mapi.PidLidGlobalObjectId, "", item.LossApproximated, CodeUIDSynthesized, "the UID is made from the subject and times")
 		}
 	}
 
@@ -452,7 +452,7 @@ func (ic *icalConv) appointment(cal *cl.Component, m *mapi.Message, app *mapi.Ap
 			used.add(senderKeys...)
 		}
 		if len(attendees) > 1 {
-			ic.r.Add(item.Loss{Family: item.FamilyMAPI, Name: "PidTagRecipientType", Kind: item.LossDropped, Code: "additional-recipients-in-reply",
+			ic.r.Add(item.Loss{Family: item.FamilyMAPI, Name: "PidTagRecipientType", Kind: item.LossDropped, Code: CodeAdditionalRecipientsInReply,
 				Reason: "a reply names the organizer and the one who answers", Path: "recipient"})
 		}
 	case app.Meeting || app.MeetingMessage || len(attendees) > 0:
@@ -476,17 +476,17 @@ func (ic *icalConv) appointment(cal *cl.Component, m *mapi.Message, app *mapi.Ap
 	}
 	if e.organizer != nil {
 		if _, ok := mailto(*e.organizer); !ok {
-			ic.r.property(mapi.PidTagSentRepresentingEmailAddress, "", item.LossDropped, "organizer-without-smtp-address", "a mailto address needs one")
+			ic.r.property(mapi.PidTagSentRepresentingEmailAddress, "", item.LossDropped, CodeOrganizerWithoutSMTPAddress, "a mailto address needs one")
 		}
 	}
 	for _, a := range e.attendees {
 		if _, ok := mailto(a.Address); !ok {
-			ic.r.Add(item.Loss{Family: item.FamilyMAPI, Name: "PidTagEmailAddress", Kind: item.LossDropped, Code: "attendee-without-smtp-address",
+			ic.r.Add(item.Loss{Family: item.FamilyMAPI, Name: "PidTagEmailAddress", Kind: item.LossDropped, Code: CodeAttendeeWithoutSMTPAddress,
 				Reason: "a mailto address needs one", Path: "recipient"})
 		}
 	}
 	for _, r := range limited(&ic.r, recipients, ic.c.limits.MaxRecipients, "PidTagRecipientType", "recipient") {
-		ic.r.sweep(&r.Object, "recipient", recipientUsed, keys(mapi.PidTagRecipientFlags), "no-ical-mapping")
+		ic.r.sweep(&r.Object, "recipient", recipientUsed, keys(mapi.PidTagRecipientFlags), CodeNoICalMapping)
 	}
 
 	exceptionObjects := map[*mapi.Message]bool{}
@@ -511,6 +511,9 @@ func (ic *icalConv) appointment(cal *cl.Component, m *mapi.Message, app *mapi.Ap
 			ic.r.property(mapi.PidLidAppointmentStartWhole, "", item.LossDropped, CodeMissingTime, "the item has no start")
 		}
 		if app.AllDay {
+			if startZone != nil {
+				ic.r.property(mapi.PidLidAppointmentStartWhole, "", item.LossApproximated, CodeAllDayZoneNotCarried, "an all-day event holds dates alone")
+			}
 			e.start, e.end = daySpan(startZone.local(start), endZone.local(end))
 		} else {
 			e.start, e.end = wall(start, startZone), wall(end, endZone)
@@ -531,7 +534,7 @@ func (ic *icalConv) appointment(cal *cl.Component, m *mapi.Message, app *mapi.Ap
 	if err := ic.attachments(m, exceptionObjects); err != nil {
 		return err
 	}
-	ic.r.sweep(&m.Object, "", used, appointmentDerived, "no-ical-mapping")
+	ic.r.sweep(&m.Object, "", used, appointmentDerived, CodeNoICalMapping)
 	return nil
 }
 
@@ -549,7 +552,7 @@ func (ic *icalConv) attachments(m *mapi.Message, exceptionObjects map[*mapi.Mess
 				continue
 			}
 		}
-		ic.r.Add(item.Loss{Family: item.FamilyMAPI, Name: "PidTagAttachDataBinary", Kind: item.LossDropped, Code: "attachment-not-carried",
+		ic.r.Add(item.Loss{Family: item.FamilyMAPI, Name: "PidTagAttachDataBinary", Kind: item.LossDropped, Code: CodeAttachmentNotCarried,
 			Reason: "attachments are not written to iCalendar", Path: "attachment[" + strconv.Itoa(i) + "]"})
 	}
 	return nil

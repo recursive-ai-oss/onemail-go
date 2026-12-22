@@ -27,6 +27,8 @@ type Store struct {
 	byID    map[ndb.NID]*Folder
 	// folderBudget is the memory left for the properties of folders.
 	folderBudget budget
+	// holes, when not nil, watches the values of an item being recovered.
+	holes *holes
 }
 
 // Open opens the named store for reading. Close it when done.
