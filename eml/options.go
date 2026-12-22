@@ -33,6 +33,12 @@ type Limits struct {
 	// MaxTotalBytes is how much input is read. Input beyond it is not read and
 	// the message reports itself truncated. Default 2 GiB minus one byte.
 	MaxTotalBytes int64
+	// MaxReportBytes is how much of the body of a machine-readable report part
+	// is read. Default 16 MiB.
+	MaxReportBytes int64
+	// MaxReportFields is the number of fields read from such a body.
+	// Default 100,000.
+	MaxReportFields int
 }
 
 // DefaultLimits returns the limits used when none are given.
@@ -46,6 +52,8 @@ func DefaultLimits() Limits {
 		MaxBoundaryLength:   255,
 		MaxDefects:          10_000,
 		MaxTotalBytes:       1<<31 - 1,
+		MaxReportBytes:      16 << 20,
+		MaxReportFields:     100_000,
 	}
 }
 
@@ -53,11 +61,12 @@ func DefaultLimits() Limits {
 type Option func(*config)
 
 type config struct {
-	limits     Limits
-	noEmbedded bool
-	provenance item.Provenance
-	dates      map[item.DateSource]item.Date
-	defects    []item.Defect
+	limits      Limits
+	noEmbedded  bool
+	provenance  item.Provenance
+	dates       map[item.DateSource]item.Date
+	defects     []item.Defect
+	singleBlock bool
 }
 
 // WithLimits sets resource limits.

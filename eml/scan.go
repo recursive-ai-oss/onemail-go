@@ -103,6 +103,10 @@ func newConfig(opts []Option) config {
 	limit(&l.MaxHeadersPerEntity, d.MaxHeadersPerEntity)
 	limit(&l.MaxBoundaryLength, d.MaxBoundaryLength)
 	limit(&l.MaxDefects, d.MaxDefects)
+	limit(&l.MaxReportFields, d.MaxReportFields)
+	if l.MaxReportBytes == 0 {
+		l.MaxReportBytes = d.MaxReportBytes
+	}
 	if l.MaxTotalBytes == 0 {
 		l.MaxTotalBytes = d.MaxTotalBytes
 	} else if l.MaxTotalBytes < 0 {

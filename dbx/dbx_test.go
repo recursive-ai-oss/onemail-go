@@ -353,6 +353,19 @@ func TestItem(t *testing.T) {
 	}
 }
 
+// The parsed message of a damaged record says so.
+func TestItemDefects(t *testing.T) {
+	d := newBuilder("messages")
+	data := d.index(d.record(0, 7, 4, d.chain(mail("Lunch", 0)), 0x11, 999999))
+	m, err := messages(t, open(t, data).Messages())[0].Item()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(m.Defects(), func(d item.Defect) bool { return d.Code == dbx.DefectAmbiguousDeclaredLength }) {
+		t.Errorf("defects %v", m.Defects())
+	}
+}
+
 func drain(t *testing.T, f *dbx.File, size int) {
 	for m, err := range f.Messages() {
 		if err != nil {
