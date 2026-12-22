@@ -4,6 +4,7 @@ import (
 	"crypto/x509"
 	"encoding/asn1"
 	"errors"
+	"slices"
 	"time"
 
 	"recursiveai.org/go/onecrypto/cms"
@@ -105,6 +106,9 @@ type SenderMatch string
 // protected content of any layer carries itself, when there is one, and of the
 // message's otherwise; Sender is used when there is no From. Addresses are compared ignoring ASCII
 // case, and every mailbox must be named by the certificate (RFC 8550 section 3).
+// It is a mismatch when a From field names nobody, can be read only in part or
+// holds control characters, when there are more than 100 authors or when the
+// fields are longer than 64 KiB together.
 const (
 	SenderMatches        SenderMatch = "match"
 	SenderMismatch       SenderMatch = "mismatch"
@@ -129,9 +133,16 @@ type SignerResult struct {
 	// is one, which need not be the one the message shows; [Result.Verify]
 	// checks both.
 	SenderMatch SenderMatch
+	// OverEncrypted reports a signature around an encrypted layer: it was made
+	// over encrypted bytes, not over what they decrypt to, and its signer need
+	// not know what that is. Anyone who has a ciphertext can sign it.
+	OverEncrypted bool
 	// Certificate is nil when none was found.
 	Certificate *x509.Certificate
-	// Addresses are the mail addresses the certificate names.
+	// Addresses are the mail addresses the certificate names, at most 100. They
+	// are whatever text the certificate holds: like every name in Certificate,
+	// and in CMS and Err, not safe to put into a sentence, least of all when
+	// the signer is not trusted.
 	Addresses []string
 	// Weak lists what was accepted but is weak: "digest:sha-1", "digest:md5",
 	// "key:weak", "eku:no-emailProtection", "algorithm:NAME".
@@ -216,7 +227,8 @@ type Result struct {
 	// Layers are the S/MIME wrappings, outermost first; none for a message
 	// without S/MIME.
 	Layers []*Layer
-	// Signers are the signers of all signed layers.
+	// Signers are the signers of all signed layers, outermost first. Only those
+	// without [SignerResult.OverEncrypted] signed the content.
 	Signers []*SignerResult
 	// Content is the innermost protected content reached. It is nil when
 	// nothing could be opened or a signature does not hold. Use this, and not
@@ -273,9 +285,14 @@ var (
 	ErrNotOpened   = errors.New("smime: a layer could not be opened")
 	ErrUnprotected = errors.New("smime: the message holds content the signature does not cover")
 	ErrSender      = errors.New("smime: a signer is not the sender")
+	// The message was encrypted and then signed, with no signature inside the
+	// encryption: nothing says who wrote the content.
+	ErrSignedCiphertext = errors.New("smime: the signature covers only encrypted data, not the content")
 )
 
-// Verify returns nil only if the message is signed, every signature is sound,
+// Verify returns nil only if the message is signed, the content and not just
+// its encrypted form is what was signed (signing, encrypting and signing again,
+// as in RFC 2634 section 1.1, is accepted), every signature is sound,
 // every signer is trusted and is the sender, every layer was opened and nothing
 // was added around the protected content. The sender must be named by the
 // certificate both in the From the signature covers, where there is one, and in
@@ -316,6 +333,8 @@ func (r *Result) Verify() error {
 		return ErrUntrusted
 	case r.has(DefectUnprotectedWrapper):
 		return ErrUnprotected
+	case r.onlyCiphertextSigned():
+		return ErrSignedCiphertext
 	}
 	for _, s := range r.Signers {
 		if s.SenderMatch != SenderMatches {
@@ -326,6 +345,37 @@ func (r *Result) Verify() error {
 		return ErrSender
 	}
 	return nil
+}
+
+func (l *Layer) encrypted() bool { return l.Kind == Enveloped || l.Kind == AuthEnveloped }
+
+// markOverEncrypted marks the signers of layers that have encryption inside.
+func (r *Result) markOverEncrypted() {
+	inside := false
+	for _, l := range slices.Backward(r.Layers) {
+		for _, s := range l.Signers {
+			s.OverEncrypted = inside
+		}
+		inside = inside || l.encrypted()
+	}
+}
+
+// onlyCiphertextSigned reports encryption that has a signature around it and
+// none inside.
+func (r *Result) onlyCiphertextSigned() bool {
+	around, inside := false, false
+	for _, l := range slices.Backward(r.Layers) {
+		switch {
+		case l.encrypted():
+			for _, s := range r.Signers {
+				around = around || s.OverEncrypted
+			}
+			return around && !inside
+		case l.signed():
+			inside = true
+		}
+	}
+	return false
 }
 
 func (r *Result) has(c item.Code) bool {

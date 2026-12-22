@@ -597,7 +597,7 @@ func (s *scanner) header() {
 		}
 		continuation := line[0] == ' ' || line[0] == '\t'
 		if rel == 0 && depth == 0 && s.offset() == 0 && n <= room &&
-			bytes.HasPrefix(line, []byte("From ")) {
+			isEnvelopeLine(line) {
 			envelope, rel = n, n
 			continue
 		}
@@ -822,4 +822,11 @@ func (s *scanner) entityKind(f *frame, d *found) (message bool) {
 		}
 	}
 	return false
+}
+
+// isEnvelopeLine reports an mbox "From " line. "From : a@b" is not one: it is
+// a header field in the obsolete syntax (RFC 5322 section 4.5).
+func isEnvelopeLine(line []byte) bool {
+	rest, ok := bytes.CutPrefix(line, []byte("From "))
+	return ok && !bytes.HasPrefix(bytes.TrimLeft(rest, " \t"), []byte(":"))
 }

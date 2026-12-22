@@ -4,14 +4,19 @@ import (
 	"html"
 	"slices"
 	"strings"
-	"unicode"
+
+	"recursiveai.org/go/onemail/crypto/internal/sender"
 )
 
 // StatusHTML describes a result as a block of HTML to show above a message, or
 // "" when there is no S/MIME layer. Its class is "smime-status" and its
 // data-level attribute is "ok" only when [Result.Verify] succeeds, else
-// "warning". Everything taken from the message or a certificate is escaped. It
-// holds no script, style or link.
+// "warning". The only text it takes from a certificate is the plain mail
+// addresses of a trusted one, escaped; a signer that is not trusted is not
+// named. It holds no script, style or link.
+//
+// [Result.Content] may be nil while there is something to say;
+// [recursiveai.org/go/onemail/display.Render] shows a nil content as nothing.
 //
 // Show it outside whatever displays the content, where the message cannot
 // imitate it.
@@ -49,17 +54,33 @@ func StatusHTML(r *Result) string {
 			}
 		}
 	}
+	// Whether any signature was made over the content itself.
+	written := slices.ContainsFunc(r.Signers, func(s *SignerResult) bool { return !s.OverEncrypted })
 	for _, s := range r.Signers {
+		// Only a trusted certificate is quoted: anyone can put any text into
+		// one of their own.
 		who := "an unnamed signer"
-		if len(s.Addresses) > 0 {
-			who = clean(strings.Join(s.Addresses, ", "))
+		if s.Trusted {
+			who = named(s.Addresses)
 		}
+		mismatch := s.SenderMatch != SenderMatches || r.untrustedSender
 		switch {
 		case !s.SignatureValid:
 			say("The signature of " + who + " does not hold: " + describe(s.Status) + ".")
+		case !s.Trusted && s.OverEncrypted:
+			say("The encrypted form of the message was signed with a certificate that is not trusted.")
 		case !s.Trusted:
 			say("Signed by " + who + " with a certificate that is not trusted.")
-		case s.SenderMatch != SenderMatches || r.untrustedSender:
+		case s.OverEncrypted && written:
+			line := "An outer signature, over the message as encrypted, is by " + who
+			if mismatch {
+				line += ", which is not the address this message is from"
+			}
+			say(line + ".")
+		case s.OverEncrypted:
+			say("A signature by " + who + " was made over the encrypted message, not over what is inside: " +
+				"its signer need not know what it says.")
+		case mismatch:
 			say("Signed by " + who + ", which is not the address this message is from.")
 		default:
 			say("Signed by " + who + ". The signature is valid and the certificate chains to a trusted root.")
@@ -69,8 +90,11 @@ func StatusHTML(r *Result) string {
 			say("The signature uses weak algorithms or an unsuitable certificate.")
 		}
 	}
-	if encrypted && !signed {
+	switch {
+	case encrypted && !signed:
 		say("Encrypted but not signed: nothing shows who wrote it.")
+	case encrypted && r.onlyCiphertextSigned():
+		say("Nothing shows who wrote the encrypted content.")
 	}
 	// Headers inside the signed content are covered; the ones a mail program
 	// shows for the message are not.
@@ -87,25 +111,35 @@ func StatusHTML(r *Result) string {
 	var b strings.Builder
 	b.WriteString(`<div class="smime-status" data-level="` + level + `">`)
 	for _, line := range lines {
-		b.WriteString("<p>" + html.EscapeString(line) + "</p>")
+		line = html.EscapeString(line)
+		for _, s := range r.Signers {
+			if who := named(s.Addresses); s.Trusted && !isASCII(who) {
+				who = html.EscapeString(who)
+				line = strings.Replace(line, who, "<bdi>"+who+"</bdi>", 1)
+			}
+		}
+		b.WriteString("<p>" + line + "</p>")
 	}
 	b.WriteString("</div>")
 	return b.String()
 }
 
-// clean drops control and direction-override characters, which could reorder
-// the text around them.
-func clean(s string) string {
-	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
-			return -1
+// named lists the addresses of a certificate that are fit to show.
+func named(addresses []string) string {
+	var list []string
+	for _, a := range addresses {
+		if sender.Plain(a) && len(list) < 5 {
+			list = append(list, a)
 		}
-		return r
-	}, s)
-	if len(s) > 200 {
-		s = strings.ToValidUTF8(s[:200], "") + "..."
 	}
-	return s
+	if len(list) == 0 {
+		return "an unnamed signer"
+	}
+	return strings.Join(list, ", ")
+}
+
+func isASCII(s string) bool {
+	return !strings.ContainsFunc(s, func(r rune) bool { return r >= 0x80 })
 }
 
 func describe(s Status) string {

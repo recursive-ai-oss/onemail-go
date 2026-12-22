@@ -12,6 +12,7 @@ import (
 	"recursiveai.org/go/onecrypto"
 	"recursiveai.org/go/onecrypto/cms"
 	"recursiveai.org/go/onecrypto/policy"
+	"recursiveai.org/go/onemail/crypto/internal/sender"
 	"recursiveai.org/go/onemail/eml"
 	"recursiveai.org/go/onemail/item"
 )
@@ -77,8 +78,12 @@ func (o *opener) detached(l *Layer, e *eml.Entity) ([]byte, error) {
 	if ct, _ := sigPart.ContentType(); !isSignatureType(ct) {
 		l.Defects = append(l.Defects, defect(DefectSignaturePartType))
 	}
-	var buf bytes.Buffer
+	buf := limitedBuffer{left: o.left}
 	if _, err := parts[0].WriteTo(&buf); err != nil {
+		if errors.Is(err, onecrypto.ErrLimit) {
+			l.fail(StatusLimitExceeded, onecrypto.ErrLimit)
+			return nil, nil
+		}
 		return nil, readError{err}
 	}
 	signed := buf.Bytes()
@@ -114,6 +119,9 @@ func (o *opener) detached(l *Layer, e *eml.Entity) ([]byte, error) {
 		structure(l, "the signature has no signer")
 		return signed, nil
 	}
+	if !o.takeSigners(l, len(sd.Signers)) {
+		return signed, nil
+	}
 	res, err := sd.VerifyDetached(bytes.NewReader(signed), o.verifyOptions())
 	if res != nil && modified(res) {
 		// RFC 8551 section 3.1.1: the signature is over the CRLF form, and
@@ -129,6 +137,30 @@ func (o *opener) detached(l *Layer, e *eml.Entity) ([]byte, error) {
 	o.signers(l, sd, res, err)
 	o.micalg(l, sd)
 	return signed, nil
+}
+
+// takeSigners counts the signers of a layer against the limit, which holds
+// over all layers together: each costs a public key operation and a chain.
+func (o *opener) takeSigners(l *Layer, n int) bool {
+	if n > o.signersLeft {
+		l.fail(StatusLimitExceeded, onecrypto.ErrLimit)
+		return false
+	}
+	o.signersLeft -= n
+	return true
+}
+
+// limitedBuffer is a buffer that refuses to grow past left bytes.
+type limitedBuffer struct {
+	bytes.Buffer
+	left int64
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if int64(len(p)) > b.left-int64(b.Len()) {
+		return 0, onecrypto.ErrLimit
+	}
+	return b.Buffer.Write(p)
 }
 
 func modified(r *cms.Result) bool {
@@ -336,16 +368,17 @@ func certificateAddresses(r *cms.SignerResult) []string {
 	var out []string
 	seen := map[string]bool{}
 	add := func(a string) {
-		if a != "" && !seen[lower(a)] {
+		if a != "" && len(out) < sender.MaxAuthors && !seen[lower(a)] {
 			seen[lower(a)] = true
 			out = append(out, a)
 		}
 	}
-	for _, a := range c.EmailAddresses {
+	// A certificate can hold more addresses than any signer needs.
+	for _, a := range c.EmailAddresses[:min(len(c.EmailAddresses), sender.MaxAuthors)] {
 		add(a)
 	}
 	if subject {
-		for _, n := range c.Subject.Names {
+		for _, n := range c.Subject.Names[:min(len(c.Subject.Names), sender.MaxAuthors)] {
 			if v, ok := n.Value.(string); ok && n.Type.Equal(oidEmailAddress) {
 				add(v)
 			}
@@ -354,85 +387,35 @@ func certificateAddresses(r *cms.SignerResult) []string {
 	return out
 }
 
-// authors returns the mailboxes of every From field of e, or of every Sender
-// field when there is no From; ok is false when there is neither field. All
-// fields count, so that a second From cannot hide behind the first.
-func authors(e *eml.Entity) (list []string, ok bool) {
-	for _, name := range []string{"from", "sender"} {
-		for f := range e.Header.All() {
-			if lower(f.Name()) != name {
-				continue
-			}
-			ok = true
-			for _, a := range f.Addresses() {
-				if !a.Group {
-					list = append(list, a.Addr)
-					continue
-				}
-				for _, m := range a.Members {
-					list = append(list, m.Addr)
-				}
-			}
-		}
-		if ok {
-			break
-		}
-	}
-	return list, ok
-}
-
-// covers reports whether every address of from is one the certificate names.
-func covers(certificate, from []string) bool {
-	named := make(map[string]bool, len(certificate))
-	for _, a := range certificate {
-		named[lower(a)] = true
-	}
-	for _, a := range from {
-		if !named[lower(a)] {
-			return false
-		}
-	}
-	return len(from) > 0
-}
-
 // claim notes the authors that the content of a layer names, in its own header
 // and in that of a message it wraps: a mail program may show either.
 func (o *opener) claim(content *eml.Message) {
-	entities := []*eml.Entity{content.Root}
+	o.claimed.Add(content.Root)
 	if in := signedHeaders(content); in != content.Root {
-		entities = append(entities, in)
-	}
-	for _, e := range entities {
-		if from, ok := authors(e); ok {
-			if len(from) == 0 {
-				from = []string{""} // a From that names nobody matches no one
-			}
-			o.claimed = append(o.claimed, from...)
-		}
+		o.claimed.Add(in)
 	}
 }
 
 // sender compares a signer with the authors the protected content names, or
 // else with those of the message.
-func (o *opener) sender(s *SignerResult) {
-	outer, hasOuter := authors(o.outer)
-	from := outer
-	if len(o.claimed) > 0 {
-		from = o.claimed
+func (o *opener) judgeSender(s *SignerResult) {
+	from := &o.from
+	if o.claimed.Present() {
+		from = &o.claimed
 	}
 	switch {
 	case s.Certificate == nil:
 		s.SenderMatch = NoCertificate
-	case len(from) == 0:
+	case !from.Present():
 		s.SenderMatch = NoSenderAddress
 	case len(s.Addresses) == 0:
 		s.SenderMatch = NoCertificateAddress
-	case covers(s.Addresses, from):
+	case from.CoveredBy(s.Addresses):
 		s.SenderMatch = SenderMatches
 	default:
 		s.SenderMatch = SenderMismatch
 	}
-	if hasOuter && !covers(s.Addresses, outer) {
+	if o.from.Present() && !o.from.CoveredBy(s.Addresses) {
 		o.res.untrustedSender = true
 	}
 }

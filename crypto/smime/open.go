@@ -7,7 +7,9 @@ import (
 	"slices"
 	"strings"
 
+	"recursiveai.org/go/onecrypto"
 	"recursiveai.org/go/onecrypto/policy"
+	"recursiveai.org/go/onemail/crypto/internal/sender"
 	"recursiveai.org/go/onemail/eml"
 	"recursiveai.org/go/onemail/item"
 )
@@ -31,7 +33,9 @@ func Open(m *eml.Message, opts ...OpenOption) (*Result, error) {
 	for _, o := range opts {
 		o(&cfg)
 	}
-	o := &opener{cfg: cfg, policy: cfg.limits.policy(cfg.policy), res: &Result{}, outer: m.Root}
+	o := &opener{cfg: cfg, policy: cfg.limits.policy(cfg.policy), res: &Result{}, outer: m.Root,
+		left: cfg.limits.content(), signersLeft: cfg.limits.signers()}
+	o.from.Add(m.Root)
 	if err := o.run(m); err != nil {
 		return nil, err
 	}
@@ -84,6 +88,12 @@ func (o *opener) run(m *eml.Message) error {
 		if err != nil {
 			return err
 		}
+		// The content of every layer stays reachable, so one budget covers all.
+		if int64(len(inner)) > o.left {
+			layer.fail(StatusLimitExceeded, onecrypto.ErrLimit)
+			inner = nil
+		}
+		o.left -= int64(len(inner))
 		var next *eml.Message
 		if inner != nil {
 			if next, err = o.parseContent(layer, inner); err != nil {
@@ -111,8 +121,9 @@ func (o *opener) run(m *eml.Message) error {
 		}
 		content, msg = next, next
 	}
+	r.markOverEncrypted()
 	for _, s := range r.Signers {
-		o.sender(s)
+		o.judgeSender(s)
 	}
 	if bad {
 		r.Unverified = content
@@ -127,8 +138,12 @@ type opener struct {
 	policy *policy.Policy
 	res    *Result
 	outer  *eml.Entity
-	// claimed holds the authors that protected content names itself.
-	claimed []string
+	// from holds the authors of the message, claimed those that protected
+	// content names itself.
+	from, claimed sender.Authors
+	// What is left of the content and signer limits.
+	left        int64
+	signersLeft int
 }
 
 const (
@@ -279,16 +294,7 @@ func readLimited(c item.Content, limit int64) (data []byte, over bool, err error
 	return data, false, err
 }
 
-// lower folds ASCII only: Unicode folding would equate other letters with
-// ASCII ones.
-func lower(s string) string {
-	b := []byte(s)
-	for i, c := range b {
-		if 'A' <= c && c <= 'Z' {
-			b[i] = c + 'a' - 'A'
-		}
-	}
-	return string(b)
-}
+// lower folds ASCII only.
+func lower(s string) string { return sender.Fold(s) }
 
 func hasSuffixFold(s, suffix string) bool { return strings.HasSuffix(lower(s), suffix) }

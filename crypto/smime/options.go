@@ -14,13 +14,14 @@ import (
 type Limits struct {
 	// MaxDepth is the most layers opened. Default 8; never more than 64.
 	MaxDepth int
-	// MaxContentBytes is the most content one layer may hold, decrypted and
-	// decompressed content included. Default 256 MiB.
+	// MaxContentBytes is the most content the layers may hold together,
+	// decrypted and decompressed content and signed parts included. Default
+	// 256 MiB.
 	MaxContentBytes int64
 	// MaxDecompressionRatio is the most output decompression produces per byte
 	// of input. Default 1000.
 	MaxDecompressionRatio int
-	// MaxSigners is the most signers of one layer. Default 64.
+	// MaxSigners is the most signers of all layers together. Default 64.
 	MaxSigners int
 	// MaxCertificates is the most certificates one layer carries. Default 1024.
 	MaxCertificates int
@@ -47,6 +48,8 @@ func pick[T int | int64](v, def, none T) T {
 
 func (l Limits) depth() int { return min(pick(l.MaxDepth, defaultDepth, hardDepth), hardDepth) }
 
+func (l Limits) signers() int { return pick(l.MaxSigners, 64, unlimited) }
+
 func (l Limits) content() int64 { return pick(l.MaxContentBytes, defaultContent, 1<<62) }
 
 // policy returns a copy of p, or of the standard policy, with these limits.
@@ -59,7 +62,7 @@ func (l Limits) policy(p *policy.Policy) *policy.Policy {
 	p.Limits.MaxContentSize = content
 	p.Limits.MaxDecompressedSize = content
 	p.Limits.MaxDecompressionRatio = pick(l.MaxDecompressionRatio, 1000, 0)
-	p.Limits.MaxSigners = pick(l.MaxSigners, 64, unlimited)
+	p.Limits.MaxSigners = l.signers()
 	p.Limits.MaxCertificates = pick(l.MaxCertificates, 1024, unlimited)
 	p.Limits.MaxRecipients = pick(l.MaxRecipients, 1024, unlimited)
 	return p

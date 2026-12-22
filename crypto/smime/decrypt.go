@@ -69,6 +69,10 @@ func (o *opener) pkcs7(l *Layer, e *eml.Entity, how int) ([]byte, error) {
 		l.fail(StatusUnsupported, errors.New("smime: CMS content of type "+t.String()))
 		return nil, nil
 	}
+	if o.left <= 0 && l.Kind != SignedOpaque {
+		l.fail(StatusLimitExceeded, onecrypto.ErrLimit)
+		return nil, nil
+	}
 	var content []byte
 	switch l.Kind {
 	case SignedOpaque:
@@ -114,7 +118,7 @@ func (o *opener) opaque(l *Layer, data []byte) []byte {
 		structure(l, "the signature is not over mail content")
 		return nil
 	}
-	if int64(len(sd.Content)) > o.cfg.limits.content() {
+	if int64(len(sd.Content)) > o.left {
 		l.fail(StatusLimitExceeded, onecrypto.ErrLimit)
 		return nil
 	}
@@ -123,6 +127,9 @@ func (o *opener) opaque(l *Layer, data []byte) []byte {
 		content = []byte{}
 	}
 	l.Covered, l.CoveredLength = content, int64(len(content))
+	if !o.takeSigners(l, len(sd.Signers)) {
+		return nil
+	}
 	res, err := sd.Verify(o.verifyOptions())
 	o.signers(l, sd, res, err)
 	return content
@@ -166,7 +173,7 @@ func (o *opener) decrypt(l *Layer, data []byte) []byte {
 		RefusePKCS1v15:        o.cfg.refusePKCS1,
 		RequireAuthentication: o.cfg.requireAuth,
 		Time:                  o.cfg.at,
-		Policy:                o.policy,
+		Policy:                o.remaining(),
 	})
 	switch {
 	case err == nil:
@@ -238,9 +245,16 @@ func legacyCipher(a asn1.ObjectIdentifier) bool {
 	return a.Equal(asn1.ObjectIdentifier{1, 2, 840, 113549, 3, 7}) || a.Equal(asn1.ObjectIdentifier{1, 2, 840, 113549, 3, 2})
 }
 
+// remaining is the policy with what is left of the content budget.
+func (o *opener) remaining() *policy.Policy {
+	p := o.policy.Clone()
+	p.Limits.MaxContentSize, p.Limits.MaxDecompressedSize = o.left, o.left
+	return p
+}
+
 func (o *opener) decompress(l *Layer, data []byte) []byte {
 	var out bytes.Buffer
-	if _, err := cms.Decompress(&out, bytes.NewReader(data), o.policy); err != nil {
+	if _, err := cms.Decompress(&out, bytes.NewReader(data), o.remaining()); err != nil {
 		l.failFor(err)
 		return nil
 	}

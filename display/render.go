@@ -3,6 +3,7 @@ package display
 import (
 	"encoding/base64"
 	"io"
+	"reflect"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -35,9 +36,13 @@ const viewStyle = `.omx-view{font-family:sans-serif}.omx-header{margin:0 0 12px;
 // and BMP images within the inline limits, or by [WithAttachmentURL]. Images
 // that do not fit are left out and the rest of the message is shown.
 //
-// The errors are those of reading the item.
+// The errors are those of reading the item. A nil item gives an empty view.
 func Render(it item.Item, opts ...Option) (View, error) {
 	var v View
+	// A nil item, a nil pointer in the interface included, has nothing to show.
+	if r := reflect.ValueOf(it); it == nil || r.Kind() == reflect.Pointer && r.IsNil() {
+		return v, nil
+	}
 	o := newOptions(opts)
 	body, err := BestBody(it, opts...)
 	if err != nil {

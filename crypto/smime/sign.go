@@ -71,6 +71,9 @@ func WithSigningPolicy(p *policy.Policy) SignOption { return func(c *signConfig)
 // NOT signed. To sign them too, sign a message/rfc822 entity made with
 // [eml.NewMessagePart].
 //
+// Bcc and Resent-Bcc fields are left out of the new message, and of the message
+// inside a message/rfc822 entity. Take the envelope recipients from m.
+//
 // Each signer needs a certificate and its key. Unless a signer already has
 // them, or signs without signed attributes, the SMIMECapabilities and, when
 // its certificate can receive encrypted mail, the encryption key preference

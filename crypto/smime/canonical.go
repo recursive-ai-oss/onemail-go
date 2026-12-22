@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"recursiveai.org/go/onemail/crypto/internal/sender"
 	"recursiveai.org/go/onemail/eml"
 	"recursiveai.org/go/onemail/item"
 )
@@ -23,7 +24,9 @@ func canonical(m *eml.Message) (headers, entity []byte, err error) {
 	// A copy of the message, edited freely. An mbox envelope line is not part
 	// of it.
 	data := buf.Bytes()
-	if bytes.HasPrefix(data, []byte("From ")) {
+	// "From : x" is a header field in the obsolete syntax (RFC 5322 section
+	// 4.5), not an envelope line.
+	if bytes.HasPrefix(data, []byte("From ")) && !looksMIME(data) {
 		_, data, _ = bytes.Cut(data, []byte("\n"))
 	}
 	c, err := eml.Parse(data)
@@ -43,7 +46,7 @@ func canonical(m *eml.Message) (headers, entity []byte, err error) {
 	var outer bytes.Buffer
 	for f := range h.All() {
 		name := lower(f.Name())
-		if name == "" || name == "mime-version" || strings.HasPrefix(name, "content-") {
+		if name == "" || name == "mime-version" || strings.HasPrefix(name, "content-") || sender.IsBcc(name) {
 			continue
 		}
 		outer.Write(fieldLine(f))
@@ -51,6 +54,15 @@ func canonical(m *eml.Message) (headers, entity []byte, err error) {
 	for i := h.Len() - 1; i >= 0; i-- {
 		if !strings.HasPrefix(lower(h.At(i).Name()), "content-") {
 			h.Remove(i)
+		}
+	}
+	// A message wrapped to have its header fields protected keeps none of the
+	// hidden recipients either.
+	if in := signedHeaders(c); in != c.Root {
+		for i := in.Header.Len() - 1; i >= 0; i-- {
+			if sender.IsBcc(in.Header.At(i).Name()) {
+				in.Header.Remove(i)
+			}
 		}
 	}
 	buf = bytes.Buffer{}

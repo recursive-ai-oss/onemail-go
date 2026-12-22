@@ -55,9 +55,7 @@ func Entity(m *mapi.Message, opts ...OpenOption) (*eml.Message, error) {
 			continue
 		}
 		var out bytes.Buffer
-		if from := sender(m); from != "" {
-			out.WriteString(from)
-		}
+		out.WriteString(fromField(m))
 		out.WriteString("MIME-Version: 1.0\r\n")
 		if strings.HasSuffix(lower(m.Class()), ".multipartsigned") {
 			out.Write(data)
@@ -70,20 +68,41 @@ func Entity(m *mapi.Message, opts ...OpenOption) (*eml.Message, error) {
 	return nil, ErrNotSMIME
 }
 
-// sender returns a From field for the item's sender, or "".
-func sender(m *mapi.Message) string {
-	var h eml.Header
-	for _, a := range m.From() {
-		if a.Addr == "" || h.SetAddresses("From", eml.Address{Name: a.Name, Addr: a.Addr}) != nil {
-			continue
+// fromField returns a From field for the item's sender, or "" when it names
+// none. A sender that cannot be written faithfully, such as an Exchange address
+// without an Internet one, becomes an empty group, which no certificate matches:
+// a mail program still shows that sender.
+func fromField(m *mapi.Message) string {
+	from := m.From()
+	if len(from) == 0 {
+		return ""
+	}
+	const unreadable = "From: unreadable-sender:;\r\n"
+	list := make([]eml.Address, len(from))
+	for i, a := range from {
+		if a.Addr == "" {
+			return unreadable
 		}
-		if f, ok := h.Lookup("From"); ok {
-			if !bareCR(f.Raw()) {
-				return string(fieldLine(f))
-			}
+		list[i] = eml.Address{Name: a.Name, Addr: a.Addr}
+	}
+	var h eml.Header
+	if h.SetAddresses("From", list...) != nil {
+		return unreadable
+	}
+	f, ok := h.Lookup("From")
+	if !ok || bareCR(f.Raw()) {
+		return unreadable
+	}
+	read := f.Addresses()
+	if len(read) != len(list) {
+		return unreadable
+	}
+	for i, a := range read {
+		if a.Group || a.Addr != list[i].Addr {
+			return unreadable
 		}
 	}
-	return ""
+	return string(fieldLine(f))
 }
 
 // contentType is the Content-Type the item stored as an Internet header
