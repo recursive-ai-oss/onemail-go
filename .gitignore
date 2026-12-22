@@ -20,6 +20,7 @@
 !/maildir/
 !/emlx/
 !/charset/
+!/dkim/
 !/rtf/
 !/pst/
 !/mapi/
