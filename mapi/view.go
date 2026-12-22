@@ -403,69 +403,6 @@ func (m *Message) ConversationIndex() []byte {
 	return b
 }
 
-// textBody returns a body held as a string property.
-func (m *Message) textBody(k Key, contentType string) *item.Body {
-	p, ok := m.Props.Find(k, TypeUnicode, TypeString8)
-	if !ok {
-		return nil
-	}
-	body := &item.Body{ContentType: contentType, Charset: "utf-16le", Content: p.Value(0), Decode: utf16String}
-	if p.Type() == TypeString8 {
-		e := m.Encoding()
-		body.Charset = e.Name()
-		body.Decode = func(b []byte) string { return narrowString(b, e) }
-	}
-	return body
-}
-
-// TextBody returns PidTagBody, or nil when there is none.
-func (m *Message) TextBody() (*item.Body, error) {
-	return m.textBody(PidTagBody, "text/plain"), nil
-}
-
-// HTMLBody returns PidTagHtml, held as bytes in the charset of
-// PidTagInternetCodepage, or else PidTagBodyHtml.
-func (m *Message) HTMLBody() (*item.Body, error) {
-	p, ok := m.Props.Find(PidTagHtml, TypeBinary)
-	if !ok {
-		return m.textBody(PidTagBodyHtml, "text/html"), nil
-	}
-	body := &item.Body{ContentType: "text/html", Content: p.Value(0)}
-	if n, ok := m.Int32(PidTagInternetCodepage); ok && n == 1200 {
-		body.Charset, body.Decode = "utf-16le", utf16String
-		return body, nil
-	}
-	var e charset.Encoding
-	if n, ok := m.Int32(PidTagInternetCodepage); ok {
-		if found, ok := lookupCodePage(int(n)); ok {
-			e = found
-		} else {
-			e = m.Encoding()
-		}
-	} else {
-		e = m.Encoding()
-	}
-	body.Charset = e.Name()
-	body.Decode = func(b []byte) string {
-		s, _ := e.Decode(b)
-		return s
-	}
-	return body, nil
-}
-
-// RTFCompressed returns PidTagRtfCompressed as stored (MS-OXRTFCP), or nil.
-func (m *Message) RTFCompressed() item.Content {
-	p, ok := m.Props.Find(PidTagRtfCompressed, TypeBinary)
-	if !ok {
-		return nil
-	}
-	return p.Value(0)
-}
-
-// RTFBody returns nil: the compressed form is given by
-// [Message.RTFCompressed].
-func (m *Message) RTFBody() (*item.Body, error) { return nil, nil }
-
 // Attachments returns the attachment table as the item view shows it.
 func (m *Message) Attachments() ([]item.Attachment, error) {
 	list, err := m.AttachmentTable()
