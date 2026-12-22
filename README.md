@@ -7,8 +7,9 @@ SMTP, IMAP and POP3.** No cgo, no `unsafe`, no external programs.
 ## Why onemail
 
 - **One library from socket to PST.** MIME, mbox, Maildir, Apple Mail, TNEF,
-  MSG/OFT, PST/OST, OLM and Outlook Express share one item model, so the code
-  that handles a `.eml` also handles a message in a PST. iCalendar, vCard,
+  MSG/OFT, PST/OST, OLM and Outlook Express all read as
+  the same `item.Item` interface, so the code that handles a `.eml` also
+  handles a message in a PST. iCalendar, vCard,
   DKIM and SMTP, IMAP and POP3 clients come with it: no stack of separate
   libraries to glue together.
 - **Writes Outlook files.** It writes MSG files, builds new PST stores and
@@ -23,7 +24,7 @@ SMTP, IMAP and POP3.** No cgo, no `unsafe`, no external programs.
 - **Built for hostile input.** Damage is reported as data instead of failing
   the read, and resource limits are on by default.
 - **Secure by default.** `smtp`, `imap` and `pop3` require encryption unless
-  you explicitly choose otherwise.
+  you pass an option that says otherwise.
 
 ## Install
 
@@ -62,6 +63,9 @@ for m, err := range source.Items() {
     fmt.Println(len(page.HTML) > 0, outlook.Len() > 0)
 }
 ```
+
+`display`, `item` and the other packages are part of the same module, imported
+as `recursiveai.org/go/onemail/display` and so on.
 
 The [guide](docs/guide.md) goes task by task: reading and writing, stores,
 sending and receiving, replies, conversion, safe display, calendars and
