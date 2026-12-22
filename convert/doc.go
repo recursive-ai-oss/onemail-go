@@ -14,6 +14,11 @@
 // Where a format needs a time or an identifier that the source lacks, it is
 // taken or derived from the source, never from the clock.
 //
+// [FromICalendar] and [ToICalendar] go between Outlook items and iCalendar,
+// [FromVCard] and [ToVCard] between contacts, distribution lists and vCard, and
+// [OLMToICalendar] and [OLMToVCard] from the records of Outlook for Mac.
+// Contacts follow MS-OXVCARD.
+//
 // The mapping between messages follows MS-OXCMAIL and MS-OXOSMIME, and that
 // of Outlook calendar and task items follows MS-OXCICAL, MS-OXOCAL
 // and MS-OXOTASK.

@@ -136,12 +136,12 @@ func (b *headerBuilder) address(a item.Address, path string, used keySet, addres
 	// An Exchange address that was not resolved is its distinguished name,
 	// from which nothing is guessed, whatever it looks like.
 	if a.X500 != "" && a.Addr == a.X500 || !sendable(a.Addr) {
-		b.ex.r.property(email, path, item.LossDropped, "address-unresolved", "no SMTP address is known")
+		b.ex.r.property(email, path, item.LossDropped, CodeAddressUnresolved, "no SMTP address is known")
 		return false
 	}
 	if a.X500 != "" {
 		for _, k := range []mapi.ID{addressType, email} {
-			b.ex.r.property(k, path, item.LossApproximated, "exchange-address-written-as-smtp", "the SMTP address is written")
+			b.ex.r.property(k, path, item.LossApproximated, CodeExchangeAddressWrittenAsSMTP, "the SMTP address is written")
 		}
 	}
 	used.add(addressType, email)
@@ -208,7 +208,7 @@ func (ex *exporter) header(m *mapi.Message, path string, used keySet) (*eml.Head
 		a := list[next[kind]]
 		next[kind]++
 		if kind == mapi.RecipientBcc && !ex.c.bcc {
-			ex.r.property(mapi.PidTagRecipientType, at(path, "recipient"), item.LossDropped, "bcc-not-written", "blind recipients are not named")
+			ex.r.property(mapi.PidTagRecipientType, at(path, "recipient"), item.LossDropped, CodeBccNotWritten, "blind recipients are not named")
 			continue
 		}
 		if b.address(a, at(path, "recipient"), carried[i], mapi.PidTagAddressType, mapi.PidTagEmailAddress) {
@@ -226,7 +226,7 @@ func (ex *exporter) header(m *mapi.Message, path string, used keySet) (*eml.Head
 		list := m.ReplyTo()
 		entries, _ := mapi.ParseEntryList(data)
 		if len(entries) > len(list) {
-			ex.r.property(mapi.PidTagReplyRecipientEntries, path, item.LossDropped, "reply-to-unresolved", "an address book entry")
+			ex.r.property(mapi.PidTagReplyRecipientEntries, path, item.LossDropped, CodeReplyToUnresolved, "an address book entry")
 		}
 		var out []item.Address
 		for _, a := range list {
@@ -236,7 +236,7 @@ func (ex *exporter) header(m *mapi.Message, path string, used keySet) (*eml.Head
 			if sendable(a.Addr) {
 				out = append(out, a)
 			} else {
-				ex.r.property(mapi.PidTagReplyRecipientEntries, path, item.LossDropped, "reply-to-unresolved", "no SMTP address is known")
+				ex.r.property(mapi.PidTagReplyRecipientEntries, path, item.LossDropped, CodeReplyToUnresolved, "no SMTP address is known")
 			}
 		}
 		if len(out) > 0 {
@@ -248,7 +248,7 @@ func (ex *exporter) header(m *mapi.Message, path string, used keySet) (*eml.Head
 	if s, ok := m.Subject(); ok {
 		used.add(mapi.PidTagSubject)
 		if raw, _ := m.String(mapi.PidTagSubject); raw != s {
-			ex.r.property(mapi.PidTagSubject, path, item.LossInternal, "subject-prefix-marker-removed", "the marker is not text")
+			ex.r.property(mapi.PidTagSubject, path, item.LossInternal, CodeSubjectPrefixMarkerRemoved, "the marker is not text")
 		}
 		b.text("Subject", s)
 	} else {
@@ -269,14 +269,14 @@ func (ex *exporter) header(m *mapi.Message, path string, used keySet) (*eml.Head
 		used.add(source)
 		written := date.UTC().Truncate(time.Second)
 		if !written.Equal(date) {
-			ex.r.property(source, path, item.LossApproximated, "date-sub-second-dropped", "mail dates hold whole seconds")
+			ex.r.property(source, path, item.LossApproximated, CodeDateSubSecondDropped, "mail dates hold whole seconds")
 		}
 		b.define("Date", func(h *eml.Header) error { return h.SetDate("Date", written) }, func(f eml.Field) (bool, bool) {
 			d, ok := f.Date()
 			return ok && d.Time.Sub(date).Abs() <= time.Second, false
 		})
 		if source == mapi.PidTagMessageDeliveryTime {
-			ex.r.property(source, path, item.LossApproximated, "date-from-delivery-time", "the item has no submit time")
+			ex.r.property(source, path, item.LossApproximated, CodeDateFromDeliveryTime, "the item has no submit time")
 		}
 	}
 
@@ -296,10 +296,10 @@ func (ex *exporter) header(m *mapi.Message, path string, used keySet) (*eml.Head
 		switch {
 		case !ok:
 		case v < 0 || int(v) >= len(values):
-			ex.r.property(id, path, item.LossDropped, "value-out-of-range", "no header value stands for it")
+			ex.r.property(id, path, item.LossDropped, CodeValueOutOfRange, "no header value stands for it")
 			used.add(id)
 		case values[v] == "":
-			ex.r.property(id, path, item.LossInternal, "default-value-not-written", "the absence of the field says it")
+			ex.r.property(id, path, item.LossInternal, CodeDefaultValueNotWritten, "the absence of the field says it")
 			used.add(id)
 		default:
 			used.add(id)
@@ -311,7 +311,7 @@ func (ex *exporter) header(m *mapi.Message, path string, used keySet) (*eml.Head
 	if words, ok := m.Strings(mapi.PidNameKeywords); ok && len(words) > 0 {
 		used.add(mapi.PidNameKeywords)
 		if slices.ContainsFunc(words, func(w string) bool { return strings.Contains(w, ",") }) {
-			ex.r.property(mapi.PidNameKeywords, path, item.LossApproximated, "keyword-split", "a comma separates keywords")
+			ex.r.property(mapi.PidNameKeywords, path, item.LossApproximated, CodeKeywordSplit, "a comma separates keywords")
 		}
 		b.text("Keywords", strings.Join(words, ", "))
 	}
@@ -331,7 +331,7 @@ func (ex *exporter) header(m *mapi.Message, path string, used keySet) (*eml.Head
 		switch {
 		case !ok:
 		case !v:
-			ex.r.property(request.id, path, item.LossInternal, "default-value-not-written", "the absence of the field says it")
+			ex.r.property(request.id, path, item.LossInternal, CodeDefaultValueNotWritten, "the absence of the field says it")
 			used.add(request.id)
 		case len(from) > 0:
 			used.add(request.id)
@@ -386,7 +386,7 @@ func (b *headerBuilder) add(h *eml.Header, d *definition) error {
 				h.Remove(h.Len() - 1)
 			}
 			b.ex.r.Add(item.Loss{Family: item.FamilyMIME, Name: d.name, Path: b.path, Kind: item.LossDropped,
-				Code: "value-out-of-range", Reason: "the value cannot be written in a header field"})
+				Code: CodeValueOutOfRange, Reason: "the value cannot be written in a header field"})
 		}
 	}
 	return nil
@@ -426,7 +426,7 @@ func (b *headerBuilder) received(s string) (*eml.Header, error) {
 			name, _, ok := strings.Cut(line, ":")
 			name = strings.TrimRight(name, " \t")
 			if kept = ok && name != "" && fieldName(name); !kept {
-				b.ex.r.property(mapi.PidTagTransportMessageHeaders, b.path, item.LossDropped, "transport-header-line-skipped", "not a header field")
+				b.ex.r.property(mapi.PidTagTransportMessageHeaders, b.path, item.LossDropped, CodeTransportHeaderLineSkipped, "not a header field")
 				continue
 			}
 		} else if !kept {
@@ -464,7 +464,7 @@ func (b *headerBuilder) assemble(m *mapi.Message, used keySet) (*eml.Header, err
 		return h, nil
 	}
 	used.add(mapi.PidTagTransportMessageHeaders)
-	b.ex.r.property(mapi.PidTagTransportMessageHeaders, b.path, item.LossApproximated, "transport-headers-rewritten", "the header block is written anew")
+	b.ex.r.property(mapi.PidTagTransportMessageHeaders, b.path, item.LossApproximated, CodeTransportHeadersRewritten, "the header block is written anew")
 	received, err := b.received(stored)
 	if err != nil {
 		return nil, err
@@ -504,12 +504,12 @@ func (b *headerBuilder) assemble(m *mapi.Message, used keySet) (*eml.Header, err
 		case same:
 			if spelled {
 				b.ex.r.Add(item.Loss{Family: item.FamilyMIME, Name: d.name, Path: b.path, Kind: item.LossApproximated,
-					Code: "address-spelling-from-transport-header", Reason: "the received spelling is kept"})
+					Code: CodeAddressSpellingFromTransportHeader, Reason: "the received spelling is kept"})
 			}
 			err = keep(f)
 		default:
 			b.ex.r.Add(item.Loss{Family: item.FamilyMIME, Name: d.name, Path: b.path, Kind: item.LossOverridden,
-				Code: "transport-header-overridden", Reason: "the property differs"})
+				Code: CodeTransportHeaderOverridden, Reason: "the property differs"})
 			err = b.add(h, d)
 		}
 		if err != nil {

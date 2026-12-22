@@ -206,10 +206,10 @@ func (ex *exporter) message(m *mapi.Message, path string, depth int) (*eml.Entit
 	}
 	derived := keys(mapi.PidTagRowid, mapi.PidTagObjectType, mapi.PidTagEntryId, mapi.PidTagSearchKey)
 	for i, r := range limited(&ex.r, recipients, ex.c.limits.MaxRecipients, "PidTagRecipientType", at(path, "recipient")) {
-		ex.r.sweep(&r.Object, at(path, "recipient"), addresses[i], derived, "no-internet-mapping")
+		ex.r.sweep(&r.Object, at(path, "recipient"), addresses[i], derived, CodeNoInternetMapping)
 	}
 	if !asTNEF {
-		ex.r.sweep(&m.Object, path, used, exportDerived, "no-internet-mapping")
+		ex.r.sweep(&m.Object, path, used, exportDerived, CodeNoInternetMapping)
 	}
 	return root, nil
 }
@@ -223,7 +223,7 @@ var exportDerived = keys(mapi.PidTagDisplayTo, mapi.PidTagDisplayCc, mapi.PidTag
 func (ex *exporter) lineBreaks(s string, k mapi.Key, path string) string {
 	out := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n"), "\n", "\r\n")
 	if out != s {
-		ex.r.property(k, path, item.LossApproximated, "body-line-breaks-normalized", "line breaks are written as CR LF")
+		ex.r.property(k, path, item.LossApproximated, CodeBodyLineBreaksNormalized, "line breaks are written as CR LF")
 	}
 	return out
 }
@@ -276,7 +276,7 @@ func (ex *exporter) bodies(m *mapi.Message, path string, used keySet) (bodies, e
 	}
 	d, err := rtf.Decompress(data)
 	if err != nil {
-		report(item.LossDropped, "rtf-undecodable", "the rich text body does not decompress")
+		report(item.LossDropped, CodeRTFUndecodable, "the rich text body does not decompress")
 		return b, nil
 	}
 	kind := rtf.Detect(d.Data)
@@ -284,22 +284,22 @@ func (ex *exporter) bodies(m *mapi.Message, path string, used keySet) (bodies, e
 	case kind == rtf.KindHTML && b.html == nil:
 		if inner, err := rtf.Deencapsulate(d.Data); err == nil {
 			b.html, b.htmlCharset = []byte(inner.Text), "utf-8"
-			report(item.LossApproximated, "html-from-rtf", "the HTML the rich text wraps is written")
+			report(item.LossApproximated, CodeHTMLFromRTF, "the HTML the rich text wraps is written")
 			return b, nil
 		}
-		report(item.LossDropped, "rtf-undecodable", "the HTML in the rich text cannot be read")
+		report(item.LossDropped, CodeRTFUndecodable, "the HTML in the rich text cannot be read")
 	case kind == rtf.KindText && b.text == nil:
 		if inner, err := rtf.Deencapsulate(d.Data); err == nil {
 			b.text = []byte(inner.Text)
-			report(item.LossApproximated, "text-from-rtf", "the text the rich text wraps is written")
+			report(item.LossApproximated, CodeTextFromRTF, "the text the rich text wraps is written")
 			return b, nil
 		}
-		report(item.LossDropped, "rtf-undecodable", "the text in the rich text cannot be read")
+		report(item.LossDropped, CodeRTFUndecodable, "the text in the rich text cannot be read")
 	case kind != rtf.KindHTML && kind != rtf.KindText && b.html == nil:
 		b.rtf = d.Data
-		report(item.LossApproximated, "rtf-carried-as-text-rtf", "written as a text/rtf part")
+		report(item.LossApproximated, CodeRTFCarriedAsTextRTF, "written as a text/rtf part")
 	default:
-		report(item.LossDropped, "rtf-redundant", "another body is written")
+		report(item.LossDropped, CodeRTFRedundant, "another body is written")
 	}
 	return b, nil
 }
@@ -417,7 +417,7 @@ func (ex *exporter) attachment(a *mapi.Attachment, path string, depth int) (*exp
 	}
 	method := a.Method()
 	if method >= 2 && method <= 4 || method == 7 {
-		drop("attachment-by-reference", "the content is elsewhere")
+		drop(CodeAttachmentByReference, "the content is elsewhere")
 		return nil, nil
 	}
 
@@ -455,11 +455,11 @@ func (ex *exporter) attachment(a *mapi.Attachment, path string, depth int) (*exp
 			return nil, err
 		}
 		if inner == nil {
-			drop("attachment-without-data", "the attached message cannot be read")
+			drop(CodeAttachmentWithoutData, "the attached message cannot be read")
 			return nil, nil
 		}
 		if depth >= ex.c.limits.MaxEmbeddedDepth || ex.messages >= ex.c.limits.MaxMessages {
-			drop("embedded-message-too-deep", "too many attached messages")
+			drop(CodeEmbeddedMessageTooDeep, "too many attached messages")
 			return nil, nil
 		}
 		root, err := ex.message(inner, at(path, "message"), depth+1)
@@ -472,7 +472,7 @@ func (ex *exporter) attachment(a *mapi.Attachment, path string, depth int) (*exp
 	} else {
 		data := a.Data()
 		if data == nil {
-			drop("attachment-without-data", "the attachment has no data")
+			drop(CodeAttachmentWithoutData, "the attachment has no data")
 			return nil, nil
 		}
 		used.add(mapi.PidTagAttachDataBinary)
@@ -481,9 +481,9 @@ func (ex *exporter) attachment(a *mapi.Attachment, path string, depth int) (*exp
 			used.add(mapi.PidTagAttachMimeTag)
 			switch t, ok := mediaType(tag); {
 			case !ok:
-				ex.r.property(mapi.PidTagAttachMimeTag, path, item.LossApproximated, "invalid-media-type", "not a media type")
+				ex.r.property(mapi.PidTagAttachMimeTag, path, item.LossApproximated, CodeInvalidMediaType, "not a media type")
 			case strings.HasPrefix(t, "multipart/") || strings.HasPrefix(t, "message/"):
-				ex.r.property(mapi.PidTagAttachMimeTag, path, item.LossApproximated, "composite-type-on-flat-data", "the data is not such a structure")
+				ex.r.property(mapi.PidTagAttachMimeTag, path, item.LossApproximated, CodeCompositeTypeOnFlatData, "the data is not such a structure")
 			default:
 				kind = t
 			}
@@ -526,7 +526,7 @@ func (ex *exporter) attachment(a *mapi.Attachment, path string, depth int) (*exp
 			}
 		}
 	}
-	ex.r.sweep(&a.Object, path, used, attachmentDerived, "no-internet-mapping")
+	ex.r.sweep(&a.Object, path, used, attachmentDerived, CodeNoInternetMapping)
 	return &exported{e: e, inline: disposition == "inline" && a.ContentID() != ""}, nil
 }
 
@@ -552,7 +552,7 @@ func (ex *exporter) tnefBody(m *mapi.Message, path string, header *eml.Header) (
 		return nil, err
 	}
 	if b.text == nil && (b.html != nil || b.rtf != nil) {
-		ex.r.property(mapi.PidTagBody, path, item.LossApproximated, "tnef-plain-text-not-rendered", "the plain text part is empty")
+		ex.r.property(mapi.PidTagBody, path, item.LossApproximated, CodeTNEFPlainTextNotRendered, "the plain text part is empty")
 	}
 	text, err := eml.NewPart("text/plain; charset=utf-8", item.Bytes(b.text))
 	if err != nil {
@@ -588,7 +588,7 @@ func (ex *exporter) tnefBody(m *mapi.Message, path string, header *eml.Header) (
 			name = lossName(l.Key, nil)
 		}
 		ex.r.Add(item.Loss{Family: item.FamilyMAPI, Name: name, Path: at(path, tnefPath(l.Object)), Kind: item.LossDropped,
-			Code: "tnef-writer-limit", Reason: l.Reason})
+			Code: CodeTNEFWriterLimit, Reason: l.Reason})
 	}
 	data, err := eml.NewPart(`application/ms-tnef; name="winmail.dat"`, item.Bytes(out.Bytes()))
 	if err != nil {

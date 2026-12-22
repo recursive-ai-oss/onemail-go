@@ -107,7 +107,8 @@ func TestExpired(t *testing.T) {
 	ahead := time.Duration(0)
 	c := k.client(t, "secret", WithClock(func() time.Time { return time.Now().Add(ahead) }))
 	ticket(t, c)
-	ahead, k.offset = 2*time.Hour, 2*time.Hour
+	ahead = 2 * time.Hour
+	k.change(func() { k.offset = 2 * time.Hour })
 	ticket(t, c)
 	if n := strings.Count(k.requests(), "TGS"); n != 2 {
 		t.Errorf("requests = %s", k.requests())
@@ -243,7 +244,7 @@ func TestKeytab(t *testing.T) {
 		t.Fatalf("keytab = %+v", kt.Entries)
 	}
 	for _, noPreauth := range []bool{false, true} {
-		k.noPreauth = noPreauth
+		k.change(func() { k.noPreauth = noPreauth })
 		c, err := NewWithKeytab("", kt, WithConfig(k.config()))
 		if err != nil {
 			t.Fatal(err)
@@ -270,6 +271,7 @@ func TestAlteredReplies(t *testing.T) {
 	record.noPreauth = true
 	record.reply = func(q, r []byte) []byte { recorded[q[0]] = r; return r }
 	ticket(t, record.client(t, "secret"))
+	record.change(func() {})
 
 	flip := func(msg byte, from int) func(q, r []byte) []byte {
 		return func(q, r []byte) []byte {

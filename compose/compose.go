@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"recursiveai.org/go/onemail/display"
 	"recursiveai.org/go/onemail/eml"
 	"recursiveai.org/go/onemail/internal/losslog"
 	"recursiveai.org/go/onemail/item"
@@ -261,6 +262,10 @@ func (c *composer) content(orig item.Item, v verb) (*eml.Entity, error) {
 
 	var text, page strings.Builder
 	author := lineFeeds(c.text)
+	// An author who gave HTML alone is heard in the plain part too.
+	if author == "" && c.html != "" && wantText {
+		author = display.Text(c.html, display.TextLimits(-1, -1)).Text
+	}
 	for _, line := range lines(author) {
 		if b.flowed {
 			ownLine(&text, line)
@@ -271,7 +276,7 @@ func (c *composer) content(orig item.Item, v verb) (*eml.Entity, error) {
 	if c.html != "" {
 		page.WriteString(c.html)
 	} else {
-		page.WriteString(textHTML(author))
+		page.WriteString(textHTML(c.text))
 	}
 	if (quoted || banner) && text.Len() > 0 {
 		text.WriteByte('\n')
