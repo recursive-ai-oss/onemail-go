@@ -101,3 +101,10 @@ SPDX-License-Identifier: Unicode-3.0
 types of Microsoft's [MS-OXPROPS] Exchange Server Protocols Master Property
 List. The Open Specifications documentation permits distributing portions of it
 in implementations of the technologies it describes.
+
+## Unicode Character Database
+
+`sasl/tables.go` is generated from `UnicodeData.txt` and
+`CompositionExclusions.txt` of the Unicode Character Database 16.0.0, published by
+the Unicode Consortium under https://www.unicode.org/Public/16.0.0/ucd/, under the
+Unicode License v3 reproduced above.

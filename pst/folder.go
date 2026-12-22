@@ -1,0 +1,261 @@
+package pst
+
+import (
+	"iter"
+	"slices"
+
+	"recursiveai.org/go/onemail/mapi"
+	"recursiveai.org/go/onemail/pst/ltp"
+	"recursiveai.org/go/onemail/pst/ndb"
+)
+
+// Folder is a folder of a [Store].
+type Folder struct {
+	// ID is the folder's node.
+	ID ndb.NID
+	// Name is the folder's display name. The root folder's is usually "".
+	Name string
+	// Depth is the number of folders above, 0 for the root folder.
+	Depth int
+	// Search reports a search folder, which only points at messages that are
+	// in other folders.
+	Search bool
+
+	store    *Store
+	props    mapi.Object
+	parent   *Folder
+	children []*Folder
+}
+
+// Path returns the names from below the root folder down to this one, each as
+// stored, since a name may itself hold "/"; nil for the root folder.
+func (f *Folder) Path() []string {
+	if f.Depth == 0 {
+		return nil
+	}
+	path := make([]string, f.Depth)
+	for at := f; at.parent != nil; at = at.parent {
+		path[at.Depth-1] = at.Name
+	}
+	return path
+}
+
+// Parent returns the folder holding this one, nil for the root folder.
+func (f *Folder) Parent() *Folder { return f.parent }
+
+// Subfolders returns the folders this one holds, in the order the store lists
+// them.
+func (f *Folder) Subfolders() []*Folder { return slices.Clone(f.children) }
+
+// Properties returns the folder's properties.
+func (f *Folder) Properties() *mapi.Object { return &f.props }
+
+// ContainerClass returns the class of the items the folder is meant for, such
+// as "IPF.Note", or "".
+func (f *Folder) ContainerClass() string {
+	s, _ := f.props.String(mapi.PidTagContainerClass)
+	return s
+}
+
+// ContentCount returns the number of messages the folder states it holds, 0
+// when it states none. The listing may differ in a damaged store.
+func (f *Folder) ContentCount() int {
+	n, _ := f.props.Int32(mapi.PidTagContentCount)
+	return max(int(n), 0)
+}
+
+// Messages lists the folder's messages in the order of its contents table,
+// reading each as it is reached. A search folder has none of its own: see
+// [Folder.SearchResults]. A message that cannot be read is left out, with a
+// defect. An error is an I/O failure and ends the sequence.
+func (f *Folder) Messages() iter.Seq2[*Message, error] {
+	if f.Search {
+		return func(func(*Message, error) bool) {}
+	}
+	return f.list(ndb.NIDTypeContentsTable)
+}
+
+// Associated lists the folder's associated messages: rules, views and other
+// settings a mail program keeps in the folder and does not show (MS-OXCMSG
+// section 1.5).
+func (f *Folder) Associated() iter.Seq2[*Message, error] {
+	if f.Search {
+		return func(func(*Message, error) bool) {}
+	}
+	return f.list(ndb.NIDTypeAssocContentsTable)
+}
+
+// SearchResults lists the messages a search folder points at, as last stored.
+// Each is a message of another folder. Other folders have none.
+func (f *Folder) SearchResults() iter.Seq2[*Message, error] {
+	if !f.Search {
+		return func(func(*Message, error) bool) {}
+	}
+	return f.list(ndb.NIDTypeSearchContentsTable)
+}
+
+// table returns the node of one of the folder's tables, which shares the
+// folder's node index (MS-PST section 2.4.4).
+func (f *Folder) table(t ndb.NIDType) ndb.NID { return f.ID&^0x1f | ndb.NID(t) }
+
+// maxRows bounds the rows read of one table, or of all hierarchy tables
+// together. Every object listed has an entry of at least 16 bytes in the node
+// B-tree, so more rows than that can only repeat.
+func (s *Store) maxRows() int64 { return s.f.Size()/16 + 16 }
+
+// rows reads the rows of the table at a node, in matrix order.
+func (s *Store) rows(id ndb.NID, yield func(*reading, *ltp.TableContext, ltp.Row) (bool, error)) error {
+	r, err := s.node(id)
+	if r == nil || err != nil {
+		return err
+	}
+	tc, err := r.table()
+	if tc == nil || err != nil {
+		return err
+	}
+	defer r.done()
+	for i := range tc.Len() {
+		if int64(i) >= s.maxRows() {
+			r.report(DefectLimitReached)
+			break
+		}
+		row, ok, err := tc.Row(i)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		if more, err := yield(r, tc, row); !more || err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// list reads the messages a contents table names.
+func (f *Folder) list(table ndb.NIDType) iter.Seq2[*Message, error] {
+	return func(yield func(*Message, error) bool) {
+		s := f.store
+		var index int64
+		err := s.rows(f.table(table), func(_ *reading, _ *ltp.TableContext, row ltp.Row) (bool, error) {
+			id := ndb.NID(row.ID())
+			n, ok, err := s.f.Node(id)
+			if err != nil {
+				return false, err
+			}
+			if !ok {
+				s.log.add(defect(DefectNodeNotFound), id, 0)
+				return true, nil
+			}
+			folder := f
+			if f.Search {
+				folder = s.byID[n.Parent]
+			}
+			m, err := s.message(n, folder, index)
+			if m == nil || err != nil {
+				return err == nil, err
+			}
+			index++
+			return yield(m, nil), nil
+		})
+		if err != nil {
+			yield(nil, err)
+		}
+	}
+}
+
+// readFolders walks the hierarchy tables from the root folder.
+func (s *Store) readFolders() error {
+	type pending struct {
+		id     ndb.NID
+		name   string
+		parent *Folder
+	}
+	s.byID = make(map[ndb.NID]*Folder)
+	stack := []pending{{id: ndb.NIDRootFolder}}
+	var rows int64
+	for len(stack) > 0 {
+		next := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if s.byID[next.id] != nil {
+			s.log.add(defect(DefectFolderLoop), next.id, 0)
+			continue
+		}
+		if len(s.folders) >= s.limits.MaxFolders {
+			s.log.add(defect(DefectLimitReached), next.id, 0)
+			break
+		}
+		r, err := s.node(next.id)
+		if err != nil {
+			return err
+		}
+		if r == nil {
+			continue
+		}
+		f := &Folder{ID: next.id, Name: next.name, parent: next.parent, store: s,
+			Search: next.id.Type() == ndb.NIDTypeSearchFolder}
+		if p := next.parent; p != nil {
+			f.Depth = p.Depth + 1
+		}
+		// A folder whose properties cannot be read is kept, under the name
+		// its parent's table gives it, so that its contents are not lost.
+		var pc *ltp.PropertyContext
+		if r.charge(&s.folderBudget) {
+			if pc, err = r.context(); err != nil {
+				return err
+			}
+		}
+		if pc != nil {
+			props, err := r.properties(pc)
+			if err != nil {
+				return err
+			}
+			r.done()
+			f.props.Props = mapi.NewBag(props...)
+			if name, ok := f.props.String(mapi.PidTagDisplayName); ok {
+				f.Name = name
+			}
+		}
+		s.byID[f.ID] = f
+		s.folders = append(s.folders, f)
+		if p := f.parent; p != nil {
+			p.children = append(p.children, f)
+		}
+		if f.Search {
+			continue
+		}
+		first := len(stack)
+		err = s.rows(f.table(ndb.NIDTypeHierarchyTable), func(r *reading, tc *ltp.TableContext, row ltp.Row) (bool, error) {
+			if rows++; rows > s.maxRows() || f.Depth >= s.limits.MaxFolderDepth {
+				r.report(DefectLimitReached)
+				return false, nil
+			}
+			child := pending{id: ndb.NID(row.ID()), parent: f}
+			if t := child.id.Type(); t != ndb.NIDTypeNormalFolder && t != ndb.NIDTypeSearchFolder {
+				s.log.add(defect(DefectNodeNotFound), child.id, 0)
+				return true, nil
+			}
+			if c, ok := tc.Column(uint16(mapi.PidTagDisplayName)); ok {
+				if v, ok := row.Cell(c); ok {
+					p, ok, err := r.property(c.ID, c.Type, v)
+					if err != nil {
+						return false, err
+					}
+					if ok {
+						o := mapi.Object{Props: mapi.NewBag(p)}
+						child.name, _ = o.String(mapi.PidTagDisplayName)
+					}
+				}
+			}
+			stack = append(stack, child)
+			return true, nil
+		})
+		if err != nil {
+			return err
+		}
+		// The first listed is taken first.
+		slices.Reverse(stack[first:])
+	}
+	return nil
+}
