@@ -97,7 +97,7 @@ func (im *importer) parts(root *eml.Entity, path string) []part {
 		kind, _ := n.e.ContentType()
 		if n.e.Kind() == eml.KindMultipart {
 			if n.depth >= im.c.limits.MaxPartDepth {
-				im.mime("Content-Type", path, item.LossDropped, "parts-too-deep", "multiparts nested too deeply")
+				im.mime("Content-Type", path, item.LossDropped, CodePartsTooDeep, "multiparts nested too deeply")
 				continue
 			}
 			children := n.e.Parts()
@@ -201,7 +201,7 @@ func (im *importer) message(m *eml.Message, path string, depth int) (*mapi.Messa
 				continue
 			}
 			if reason != "" {
-				im.mime("Content-Type", path, item.LossApproximated, "tnef-not-used", reason)
+				im.mime("Content-Type", path, item.LossApproximated, CodeTNEFNotUsed, reason)
 				p.kind = "application/octet-stream"
 			}
 		}
@@ -441,7 +441,7 @@ func (im *importer) headers(out *mapi.Message, h *eml.Header, path string) {
 		once := slices.ContainsFunc(mappedOnce, func(n string) bool { return strings.EqualFold(n, name) })
 		if _, ok := first[key]; ok {
 			if once || !notGeneric(name) {
-				im.mime(name, path, item.LossDropped, "repeated-header-not-mapped", "only the first field of the name is mapped")
+				im.mime(name, path, item.LossDropped, CodeRepeatedHeaderNotMapped, "only the first field of the name is mapped")
 			}
 			continue
 		}
@@ -474,7 +474,7 @@ func (im *importer) headers(out *mapi.Message, h *eml.Header, path string) {
 		var list []item.Address
 		for _, a := range f.Addresses() {
 			if a.Group {
-				im.mime(f.Name(), path, item.LossApproximated, "group-flattened", "the group is replaced by its members")
+				im.mime(f.Name(), path, item.LossApproximated, CodeGroupFlattened, "the group is replaced by its members")
 				list = append(list, a.Members...)
 			} else if a.Addr != "" || a.Name != "" {
 				list = append(list, item.Address{Name: a.Name, Addr: a.Addr})
@@ -499,7 +499,7 @@ func (im *importer) headers(out *mapi.Message, h *eml.Header, path string) {
 
 	from, sender := mailboxes("From"), mailboxes("Sender")
 	if len(from) > 1 {
-		im.mime("From", path, item.LossDropped, "extra-authors-not-mapped", "an item has one author")
+		im.mime("From", path, item.LossDropped, CodeExtraAuthorsNotMapped, "an item has one author")
 	}
 	if len(from) > 0 {
 		representingIDs.set(o, from[0])
@@ -558,7 +558,7 @@ func (im *importer) headers(out *mapi.Message, h *eml.Header, path string) {
 		if d, ok := f.Date(); ok && !d.Time.IsZero() {
 			set(o, mapi.Time(mapi.PidTagClientSubmitTime, d.Time.UTC()))
 			if _, offset := d.Time.Zone(); d.ZoneKnown && offset != 0 {
-				im.mime("Date", path, item.LossApproximated, "date-zone-not-stored", "times are stored in UTC")
+				im.mime("Date", path, item.LossApproximated, CodeDateZoneNotStored, "times are stored in UTC")
 			}
 		}
 	}
@@ -583,7 +583,7 @@ func (im *importer) headers(out *mapi.Message, h *eml.Header, path string) {
 	}
 	if list := ids("In-Reply-To"); len(list) > 0 {
 		if len(list) > 1 {
-			im.mime("In-Reply-To", path, item.LossDropped, "in-reply-to-first-only", "one identifier is kept")
+			im.mime("In-Reply-To", path, item.LossDropped, CodeInReplyToFirstOnly, "one identifier is kept")
 		}
 		set(o, mapi.String(mapi.PidTagInReplyToId, brackets(list[:1])))
 	}
@@ -615,7 +615,7 @@ func (im *importer) headers(out *mapi.Message, h *eml.Header, path string) {
 		if index, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(v), "")); err == nil {
 			set(o, mapi.Binary(mapi.PidTagConversationIndex, index))
 		} else {
-			im.mime("Thread-Index", path, item.LossDropped, "thread-index-not-base64", "the value is not base64")
+			im.mime("Thread-Index", path, item.LossDropped, CodeThreadIndexNotBase64, "the value is not base64")
 		}
 	}
 	if _, ok := field("Disposition-Notification-To"); ok {
@@ -689,7 +689,7 @@ func (im *importer) attachment(out *mapi.Message, p part, path string, depth, in
 	var inner *mapi.Message
 	if child := e.Embedded(); child != nil {
 		if depth >= im.c.limits.MaxEmbeddedDepth || im.messages >= im.c.limits.MaxMessages {
-			im.mime("Content-Type", where, item.LossDropped, "embedded-message-too-deep", "too many attached messages")
+			im.mime("Content-Type", where, item.LossDropped, CodeEmbeddedMessageTooDeep, "too many attached messages")
 			return nil
 		}
 		var err error
@@ -719,7 +719,7 @@ func (im *importer) attachment(out *mapi.Message, p part, path string, depth, in
 	if !outermost {
 		for _, f := range fields(&e.Header) {
 			if !slices.ContainsFunc(partFields, func(n string) bool { return strings.EqualFold(n, f.Name()) }) {
-				im.mime(f.Name(), where, item.LossDropped, "part-header-not-mapped", "attachments have no such property")
+				im.mime(f.Name(), where, item.LossDropped, CodePartHeaderNotMapped, "attachments have no such property")
 			}
 		}
 	}
