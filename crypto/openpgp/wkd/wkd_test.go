@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"recursiveai.org/go/onecrypto"
 	"recursiveai.org/go/onecrypto/online"
 	"recursiveai.org/go/onemail/crypto/openpgp"
 	"recursiveai.org/go/onemail/crypto/openpgp/wkd"
@@ -64,4 +65,13 @@ func ExampleSource() {
 	_, missing, err := openpgp.ResolveRecipients(context.Background(), src, []string{"bob@example.org"}, time.Time{}, nil)
 	fmt.Println(missing, err)
 	// Output: [bob@example.org] <nil>
+}
+
+// A directory is a stranger: an answer over the certificate limit is refused
+// before it is parsed, and said to be.
+func TestOversizedAnswer(t *testing.T) {
+	a := answers{status: 200, body: strings.Repeat("x", openpgp.DefaultLimits().MaxCertificateBytes+1)}
+	if _, err := source(a).Find(context.Background(), "bob@example.org"); !errors.Is(err, onecrypto.ErrLimit) {
+		t.Fatal(err)
+	}
 }

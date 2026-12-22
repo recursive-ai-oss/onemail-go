@@ -126,9 +126,14 @@ type SignerResult struct {
 	// Chain is [cms.ChainNotChecked] when no root was given.
 	Chain cms.ChainStatus
 	// Trusted reports a sound signature by a certificate that chains to one of
-	// the caller's roots. It does not say the signer is the sender. Revocation
-	// is not checked: the certificate may have been revoked.
+	// the caller's roots. It does not say the signer is the sender. A
+	// certificate known to be revoked is never trusted, but see Revocation: one
+	// of unknown status is, unless [WithRevocation] asks for more.
 	Trusted bool
+	// Revocation is the worst status of the certificates of the chain below the
+	// root, by the revocation data the caller gave and the message carries. It
+	// is [cms.RevocationUnknown] when there is none or no root was given.
+	Revocation cms.RevocationStatus
 	// SenderMatch compares with the From inside the protected content when there
 	// is one, which need not be the one the message shows; [Result.Verify]
 	// checks both.
@@ -243,6 +248,7 @@ type Result struct {
 	Defects []item.Defect
 
 	untrustedSender bool // the outer From is not the signer's
+	revocationData  bool // some was given or carried
 	depthReached    bool
 	// source is the message opened, shown its form for display, and
 	// headersShown that the signed header fields are in it.
@@ -310,8 +316,9 @@ var (
 // certificate both in the From the signature covers, where there is one, and in
 // the message's own From, which is what a mail client shows.
 //
-// Revocation is NOT checked, of the signer's certificate or of any authority
-// above it: a signature made with a stolen and revoked key passes. A signer can
+// A certificate known to be revoked fails it, but by default one of unknown
+// revocation status passes, so a signature made with a stolen and revoked key
+// does when no revocation data says so: see [WithRevocation]. A signer can
 // also be removed from a message with several without any sign; a caller that
 // needs a particular one must look for it in Signers.
 //

@@ -43,6 +43,8 @@ func StatusHTML(r *Result) string {
 			who = a + " (" + who + ")"
 		}
 		switch {
+		case s.Unchecked():
+			say("The signature of " + who + " was not checked: there are more signatures than are checked.")
 		case s.Certificate == nil:
 			say("Signed with " + who + ", which you have not supplied: nothing shows who wrote this.")
 		case !s.Valid():

@@ -95,6 +95,9 @@ func (o *opener) pkcs7(l *Layer, e *eml.Entity, how int) ([]byte, error) {
 }
 
 func (o *opener) opaque(l *Layer, data []byte) []byte {
+	if !o.withinLimits(l, data) {
+		return nil
+	}
 	sd, err := cms.ParseSignedData(data, o.policy.Limits)
 	if err != nil {
 		l.failFor(err)
@@ -127,7 +130,7 @@ func (o *opener) opaque(l *Layer, data []byte) []byte {
 		content = []byte{}
 	}
 	l.Covered, l.CoveredLength = content, int64(len(content))
-	if !o.takeSigners(l, len(sd.Signers)) {
+	if !o.takeSigners(l, len(sd.Signers)) || !o.attributesWithinLimit(l, sd) {
 		return nil
 	}
 	res, err := sd.Verify(o.verifyOptions())
@@ -136,6 +139,9 @@ func (o *opener) opaque(l *Layer, data []byte) []byte {
 }
 
 func (o *opener) decrypt(l *Layer, data []byte) []byte {
+	if !o.withinLimits(l, data) {
+		return nil
+	}
 	var recipients []*cms.RecipientInfo
 	var algorithm asn1.ObjectIdentifier
 	var err error

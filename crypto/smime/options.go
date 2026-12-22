@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"recursiveai.org/go/onecrypto/cms"
+	"recursiveai.org/go/onecrypto/pkix"
+	"recursiveai.org/go/onecrypto/pkix/validate"
 	"recursiveai.org/go/onecrypto/policy"
 )
 
@@ -23,8 +25,22 @@ type Limits struct {
 	MaxDecompressionRatio int
 	// MaxSigners is the most signers of all layers together. Default 64.
 	MaxSigners int
-	// MaxCertificates is the most certificates one layer carries. Default 1024.
+	// MaxCertificates is the most certificates one layer carries. Default 256.
 	MaxCertificates int
+	// MaxCertificateBytes is the largest certificate a layer carries. Default
+	// 100 KiB.
+	MaxCertificateBytes int
+	// MaxCertificateTotalBytes is the most the certificates of one layer may
+	// take together. Default 1 MiB.
+	MaxCertificateTotalBytes int
+	// MaxRevocationItems is the most revocation lists and OCSP responses one
+	// layer carries. Default 32.
+	MaxRevocationItems int
+	// MaxRevocationBytes is the most they may take together. Default 4 MiB.
+	MaxRevocationBytes int
+	// MaxAttributeBytes is the most the signed and unsigned attributes of the
+	// signers of one layer may take together. Default 256 KiB.
+	MaxAttributeBytes int
 	// MaxRecipients is the most recipients of one layer. Default 1024.
 	MaxRecipients int
 }
@@ -32,7 +48,10 @@ type Limits struct {
 // DefaultLimits returns the limits used when none are given.
 func DefaultLimits() Limits {
 	return Limits{MaxDepth: defaultDepth, MaxContentBytes: defaultContent, MaxDecompressionRatio: 1000,
-		MaxSigners: 64, MaxCertificates: 1024, MaxRecipients: 1024}
+		MaxSigners: 64, MaxCertificates: defaultCertificates, MaxRecipients: 1024,
+		MaxCertificateBytes: defaultCertificateBytes, MaxCertificateTotalBytes: defaultCertificateTotal,
+		MaxRevocationItems: defaultRevocationItems, MaxRevocationBytes: defaultRevocationBytes,
+		MaxAttributeBytes: defaultAttributeBytes}
 }
 
 const (
@@ -40,6 +59,15 @@ const (
 	hardDepth      = 64
 	defaultContent = 256 << 20
 	unlimited      = math.MaxInt32
+
+	// Verifying costs what certificates, revocation data and attributes make
+	// it cost, not what the content weighs, so these are bounded apart.
+	defaultCertificates     = 256
+	defaultCertificateBytes = 100 << 10
+	defaultCertificateTotal = 1 << 20
+	defaultRevocationItems  = 32
+	defaultRevocationBytes  = 4 << 20
+	defaultAttributeBytes   = 256 << 10
 )
 
 func pick[T int | int64](v, def, none T) T {
@@ -69,7 +97,8 @@ func (l Limits) policy(p *policy.Policy) *policy.Policy {
 	p.Limits.MaxDecompressedSize = content
 	p.Limits.MaxDecompressionRatio = pick(l.MaxDecompressionRatio, 1000, 0)
 	p.Limits.MaxSigners = l.signers()
-	p.Limits.MaxCertificates = pick(l.MaxCertificates, 1024, unlimited)
+	p.Limits.MaxCertificates = pick(l.MaxCertificates, defaultCertificates, unlimited)
+	p.Limits.MaxCertificateSize = pick(l.MaxCertificateBytes, defaultCertificateBytes, unlimited)
 	p.Limits.MaxRecipients = pick(l.MaxRecipients, 1024, unlimited)
 	return p
 }
@@ -82,14 +111,18 @@ type openConfig struct {
 	keys                              []cms.RecipientKey
 	legacy, refusePKCS1, requireAuth  bool
 	limits                            Limits
+	crls                              []*pkix.CRL
+	ocsp                              []*pkix.OCSPBasicResponse
+	revocation                        validate.Scope
 }
 
 // OpenOption configures [Open] and [OpenMAPI].
 type OpenOption func(*openConfig)
 
 // WithRoots gives the trust anchors. Without one no signer is trusted: the
-// system's certificate store is never used. Revocation is not checked, so a
-// revoked certificate that still chains to a root is trusted.
+// system's certificate store is never used. A certificate known to be revoked is
+// never trusted, but one whose status no revocation data settles still is: see
+// [WithCRLs] and [WithRevocation].
 func WithRoots(certs ...*x509.Certificate) OpenOption {
 	return func(c *openConfig) { c.roots = append(c.roots, certs...) }
 }
@@ -98,6 +131,25 @@ func WithRoots(certs ...*x509.Certificate) OpenOption {
 // the message carries. They are not trusted by being here.
 func WithIntermediates(certs ...*x509.Certificate) OpenOption {
 	return func(c *openConfig) { c.intermediates = append(c.intermediates, certs...) }
+}
+
+// WithCRLs gives revocation lists to check certificate chains with, beside what
+// the message carries. Nothing is ever fetched. [SignerResult.Revocation] says
+// what was found.
+func WithCRLs(lists ...*pkix.CRL) OpenOption {
+	return func(c *openConfig) { c.crls = append(c.crls, lists...) }
+}
+
+// WithOCSPResponses gives OCSP responses, used as the lists of [WithCRLs] are.
+func WithOCSPResponses(responses ...*pkix.OCSPBasicResponse) OpenOption {
+	return func(c *openConfig) { c.ocsp = append(c.ocsp, responses...) }
+}
+
+// WithRevocation says which certificates of a chain must have a known
+// revocation status for the signer to be trusted. The default,
+// [validate.RequireNone], trusts a chain whose status is unknown.
+func WithRevocation(s validate.Scope) OpenOption {
+	return func(c *openConfig) { c.revocation = s }
 }
 
 // WithSignerCertificates gives candidates for signer certificates a message
@@ -117,7 +169,7 @@ func WithPolicy(p *policy.Policy) OpenOption { return func(c *openConfig) { c.po
 
 // AllowUntrustedSigner lets a signed layer with a sound signature succeed
 // without a trusted certificate, for callers that judge the certificate
-// themselves. [SignerResult.Trusted] stays false and [Result.Verify] still
+// themselves. A certificate known to be revoked still fails. [SignerResult.Trusted] stays false and [Result.Verify] still
 // fails.
 func AllowUntrustedSigner() OpenOption { return func(c *openConfig) { c.untrusted = true } }
 

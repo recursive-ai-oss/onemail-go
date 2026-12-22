@@ -337,8 +337,14 @@ func (o *opener) judged(l *Layer, sigs []*pgp.Signature, ok Status) {
 	}
 	var n [6]int
 	var first [6]error
+	var unchecked error
 	for _, s := range sigs {
-		l.Signers = append(l.Signers, &SignerResult{Status: s.Status, Signature: s})
+		signer := &SignerResult{Status: s.Status, Signature: s}
+		l.Signers = append(l.Signers, signer)
+		if signer.Unchecked() {
+			unchecked = s.Err
+			continue
+		}
 		if i := int(s.Status); i < len(n) {
 			if n[i]++; first[i] == nil {
 				first[i] = s.Err
@@ -352,6 +358,21 @@ func (o *opener) judged(l *Layer, sigs []*pgp.Signature, ok Status) {
 		{pgp.StatusInvalid, StatusSignatureInvalid},
 		{pgp.StatusKeyNotValid, StatusKeyNotValid},
 		{pgp.StatusRejected, StatusPolicyRejected},
+	} {
+		if n[c.status] > 0 {
+			l.fail(c.layer, first[c.status])
+			return
+		}
+	}
+	// A layer with signatures left unchecked is not one whose signatures hold.
+	if unchecked != nil {
+		l.fail(StatusLimitExceeded, unchecked)
+		return
+	}
+	for _, c := range []struct {
+		status pgp.Status
+		layer  Status
+	}{
 		{pgp.StatusValid, ok},
 		{pgp.StatusUnsupported, StatusUnsupported},
 		{pgp.StatusNoKey, StatusSignerUnknown},

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"recursiveai.org/go/onecrypto"
 	pgp "recursiveai.org/go/onecrypto/openpgp"
 	"recursiveai.org/go/onemail/eml"
 	"recursiveai.org/go/onemail/item"
@@ -71,7 +72,8 @@ const (
 	// A cleartext signature covers bytes that are not UTF-8, and what they
 	// read as depends on a character set nothing signs.
 	DefectCharsetUnsigned item.Code = "inline-charset-unsigned"
-	// More keys were attached than are read.
+	// More keys were attached than are read, or an attached key part is larger
+	// than [Limits.MaxCertificateBytes].
 	DefectAttachmentLimit item.Code = "attachment-limit-reached"
 )
 
@@ -147,6 +149,14 @@ type SignerResult struct {
 	Signature *pgp.Signature
 
 	addresses []string
+}
+
+// Unchecked reports a signature that was not looked at because the layer has
+// more than are checked: over 16 of version 6, each of which needs a hash of
+// the content of its own. Its Status is [pgp.StatusRejected]; it is neither
+// valid nor shown to be wrong.
+func (s *SignerResult) Unchecked() bool {
+	return s.Status == pgp.StatusRejected && s.Signature != nil && errors.Is(s.Signature.Err, onecrypto.ErrLimit)
 }
 
 // Valid reports a sound signature. It says nothing about who signed.

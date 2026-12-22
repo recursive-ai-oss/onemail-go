@@ -372,6 +372,7 @@ func Encrypt(m *eml.Message, to pgp.Keyring, opts ...WriteOption) (*eml.Message,
 		Armor:                true,
 		HideRecipients:       cfg.hidden,
 		NoIntendedRecipients: cfg.unnamed,
+		ClassicalOnly:        cfg.classical,
 		Time:                 cfg.at,
 		Policy:               cfg.policy,
 	}

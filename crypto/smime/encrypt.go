@@ -2,6 +2,7 @@ package smime
 
 import (
 	"crypto"
+	"crypto/rsa"
 	"crypto/x509"
 	"errors"
 	"slices"
@@ -17,6 +18,7 @@ type encryptConfig struct {
 	oaep   crypto.Hash
 	sha1   bool
 	policy *policy.Policy
+	pkcs1  bool
 }
 
 // EncryptOption configures [Encrypt].
@@ -31,6 +33,15 @@ func WithCipher(a policy.Algorithm) EncryptOption { return func(c *encryptConfig
 // WithOAEPHash sets the hash of RSAES-OAEP. The default is SHA-256. SHA-1 also
 // needs [AllowSHA1OAEP], and MD5 is never written.
 func WithOAEPHash(h crypto.Hash) EncryptOption { return func(c *encryptConfig) { c.oaep = h } }
+
+// WithPKCS1v15KeyTransport writes RSA PKCS #1 v1.5 key transport in place of
+// RSAES-OAEP (RFC 8551 section 2.3), for recipients that can read nothing else.
+// Use it only for them: a recipient that shows, by an error or by its timing,
+// whether the padding was right can be made to decrypt the content key for an
+// attacker (Bleichenbacher's attack). It changes nothing for elliptic-curve
+// recipients, cannot be combined with [WithOAEPHash], and [policy.Strict]
+// refuses it.
+func WithPKCS1v15KeyTransport() EncryptOption { return func(c *encryptConfig) { c.pkcs1 = true } }
 
 // AllowSHA1OAEP lets [WithOAEPHash] write RSAES-OAEP with SHA-1, for readers
 // that know no other. It is always read: it is what RSAES-OAEP parameters mean
@@ -68,8 +79,8 @@ func checkBcc(m *eml.Message, recipients []*x509.Certificate) error {
 
 // Encrypt encrypts a message to the holders of the recipients' certificates and
 // returns a new one; m is not changed. RSA recipients get RSAES-OAEP key
-// transport and elliptic-curve ones key agreement; PKCS #1 v1.5 is never
-// written. The certificates are not validated: whether to trust them is the
+// transport, unless [WithPKCS1v15KeyTransport] says otherwise, and
+// elliptic-curve ones key agreement. The certificates are not validated: whether to trust them is the
 // caller's decision.
 //
 // What is encrypted is the MIME entity of m, in the canonical form [Sign]
@@ -96,12 +107,17 @@ func Encrypt(m *eml.Message, recipients []*x509.Certificate, opts ...EncryptOpti
 	if cfg.oaep == crypto.SHA1 && !cfg.sha1 {
 		return nil, errors.New("smime: RSAES-OAEP with SHA-1 is written only with AllowSHA1OAEP")
 	}
+	if cfg.pkcs1 && cfg.oaep != 0 {
+		return nil, errors.New("smime: PKCS #1 v1.5 key transport has no OAEP hash")
+	}
 	to := make([]cms.Recipient, len(recipients))
 	for i, c := range recipients {
 		if c == nil {
 			return nil, errors.New("smime: a recipient has no certificate")
 		}
 		to[i] = cms.Recipient{Certificate: c, OAEPHash: cfg.oaep}
+		_, isRSA := c.PublicKey.(*rsa.PublicKey)
+		to[i].PKCS1v15 = cfg.pkcs1 && isRSA
 	}
 	headers, entity, err := canonical(m)
 	if err != nil {

@@ -28,6 +28,10 @@ type Limits struct {
 	MaxArmoredBytes int64
 	// MaxSigners is the most signatures of all layers together. Default 64.
 	MaxSigners int
+	// MaxCertificateBytes is the largest certificate data of a stranger read:
+	// an attached key part, a Web Key Directory answer, or the input of
+	// [ParseUntrustedCertificates]. Default 100 KiB.
+	MaxCertificateBytes int
 	// MaxRecipients is the most session key packets of one message. Default
 	// 1024.
 	MaxRecipients int
@@ -41,7 +45,7 @@ type Limits struct {
 // DefaultLimits returns the limits used when none are given.
 func DefaultLimits() Limits {
 	return Limits{MaxDepth: defaultDepth, MaxContentBytes: defaultContent, MaxInlineBytes: defaultInline,
-		MaxArmoredBytes: defaultContent, MaxSigners: 64, MaxRecipients: 1024, MaxPackets: 1 << 20,
+		MaxArmoredBytes: defaultContent, MaxSigners: 64, MaxCertificateBytes: defaultCertificateBytes, MaxRecipients: 1024, MaxPackets: 1 << 20,
 		MaxPacketBytes: 16 << 20}
 }
 
@@ -52,7 +56,8 @@ const (
 	defaultInline  = 64 << 20
 	maxSignature   = 1 << 20 // a signature part
 	maxKeyParts    = 32      // attached keys listed
-	maxKeyBytes    = 1 << 20 // one attached key part
+
+	defaultCertificateBytes = 100 << 10
 )
 
 func present(certs []*pgp.Certificate) []*pgp.Certificate {
@@ -69,6 +74,9 @@ func pick[T int | int64](v, def, none T) T {
 	return def
 }
 
+func (l Limits) certificate() int {
+	return pick(l.MaxCertificateBytes, defaultCertificateBytes, math.MaxInt32)
+}
 func (l Limits) depth() int     { return min(pick(l.MaxDepth, defaultDepth, hardDepth), hardDepth) }
 func (l Limits) content() int64 { return pick(l.MaxContentBytes, defaultContent, 1<<62) }
 func (l Limits) inline() int64  { return pick(l.MaxInlineBytes, defaultInline, 1<<62) }
@@ -176,6 +184,7 @@ type writeConfig struct {
 	passwords        [][]byte
 	hidden, version1 bool
 	unnamed          bool
+	classical        pgp.Keyring
 }
 
 // WriteOption configures [Sign] and [Encrypt].
@@ -197,6 +206,15 @@ func WithPassphrase(unlock pgp.PassphraseFunc) WriteOption {
 // WithBoundary sets the boundary of the multipart written. The default is
 // random. A boundary that occurs in the content is an error.
 func WithBoundary(b string) WriteOption { return func(c *writeConfig) { c.boundary = b } }
+
+// WithClassicalOnly names recipients of [Encrypt], also listed as such, whose
+// classical encryption key is used although they have a post-quantum one. A
+// message to such a key can be read by whoever breaks its curve later.
+// Without it, encryption fails rather than fall back when a recipient's
+// post-quantum key cannot be used.
+func WithClassicalOnly(certs ...*pgp.Certificate) WriteOption {
+	return func(c *writeConfig) { c.classical = append(c.classical, present(certs)...) }
+}
 
 // WithHash sets the digest of every signer that names none.
 func WithHash(h crypto.Hash) WriteOption { return func(c *writeConfig) { c.hash = h } }

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"recursiveai.org/go/onecrypto/cms"
 	"recursiveai.org/go/onemail/crypto/internal/sender"
 )
 
@@ -42,7 +43,9 @@ func StatusHTML(r *Result) string {
 			signed = true
 		}
 		if !l.OK() {
-			if l.Status == StatusUntrustedChain {
+			if l.Status == StatusUntrustedChain && slices.ContainsFunc(l.Signers, revoked) {
+				say("A signer's certificate has been revoked.")
+			} else if l.Status == StatusUntrustedChain {
 				say("The signer's certificate is not trusted: anyone can sign with a certificate naming any address.")
 			} else {
 				say("Not verified: " + describe(l.Status) + ".")
@@ -67,6 +70,8 @@ func StatusHTML(r *Result) string {
 		switch {
 		case !s.SignatureValid:
 			say("The signature of " + who + " does not hold: " + describe(s.Status) + ".")
+		case revoked(s):
+			say("The certificate of " + who + " has been revoked.")
 		case !s.Trusted && s.OverEncrypted:
 			say("The encrypted form of the message was signed with a certificate that is not trusted.")
 		case !s.Trusted:
@@ -84,7 +89,14 @@ func StatusHTML(r *Result) string {
 			say("Signed by " + who + ", which is not the address this message is from.")
 		default:
 			say("Signed by " + who + ". The signature is valid and the certificate chains to a trusted root.")
-			say("Whether the certificate has been revoked was not checked.")
+			switch {
+			case s.Revocation == cms.RevocationGood:
+				say("By the revocation data available, the certificate has not been revoked.")
+			case r.revocationData:
+				say("Whether the certificate has been revoked could not be determined.")
+			default:
+				say("Whether the certificate has been revoked was not checked.")
+			}
 		}
 		if len(s.Weak) > 0 {
 			say("The signature uses weak algorithms or an unsuitable certificate.")
@@ -122,6 +134,10 @@ func StatusHTML(r *Result) string {
 	}
 	b.WriteString("</div>")
 	return b.String()
+}
+
+func revoked(s *SignerResult) bool {
+	return s.SignatureValid && s.Revocation == cms.RevocationRevoked
 }
 
 // named lists the addresses of a certificate that are fit to show.

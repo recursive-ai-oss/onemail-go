@@ -99,6 +99,9 @@ func (o *opener) detached(l *Layer, e *eml.Entity) ([]byte, error) {
 		l.fail(StatusLimitExceeded, onecrypto.ErrLimit)
 		return signed, nil
 	}
+	if !o.withinLimits(l, sig) {
+		return signed, nil
+	}
 	sd, err := cms.ParseSignedData(sig, o.policy.Limits)
 	if err != nil {
 		l.failFor(err)
@@ -119,7 +122,7 @@ func (o *opener) detached(l *Layer, e *eml.Entity) ([]byte, error) {
 		structure(l, "the signature has no signer")
 		return signed, nil
 	}
-	if !o.takeSigners(l, len(sd.Signers)) {
+	if !o.takeSigners(l, len(sd.Signers)) || !o.attributesWithinLimit(l, sd) {
 		return signed, nil
 	}
 	res, err := sd.VerifyDetached(bytes.NewReader(signed), o.verifyOptions())
@@ -200,6 +203,9 @@ func (o *opener) verifyOptions() *cms.VerifyOptions {
 		Time:          o.cfg.at,
 		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageEmailProtection},
 		Policy:        o.policy,
+		CRLs:          o.cfg.crls,
+		OCSP:          o.cfg.ocsp,
+		Revocation:    o.cfg.revocation,
 	}
 }
 
@@ -220,7 +226,7 @@ func (o *opener) signers(l *Layer, sd *cms.SignedData, res *cms.Result, err erro
 		l.failFor(err)
 		return
 	}
-	var invalid, untrusted *SignerResult
+	var invalid, untrusted, revoked *SignerResult
 	for _, c := range res.Signers {
 		s := signerResult(c)
 		l.Signers = append(l.Signers, s)
@@ -237,6 +243,9 @@ func (o *opener) signers(l *Layer, sd *cms.SignedData, res *cms.Result, err erro
 				s.Status = StatusUntrustedChain
 			}
 		}
+		if s.SignatureValid && s.Revocation == cms.RevocationRevoked && revoked == nil {
+			revoked = s
+		}
 		if c.PKIXCertificate != nil && !carried(sd, c) &&
 			!slices.ContainsFunc(l.Defects, isCallerCert) {
 			l.Defects = append(l.Defects, defect(DefectCertificateFromCaller))
@@ -245,6 +254,13 @@ func (o *opener) signers(l *Layer, sd *cms.SignedData, res *cms.Result, err erro
 	switch {
 	case invalid != nil:
 		l.fail(invalid.Status, invalid.Err)
+	case revoked != nil:
+		why := revoked.Err
+		if why == nil {
+			why = errors.New("smime: the signer's certificate is revoked")
+		}
+		revoked.Status = StatusUntrustedChain
+		l.fail(StatusUntrustedChain, why)
 	case untrusted != nil && !o.cfg.untrusted:
 		why := untrusted.Err
 		if why == nil {
@@ -261,6 +277,7 @@ func signerResult(c *cms.SignerResult) *SignerResult {
 		Status:         StatusValid,
 		SignatureValid: c.SignatureValid,
 		Chain:          c.Chain,
+		Revocation:     c.Revocation,
 		Trusted:        c.Trusted(),
 		Certificate:    c.Certificate,
 		SigningTime:    c.SigningTime,

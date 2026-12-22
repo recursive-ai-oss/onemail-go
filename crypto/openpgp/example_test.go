@@ -2,10 +2,12 @@ package openpgp_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"time"
 
+	"recursiveai.org/go/onecrypto"
 	pgp "recursiveai.org/go/onecrypto/openpgp"
 	"recursiveai.org/go/onemail/crypto/openpgp"
 	"recursiveai.org/go/onemail/eml"
@@ -76,4 +78,12 @@ func ExampleResolveRecipients() {
 	}
 	fmt.Println(len(to), missing)
 	// Output: 1 [carol@example.org]
+}
+
+func ExampleParseUntrustedCertificates() {
+	// What a stranger sent is refused by size before it is read.
+	answer := make([]byte, 200<<10)
+	_, err := openpgp.ParseUntrustedCertificates(answer, openpgp.Limits{})
+	fmt.Println(errors.Is(err, onecrypto.ErrLimit))
+	// Output: true
 }

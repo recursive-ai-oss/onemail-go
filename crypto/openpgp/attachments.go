@@ -73,12 +73,14 @@ func (o *opener) attachments(outer *eml.Entity, content *eml.Message) {
 					continue
 				}
 				keyParts++
-				raw, over, err := readLimited(p.e.Content(), maxKeyBytes)
+				raw, over, err := readLimited(p.e.Content(), int64(o.cfg.limits.certificate()))
+				if over && !o.res.has(DefectAttachmentLimit) {
+					o.res.Defects = append(o.res.Defects, defect(DefectAttachmentLimit))
+				}
 				if err != nil || over {
 					continue
 				}
-				// Reading as a directory answer refuses secret key material.
-				certs, err := pgp.ReadLookupResponse(raw, nil)
+				certs, err := ParseUntrustedCertificates(raw, o.cfg.limits)
 				if err != nil || len(certs) == 0 {
 					continue
 				}

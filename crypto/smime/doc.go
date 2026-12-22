@@ -20,9 +20,10 @@
 //   - is the signer the sender: does the certificate name the address in From
 //     ([SignerResult.SenderMatch]).
 //
-// Revocation is not checked anywhere in this package: trusted means that the
-// chain to a root holds at the time asked about, not that no certificate in it
-// has been revoked.
+// Nothing is fetched, so revocation is checked only by the data the caller
+// gives ([WithCRLs], [WithOCSPResponses]) and the message carries. A
+// certificate known to be revoked is never trusted. One of unknown status is,
+// unless [WithRevocation] asks for more: see [SignerResult.Revocation].
 //
 // Anyone can sign with a self-made certificate that names any address, so a
 // sound signature alone says nothing about who sent a message. [Result.Verify]
