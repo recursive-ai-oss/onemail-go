@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/pst"
 )
 
@@ -22,14 +23,14 @@ func ExampleNewRecovery() {
 		log.Fatal(err)
 	}
 	defer r.Close()
-	count := map[pst.RecoveryStatus]int{}
+	count := map[item.RecoveryStatus]int{}
 	for it, err := range r.Items() {
 		if err != nil {
 			log.Fatal(err)
 		}
 		count[it.Status]++
 	}
-	fmt.Println(r.HeaderUsable(), r.IndexRebuilt(), count[pst.RecoveredOrphaned], count[pst.RecoveredLive])
+	fmt.Println(r.HeaderUsable(), r.IndexRebuilt(), count[item.RecoveredOrphaned], count[item.RecoveredLive])
 	// Output:
 	// false true 36 0
 }

@@ -54,4 +54,7 @@ type Provenance struct {
 	// its folder, where the store has folders. It is -1 for a single item,
 	// such as a message file, which is in no list.
 	Index int64
+	// Recovery is set on an item a recovery reader returned, and on nothing
+	// else. It is shared by the copies of a Provenance, and not to be changed.
+	Recovery *Recovery
 }

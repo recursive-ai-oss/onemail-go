@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/mapi"
 	"recursiveai.org/go/onemail/pst"
 	"recursiveai.org/go/onemail/pst/ndb"
@@ -58,8 +59,8 @@ func recoverAll(t testing.TB, data []byte, opts ...pst.RecoveryOption) (*pst.Rec
 	return r, items
 }
 
-func statuses(items []*pst.Recovered) []pst.RecoveryStatus {
-	var out []pst.RecoveryStatus
+func statuses(items []*pst.Recovered) []item.RecoveryStatus {
+	var out []item.RecoveryStatus
 	for _, it := range items {
 		out = append(out, it.Status)
 	}
@@ -81,10 +82,10 @@ func TestRecoverDamagedStore(t *testing.T) {
 	}
 	nodes := [2]int64{header.Root.NodeBTree.Offset, 512}
 	blocks := [2]int64{header.Root.BlockTree.Offset, 512}
-	live, orphaned := pst.RecoveredLive, pst.RecoveredOrphaned
+	live, orphaned := item.RecoveredLive, item.RecoveredOrphaned
 	for name, c := range map[string]struct {
 		data []byte
-		want pst.RecoveryStatus
+		want item.RecoveryStatus
 	}{
 		"intact":     {data, live},
 		"header":     {zero([2]int64{0, 564}), orphaned},
@@ -140,7 +141,7 @@ func TestRecoverOverwrittenBlock(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		in := slices.ContainsFunc(mine, func(r pst.Range) bool { return f.Offset >= r.Offset && f.Offset < r.Offset+r.Length })
+		in := slices.ContainsFunc(mine, func(r item.Range) bool { return f.Offset >= r.Offset && f.Offset < r.Offset+r.Length })
 		if f.Kind == ndb.FoundBlock && in {
 			targets = append(targets, f)
 		}
@@ -157,7 +158,7 @@ func TestRecoverOverwrittenBlock(t *testing.T) {
 			if subject != "" && subject != "Message 00000 é漢" {
 				continue
 			}
-			if it.Status != pst.RecoveredPartial || len(it.Lost) == 0 {
+			if it.Status != item.RecoveredPartial || len(it.Lost) == 0 {
 				t.Errorf("block at %d: %s, lost %v", target.Offset, it.Status, it.Lost)
 			}
 			noNewer(t, &it.Message.Object, &sample(0, 20000).Object)
@@ -217,7 +218,7 @@ func TestRecoverDeleted(t *testing.T) {
 			}
 			continue
 		}
-		if len(got) != 3 || got[1].Status != pst.RecoveredOrphaned || got[1].PlaceInFolder {
+		if len(got) != 3 || got[1].Status != item.RecoveredOrphaned || got[1].PlaceInFolder {
 			t.Fatalf("kept: %v", statuses(got))
 		}
 		sameMessage(t, "deleted", got[1].Message.Message, sample(1, 20000))

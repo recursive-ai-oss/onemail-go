@@ -28,7 +28,8 @@
 // for input that is not an Outlook Express file at all. [Limits] bound what a
 // hostile file can make the reader do.
 //
-// Deleted messages are not listed.
+// Deleted messages are not listed. [File.Recover] and [Folder.Recover] find
+// what is left of them, and whole messages nothing points to.
 //
 // The file layout follows the public "OE dbx file format" notes by Arne Schloh,
 // updated by Zvonko Tesic (https://www.infobyte.hr/oedbx/doc/).

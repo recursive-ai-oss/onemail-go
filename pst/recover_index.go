@@ -23,7 +23,7 @@ const layoutSample = 32 << 20
 // item pay for thousands.
 const maxPlaces = 8
 
-func (s *blockState) harmed(v Range) {
+func (s *blockState) harmed(v item.Range) {
 	if len(s.damaged) < maxPlaces {
 		s.damaged = append(s.damaged, v)
 	}
@@ -33,7 +33,7 @@ func (s *blockState) harmed(v Range) {
 // where it does.
 type blockState struct {
 	places      []ndb.Block
-	damaged     []Range
+	damaged     []item.Range
 	good        ndb.Block
 	checked, ok bool
 	inTree      bool // listed by the block B-tree of the header
@@ -50,11 +50,11 @@ func (r *Recovery) state(id ndb.BID) *blockState {
 
 // extent is the range of a block, clipped to the file; ok is false when
 // nothing of it is inside.
-func (r *Recovery) extent(b ndb.Block) (Range, bool) {
+func (r *Recovery) extent(b ndb.Block) (item.Range, bool) {
 	if b.Offset < 0 || b.Offset >= r.size || b.Size < 0 || b.Size > r.header.Layout.MaxBlockData() {
-		return Range{}, false
+		return item.Range{}, false
 	}
-	return Range{b.Offset, min(int64(r.header.Layout.BlockExtent(b.Size)), r.size-b.Offset)}, true
+	return item.Range{Offset: b.Offset, Length: min(int64(r.header.Layout.BlockExtent(b.Size)), r.size-b.Offset)}, true
 }
 
 // verify reports whether the bytes at a block's place are that block, whole.
@@ -367,7 +367,7 @@ func (r *Recovery) scan() error {
 		s := r.state(f.BID)
 		b := ndb.Block{BID: f.BID, Offset: f.Offset, Size: f.DataSize}
 		if !whole {
-			s.harmed(Range{f.Offset, int64(f.Size)})
+			s.harmed(item.Range{Offset: f.Offset, Length: int64(f.Size)})
 			r.stats.DamagedBlocks++
 			r.report(DefectBlockDamaged, f.Offset)
 			continue
@@ -457,7 +457,7 @@ func (r *Recovery) listed(id ndb.BID) bool {
 type closure struct {
 	blocks          []ndb.Block
 	have            map[ndb.BID]bool // the blocks that read back
-	ranges, lost    []Range
+	ranges, lost    []item.Range
 	damaged, absent bool
 	over            bool
 }
@@ -559,8 +559,8 @@ func (r *Recovery) closureOf(met map[ndb.BID]bool, data, sub ndb.BID, perTree in
 	return c, nil
 }
 
-func mergeRanges(list []Range) []Range {
-	slices.SortFunc(list, func(a, b Range) int { return cmp.Compare(a.Offset, b.Offset) })
+func mergeRanges(list []item.Range) []item.Range {
+	slices.SortFunc(list, func(a, b item.Range) int { return cmp.Compare(a.Offset, b.Offset) })
 	out := list[:0]
 	for _, v := range list {
 		if n := len(out); n > 0 && v.Offset <= out[n-1].Offset+out[n-1].Length {

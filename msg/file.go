@@ -107,7 +107,18 @@ func NewFileContext(ctx context.Context, r io.ReaderAt, size int64, opts ...Opti
 	if f.template {
 		format = item.FormatOFT
 	}
-	f.message, err = f.decoder.top(root, item.Provenance{Format: format, Offset: 0, Length: size, Index: -1})
+	provenance := item.Provenance{Format: format, Offset: 0, Length: size, Index: -1}
+	if f.recovered {
+		// What the damage took cannot be told, so the message is never
+		// taken to be whole.
+		provenance.Recovery = &item.Recovery{Status: item.RecoveredPartial,
+			Reason: "read from a damaged compound file; content may be missing"}
+		for _, d := range damage {
+			provenance.Recovery.Defects = append(provenance.Recovery.Defects, item.Defect{Family: mapi.Family,
+				Code: DefectCompoundFileDamage, Offset: d.Offset, File: d.Name})
+		}
+	}
+	f.message, err = f.decoder.top(root, provenance)
 	if err != nil {
 		return nil, err
 	}

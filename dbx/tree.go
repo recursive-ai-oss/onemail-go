@@ -12,6 +12,8 @@ type source struct {
 	limits Limits
 	log    *defectLog
 	name   string // the file's name within a store, "" for a single file
+	// onNode, when not nil, is told of each index node walked.
+	onNode func(at int64)
 }
 
 // read fills b from the file at off. The caller has checked the range against
@@ -86,6 +88,9 @@ func (s *source) walk(yield func(*Record) bool) error {
 			if n.count > nodeEntries {
 				s.report(DefectBadTreeNode, at)
 				n.count = nodeEntries
+			}
+			if s.onNode != nil {
+				s.onNode(at)
 			}
 			stack = append(stack, n)
 			open[at] = true

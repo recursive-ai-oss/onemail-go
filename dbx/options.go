@@ -23,6 +23,10 @@ type Limits struct {
 	// MaxDefects is the number of defects a [File] or [Store] keeps. Further
 	// ones are replaced by a single [recursiveai.org/go/onemail/item.DefectLimitExceeded]. Default 10,000.
 	MaxDefects int
+	// MaxSegments is the number of segments recovery looks at; those past it
+	// in the file are not recovered. Default 4,194,304, which is 2 GiB of
+	// message text.
+	MaxSegments int
 }
 
 // DefaultLimits returns the limits used when none are given.
@@ -33,6 +37,7 @@ func DefaultLimits() Limits {
 		MaxMessageBytes: 2 << 30,
 		MaxFolders:      100_000,
 		MaxDefects:      10_000,
+		MaxSegments:     1 << 22,
 	}
 }
 
@@ -57,6 +62,7 @@ func newConfig(opts []Option) config {
 	l.MaxMessageBytes = bound(l.MaxMessageBytes, d.MaxMessageBytes, math.MaxInt64)
 	l.MaxFolders = bound(l.MaxFolders, d.MaxFolders, math.MaxInt)
 	l.MaxDefects = bound(l.MaxDefects, d.MaxDefects, math.MaxInt)
+	l.MaxSegments = bound(l.MaxSegments, d.MaxSegments, math.MaxInt)
 	return c
 }
 

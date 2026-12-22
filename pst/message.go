@@ -34,6 +34,7 @@ func (s *Store) message(n ndb.Node, folder *Folder, index int64) (*Message, erro
 	if folder != nil {
 		p.Folder = folder.Path()
 	}
+	p.Recovery = s.recovery
 	shared := &tree{s: s, node: n.NID, format: p, left: s.limits.MaxEmbeddedMessages,
 		budget: budget{s.limits.MaxMessageBytes}}
 	m, err := shared.message(n.Data, n.Sub, n.NID, p, nil)

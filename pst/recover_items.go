@@ -236,7 +236,7 @@ func (r *Recovery) folders() error {
 
 // origin is how an item was found.
 type origin struct {
-	status RecoveryStatus
+	status item.RecoveryStatus
 	node   bool // a node names it
 	place  bool
 	reason string
@@ -254,6 +254,10 @@ func (r *Recovery) read(n ndb.Node, o origin) (*Recovered, error) {
 	r.visits -= int64(len(c.blocks))
 	view := r.view(nil, c.blocks)
 	view.holes = &holes{r: r, have: c.have}
+	// The message's provenance points here; it is filled in once the item has
+	// been read and what is missing of it is known.
+	rec := &item.Recovery{}
+	view.recovery = rec
 	folder := view.byID[n.Parent]
 	if !o.node {
 		folder = nil
@@ -292,15 +296,13 @@ func (r *Recovery) read(n ndb.Node, o origin) (*Recovered, error) {
 	} else {
 		damaged = damaged || view.holes.heap
 	}
-	it := &Recovered{Message: m, Provenance: Provenance{
-		Status: o.status, Reason: o.reason, NID: n.NID, BID: n.Data,
-		Ranges: c.ranges, Lost: c.lost, Missing: view.holes.list, PlaceInFolder: o.place && folder != nil,
-	}}
-	if damaged && o.status != RecoveredFreeSpace {
-		it.Status, it.Reason = RecoveredPartial, o.reason+"; part of it is missing"
+	*rec = item.Recovery{Status: o.status, Reason: o.reason, Ranges: c.ranges, Lost: c.lost}
+	if damaged && o.status != item.RecoveredFreeSpace {
+		rec.Status, rec.Reason = item.RecoveredPartial, o.reason+"; part of it is missing"
 	}
-	it.Defects = recoveryDefects(codes)
-	return it, nil
+	rec.Defects = recoveryDefects(codes)
+	return &Recovered{Recovery: rec, NID: n.NID, BID: n.Data, Missing: view.holes.list,
+		PlaceInFolder: o.place && folder != nil, Message: m}, nil
 }
 
 // load reads every part of a message, so that what is wrong with it is known.
@@ -390,12 +392,12 @@ func (r *Recovery) unnamed(emit func(*Recovered) bool) error {
 		if err := r.ctx.Err(); err != nil {
 			return err
 		}
-		o := origin{status: RecoveredOrphaned, codes: []item.Code{DefectSubnodesNotFound},
+		o := origin{status: item.RecoveredOrphaned, codes: []item.Code{DefectSubnodesNotFound},
 			reason: "a message block no node names"}
 		if r.bClean && !r.blocks[id].inTree {
-			o.status, o.reason = RecoveredFreeSpace, "a message block in freed space"
+			o.status, o.reason = item.RecoveredFreeSpace, "a message block in freed space"
 		}
-		if !r.cfg.forensic && o.status == RecoveredFreeSpace {
+		if !r.cfg.forensic && o.status == item.RecoveredFreeSpace {
 			continue
 		}
 		b, ok, err := r.block(id)

@@ -320,11 +320,14 @@ func TestRecovery(t *testing.T) {
 			continue
 		}
 		found++
+		if r := f.Message().Provenance().Recovery; r == nil || r.Status != item.RecoveredPartial {
+			t.Errorf("provenance of a damaged file: %+v", r)
+		}
 		if !f.Recovered() || !slices.ContainsFunc(f.Defects(), func(d item.Defect) bool { return d.Code == msg.DefectCompoundFileRecovered }) {
 			t.Error("recovery not reported")
 		}
 	}
-	if parse(t, whole, msg.WithRecovery(0)).Recovered() {
+	if f := parse(t, whole, msg.WithRecovery(0)); f.Recovered() || f.Message().Provenance().Recovery != nil {
 		t.Error("a sound file reported as recovered")
 	}
 	t.Logf("%d of the cut files opened", found)

@@ -65,3 +65,27 @@ func ExampleStreams() {
 	// __substg1.0_0037001F 4
 	// __properties_version1.0 48
 }
+
+// A damaged file is refused unless recovery is asked for.
+func ExampleWithRecovery() {
+	m := mapi.NewMessage()
+	m.Props.Add(mapi.String(mapi.PidTagSubject, "Minutes"))
+	var file bytes.Buffer
+	if _, err := msg.Write(&file, m); err != nil {
+		log.Fatal(err)
+	}
+	// The end of the file is lost.
+	cut := file.Bytes()[:file.Len()-100]
+
+	_, err := msg.Parse(cut)
+	fmt.Println(err != nil)
+	f, err := msg.Parse(cut, msg.WithRecovery(0))
+	if err != nil {
+		log.Fatal(err)
+	}
+	subject, _ := f.Message().Subject()
+	fmt.Println(subject, f.Message().Provenance().Recovery.Status)
+	// Output:
+	// true
+	// Minutes partial
+}

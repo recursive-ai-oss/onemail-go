@@ -44,17 +44,17 @@ const (
 
 // RepairedItem is one item of a [RepairReport].
 type RepairedItem struct {
-	NID    ndb.NID        `json:"nid,omitempty"`
-	BID    ndb.BID        `json:"bid,omitempty"`
-	Status RecoveryStatus `json:"status"`
-	Reason string         `json:"reason"`
+	NID    ndb.NID             `json:"nid,omitempty"`
+	BID    ndb.BID             `json:"bid,omitempty"`
+	Status item.RecoveryStatus `json:"status"`
+	Reason string              `json:"reason"`
 	// Folder is the folder the item was in and Target the folder of the new
 	// store it was written to, each as names from the root.
-	Folder []string    `json:"folder,omitempty"`
-	Target []string    `json:"target"`
-	Ranges []Range     `json:"ranges,omitempty"`
-	Lost   []Range     `json:"lost,omitempty"`
-	Defect []item.Code `json:"defects,omitempty"`
+	Folder []string     `json:"folder,omitempty"`
+	Target []string     `json:"target"`
+	Ranges []item.Range `json:"ranges,omitempty"`
+	Lost   []item.Range `json:"lost,omitempty"`
+	Defect []item.Code  `json:"defects,omitempty"`
 	// DroppedProperties lists the values left out because they could not be
 	// read in full.
 	DroppedProperties []string `json:"droppedProperties,omitempty"`
@@ -64,9 +64,9 @@ type RepairedItem struct {
 
 // RepairReport says what a repair wrote.
 type RepairReport struct {
-	Written  int                    `json:"written"`
-	Failed   int                    `json:"failed"`
-	ByStatus map[RecoveryStatus]int `json:"byStatus"`
+	Written  int                         `json:"written"`
+	Failed   int                         `json:"failed"`
+	ByStatus map[item.RecoveryStatus]int `json:"byStatus"`
 	// ANSISource reports that the source was an ANSI store; the new store is
 	// always a Unicode one.
 	ANSISource   bool           `json:"ansiSource"`
@@ -81,7 +81,7 @@ type RepairReport struct {
 
 // RepairTo writes what recovery finds into a new store at name, which must not
 // exist. Folders keep their names and container classes; their other
-// properties are not kept. Items that are not [Provenance.PlaceInFolder] go
+// properties are not kept. Items that are not [Recovered.PlaceInFolder] go
 // under "Recovered", then their status, then the folder they were in. A value
 // that could not be read in full is left out and listed in the report. Each
 // item carries the named properties of [RecoveryPropertySet].
@@ -201,9 +201,9 @@ func names(f *FolderWriter) []string {
 	return out
 }
 
-var statusFolders = map[RecoveryStatus]string{
-	RecoveredLive: "Live", RecoveredSoftDeleted: "SoftDeleted", RecoveredOrphaned: "Orphaned",
-	RecoveredFreeSpace: "FreeSpace", RecoveredPartial: "Partial",
+var statusFolders = map[item.RecoveryStatus]string{
+	item.RecoveredLive: "Live", item.RecoveredSoftDeleted: "SoftDeleted", item.RecoveredOrphaned: "Orphaned",
+	item.RecoveredFreeSpace: "FreeSpace", item.RecoveredPartial: "Partial",
 }
 
 // target is the folder an item is written to.
@@ -249,7 +249,7 @@ func (r *Recovery) repair(ctx context.Context, b *Builder) (*RepairReport, error
 			}
 		}
 	}
-	report := &RepairReport{ByStatus: map[RecoveryStatus]int{}, ANSISource: r.header.Layout == ndb.ANSI,
+	report := &RepairReport{ByStatus: map[item.RecoveryStatus]int{}, ANSISource: r.header.Layout == ndb.ANSI,
 		HeaderUsable: r.headerUsable, Items: []RepairedItem{}}
 	for it, err := range r.Items() {
 		if err != nil {
@@ -334,7 +334,7 @@ func (r *Recovery) repairItem(m *folderMap, it *Recovered) (RepairedItem, error)
 	return entry, nil
 }
 
-func rangeText(list []Range) string {
+func rangeText(list []item.Range) string {
 	var s []string
 	for _, v := range list {
 		s = append(s, fmt.Sprintf("%d+%d", v.Offset, v.Length))

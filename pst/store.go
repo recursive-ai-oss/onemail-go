@@ -29,6 +29,8 @@ type Store struct {
 	folderBudget budget
 	// holes, when not nil, watches the values of an item being recovered.
 	holes *holes
+	// recovery, when not nil, goes into the provenance of the messages read.
+	recovery *item.Recovery
 }
 
 // Open opens the named store for reading. Close it when done.

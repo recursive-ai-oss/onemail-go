@@ -17,27 +17,6 @@ import (
 	"recursiveai.org/go/onemail/pst/ndb"
 )
 
-// RecoveryStatus says how far a recovered item can be trusted.
-type RecoveryStatus string
-
-// The statuses.
-const (
-	// RecoveredLive is an item the store's own structure reaches, its folder
-	// lists and whose blocks all read back.
-	RecoveredLive RecoveryStatus = "live"
-	// RecoveredSoftDeleted is an item still in the node B-tree that its folder
-	// no longer lists, or whose folder is gone.
-	RecoveredSoftDeleted RecoveryStatus = "soft-deleted"
-	// RecoveredOrphaned is an item the live structure does not reach. In a
-	// store whose node B-tree is damaged that is every item found through the
-	// rebuilt index, and a deleted one looks the same as the others.
-	RecoveredOrphaned RecoveryStatus = "orphaned"
-	// RecoveredFreeSpace is an item read from blocks the store has freed.
-	RecoveredFreeSpace RecoveryStatus = "free-space"
-	// RecoveredPartial is an item of which something is missing.
-	RecoveredPartial RecoveryStatus = "partial"
-)
-
 // RecoveryFamily is the defect family of recovery.
 const RecoveryFamily item.Family = "pst-recovery"
 
@@ -76,12 +55,6 @@ const (
 	DefectSubnodesNotFound item.Code = "subnodes-not-found"
 )
 
-// Range is a run of bytes of the source file.
-type Range struct {
-	Offset int64 `json:"offset"`
-	Length int64 `json:"length"`
-}
-
 // MissingValue is a property value of a recovered item that could not be read
 // in full.
 type MissingValue struct {
@@ -94,31 +67,22 @@ type MissingValue struct {
 	Partial bool
 }
 
-// Provenance says where a recovered item came from and what is missing.
-type Provenance struct {
-	Status RecoveryStatus
-	// Reason is one line for reports.
-	Reason string
+// Recovered is an item found by recovery.
+type Recovered struct {
+	// Recovery says how the item was found and what of it is missing. Its
+	// Ranges are the blocks the item was read from and Lost those that held
+	// part of it and could not be read; a block that is nowhere to be found has
+	// no range. Its Defects are of the family [RecoveryFamily]. The provenance
+	// of Message holds the same value.
+	*item.Recovery
 	// NID is the item's node, 0 when no node names it. BID is its data block.
 	NID ndb.NID
 	BID ndb.BID
-	// Ranges are the blocks the item was read from and Lost those that held
-	// part of it and could not be read, both sorted and merged. A block that
-	// is nowhere to be found has no range.
-	Ranges, Lost []Range
-	// Defects says why the status is what it is, in the family
-	// [RecoveryFamily].
-	Defects []item.Defect
 	// Missing lists the values that could not be read in full.
 	Missing []MissingValue
 	// PlaceInFolder reports that the item belongs in its folder; otherwise it
 	// was deleted, superseded or unplaced.
 	PlaceInFolder bool
-}
-
-// Recovered is an item found by recovery.
-type Recovered struct {
-	Provenance
 	// Message is the item. Its Folder is nil when that is not known. It and
 	// its parts can be read while the Recovery is open.
 	Message *Message
@@ -128,7 +92,7 @@ type Recovered struct {
 type Unreadable struct {
 	NID          ndb.NID
 	BID          ndb.BID
-	Ranges, Lost []Range
+	Ranges, Lost []item.Range
 }
 
 // RecoveryStats counts what recovery found. Pages, DamagedPages and the stale
@@ -420,7 +384,7 @@ func (r *Recovery) items(emit func(*Recovered) bool) error {
 				return errStop
 			}
 		} else if r.cfg.forensic {
-			it, err := r.read(older[0], origin{status: RecoveredOrphaned, node: true,
+			it, err := r.read(older[0], origin{status: item.RecoveredOrphaned, node: true,
 				reason: "only an older page of the node tree names it"})
 			if err != nil {
 				return err
@@ -434,7 +398,7 @@ func (r *Recovery) items(emit func(*Recovered) bool) error {
 			continue
 		}
 		for _, n := range older {
-			it, err := r.read(n, origin{status: RecoveredOrphaned, node: true,
+			it, err := r.read(n, origin{status: item.RecoveredOrphaned, node: true,
 				codes: []item.Code{DefectSupersededVersion}, reason: "an earlier version, named by an older page"})
 			if err != nil {
 				return err
@@ -455,9 +419,9 @@ func (r *Recovery) items(emit func(*Recovered) bool) error {
 // currentItem reads the item of the current version of a node. It returns nil
 // for one that is not to be returned.
 func (r *Recovery) currentItem(n ndb.Node) (*Recovered, error) {
-	o := origin{node: true, status: RecoveredLive, place: true, reason: "listed by its folder"}
+	o := origin{node: true, status: item.RecoveredLive, place: true, reason: "listed by its folder"}
 	if _, reached := r.live[n.NID]; !reached {
-		o.status, o.reason = RecoveredOrphaned, "found through a node index rebuilt from the pages"
+		o.status, o.reason = item.RecoveredOrphaned, "found through a node index rebuilt from the pages"
 		o.codes = []item.Code{DefectIndexEntryRebuilt}
 		return r.read(n, o)
 	}
@@ -484,7 +448,7 @@ func (r *Recovery) currentItem(n ndb.Node) (*Recovered, error) {
 			r.unlisted++
 			return nil, nil
 		}
-		o.status, o.place, o.codes = RecoveredSoftDeleted, false, []item.Code{unlisted}
+		o.status, o.place, o.codes = item.RecoveredSoftDeleted, false, []item.Code{unlisted}
 		o.reason = "in the node tree, but " + string(unlisted)
 	}
 	return r.read(n, o)
