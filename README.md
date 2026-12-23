@@ -1,5 +1,7 @@
 # onemail
 
+Under development. Nothing is published yet, and the API can still change.
+
 **A pure-Go email library that reads mail in every common form, from a single
 `.eml` file to an Outlook `.pst` store, writes mail, MSG and PST, and speaks
 SMTP, IMAP and POP3.** No cgo, no `unsafe`, no external programs.
