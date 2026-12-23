@@ -373,15 +373,17 @@ func TestSameBytes(t *testing.T) {
 
 func FuzzDocumentRender(f *testing.F) {
 	f.Add(`<p>Hello <img src="cid:i0@x"></p>`)
-	f.Add(`<table><tr><td style="height:1e9px">x</table><img src="data:image/png;base64,iVBORw0KGgo=">`)
+	f.Add(`<table><tr><td style="height:1e5px">x</table><img src="data:image/png;base64,iVBORw0KGgo=">`)
 	f.Add(`<div style="float:left;margin:-999999px;columns:9">a<br>b</div><a href=#x>x</a>`)
 	f.Fuzz(func(t *testing.T, html string) {
-		limits := render.WithLimits(render.Limits{MaxDuration: 2 * time.Second, MaxPDFPages: 20, MaxPNGPages: 1})
+		// Tight limits and small pages keep an input to a fraction of a second, so
+		// that many are tried. TestLimits covers what the limits are for.
+		limits := render.WithLimits(render.Limits{MaxDuration: 500 * time.Millisecond, MaxPDFPages: 3, MaxPNGPages: 1})
 		m := mail(t, html, swatch(2, 2))
 		if _, err := render.PDF(io.Discard, m, limits); errors.Is(err, render.ErrEngine) {
 			t.Error(err)
 		}
-		if _, err := render.PNG(m, func(render.Page) error { return nil }, limits); errors.Is(err, render.ErrEngine) {
+		if _, err := render.PNG(m, func(render.Page) error { return nil }, limits, render.WithScale(0.25)); errors.Is(err, render.ErrEngine) {
 			t.Error(err)
 		}
 	})
@@ -410,5 +412,14 @@ func TestLinkWithinMessage(t *testing.T) {
 	}
 	if !bytes.Contains(w.Bytes(), []byte("/Dest")) {
 		t.Error("no destination for the link")
+	}
+}
+
+// TestEnormousHeight: a page a billion pixels high ends at a limit.
+func TestEnormousHeight(t *testing.T) {
+	m := mail(t, `<table><tr><td style="height:1e9px">x</table>`)
+	limits := render.WithLimits(render.Limits{MaxPDFPages: 20})
+	if _, err := render.PDF(io.Discard, m, limits); !errors.Is(err, item.ErrLimit) {
+		t.Error(err)
 	}
 }
