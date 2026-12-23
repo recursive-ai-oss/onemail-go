@@ -61,7 +61,8 @@ func WithoutRequiredProperties() WriteOption {
 
 // WithMaxEmbeddingDepth sets the levels of embedded messages written. The
 // default, and what 0 keeps, is 32; a negative value raises it to the most
-// there is, 1,000.
+// there is, 1,000. One message holds at most 10,000 at all depths
+// together, and one attached to itself is left out.
 func WithMaxEmbeddingDepth(n int) WriteOption {
 	return func(c *writeConfig) {
 		switch {

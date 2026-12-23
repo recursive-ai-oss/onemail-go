@@ -85,6 +85,8 @@ type planner struct {
 	order    []mapi.PropertyName
 	total    int64
 	entries  int
+	// embedded counts the attached messages planned.
+	embedded int
 	encoder  func(string) ([]byte, int)
 	// unicode is what the store support mask of the file is to say.
 	unicode bool
@@ -177,6 +179,22 @@ type pending struct {
 	at       target
 	depth    int
 	location string
+	// up is the message this one is attached to.
+	up *pending
+}
+
+// maxEmbedded is the most messages written inside one message: several
+// attached at each level would otherwise grow with the power of the depth.
+const maxEmbedded = 10_000
+
+// within reports that m is the message at, or one that holds it.
+func within(at *pending, m *mapi.Message) bool {
+	for ; at != nil; at = at.up {
+		if at.m == m {
+			return true
+		}
+	}
+	return false
 }
 
 func plan(ctx context.Context, w io.Writer, m *mapi.Message, c writeConfig) (*planner, error) {
@@ -321,14 +339,16 @@ func (p *planner) message(at pending) (inner []pending, err error) {
 			return nil, err
 		}
 		switch {
-		case embedded != nil && at.depth >= p.limits.MaxDepth:
+		// A message attached to itself would go down for ever.
+		case embedded != nil && (at.depth >= p.limits.MaxDepth || p.embedded >= maxEmbedded || within(&at, embedded)):
 			p.find(CodeEmbeddingTooDeep, where, "")
 		case embedded != nil:
+			p.embedded++
 			child, err := p.storage(t, valueName(objectTag), mapi.GUID{})
 			if err != nil {
 				return nil, err
 			}
-			inner = append(inner, pending{embedded, child, at.depth + 1, where})
+			inner = append(inner, pending{embedded, child, at.depth + 1, where, &at})
 		case a.Storage != nil:
 			if err := p.attached(t, a.Storage, where); err != nil {
 				return nil, err

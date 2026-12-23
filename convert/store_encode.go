@@ -411,12 +411,15 @@ const maxViewDepth = 8
 // use [ToMIME] for an Outlook item. Bcc is written, as a mail client's saved
 // copy has it. An RTF body and properties of the item's own format are not
 // carried. The result has a Date field only when the item has a date.
+// Attached items are built eight levels down and, together, up to
+// Limits.MaxMessages; what is beyond is reported.
 func ItemToMIME(it item.Item, opts ...Option) (*eml.Message, item.LossReport, error) {
 	return newConfig(opts).viewMIME(it)
 }
 
 func (c *config) viewMIME(it item.Item) (*eml.Message, item.LossReport, error) {
-	return c.viewAt(it, 0)
+	left := c.limits.MaxMessages - 1
+	return c.viewAt(it, 0, &left)
 }
 
 func clean(s string) string {
@@ -441,7 +444,10 @@ func identifier(s string) string {
 	return strings.ReplaceAll(s, " ", "")
 }
 
-func (c *config) viewAt(it item.Item, depth int) (*eml.Message, item.LossReport, error) {
+// viewAt builds the message of an item attached depth levels down. left counts
+// the messages that may still be read: without it, items that each hold several
+// more would grow with the power of the depth.
+func (c *config) viewAt(it item.Item, depth int, left *int) (*eml.Message, item.LossReport, error) {
 	var losses item.LossReport
 	lose := func(name string, code item.Code, reason string) {
 		losses = append(losses, item.Loss{Family: item.Family(it.Provenance().Format), Name: name, Kind: item.LossDropped,
@@ -509,12 +515,17 @@ func (c *config) viewAt(it item.Item, depth int) (*eml.Message, item.LossReport,
 	for _, a := range list {
 		at := eml.Attachment{FileName: clean(a.FileName), ContentType: clean(a.ContentType), ContentID: identifier(a.ContentID),
 			Inline: a.Inline, Content: a.Content}
-		if at.Content == nil && a.Embedded != nil && depth < maxViewDepth {
+		if at.Content == nil && a.Embedded != nil {
+			if depth >= maxViewDepth || *left <= 0 {
+				lose(a.FileName, CodeEmbeddedMessageTooDeep, "too many attached messages")
+				continue
+			}
+			*left--
 			inner, err := a.Embedded()
 			if err != nil {
 				return nil, nil, err
 			}
-			m, more, err := c.viewAt(inner, depth+1)
+			m, more, err := c.viewAt(inner, depth+1, left)
 			if err != nil {
 				return nil, nil, err
 			}

@@ -46,6 +46,9 @@ const (
 	maxNames = 0x7fff - 2
 	// maxDepth is the most levels of embedded messages a writer can be set to.
 	maxDepth = 1000
+	// maxEmbedded is the most messages written inside one message, what a
+	// reader reads by default.
+	maxEmbedded = 10_000
 	// maxRowValue is the longest value copied into a table row.
 	maxRowValue = 1 << 16
 )
@@ -249,6 +252,10 @@ type itemWriter struct {
 	required  bool
 	timestamp time.Time
 	depth     int // levels of embedded messages kept
+	// open holds the messages being written, each attached to the one before
+	// it, and embedded counts those attached to the outermost at any depth.
+	open     map[*mapi.Message]bool
+	embedded int
 	report    func(item.Code)
 }
 
@@ -411,6 +418,11 @@ func (w *itemWriter) finishTable(t *ltp.TableBuilder, nid ndb.NID) (ndb.Subnode,
 // search key is made from, and depth the number of messages it is embedded in.
 func (w *itemWriter) message(m *mapi.Message, nid ndb.NID, depth int) (written, error) {
 	var out written
+	if depth == 0 {
+		w.open, w.embedded = map[*mapi.Message]bool{}, 0
+	}
+	w.open[m] = true
+	defer delete(w.open, m)
 	recipients, err := m.RecipientTable()
 	if err != nil {
 		return out, err
@@ -673,9 +685,18 @@ func (w *itemWriter) attachments(list []*mapi.Attachment, depth int) ([]ndb.Subn
 	var table *ltp.TableBuilder
 	node := &subnodes{w: w}
 	for _, a := range list {
-		if a.HasMessage() && depth >= w.depth {
-			w.report(DefectEmbeddingTooDeep)
-			continue
+		if a.HasMessage() {
+			inner, err := a.Message()
+			if err != nil {
+				return nil, 0, err
+			}
+			// A message attached to itself would go down for ever, and several
+			// at each level would grow with the power of the depth.
+			if depth >= w.depth || w.embedded >= maxEmbedded || w.open[inner] {
+				w.report(DefectEmbeddingTooDeep)
+				continue
+			}
+			w.embedded++
 		}
 		nid := w.newNID(ndb.NIDTypeAttachment)
 		out, err := w.attachment(a, depth)

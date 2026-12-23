@@ -31,7 +31,9 @@ type WriteLimits struct {
 	MaxRecipients  int
 	MaxAttachments int
 	// MaxDepth is the number of levels of embedded messages. Default 32, the
-	// most read by default. It is never more than 500.
+	// most read by default. It is never more than 500. A message also holds at
+	// most 10,000 at all depths together and none that is attached to itself;
+	// either is refused as too deep.
 	MaxDepth int
 	// MaxValues is the number of values of one property. Default 1,048,576.
 	MaxValues int

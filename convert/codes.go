@@ -77,7 +77,8 @@ const (
 	CodeDuplicateUIDNotConverted item.Code = "duplicate-uid-not-converted"
 	// CodeEmailSlotChanged: an address that comes back in another slot.
 	CodeEmailSlotChanged item.Code = "email-slot-changed"
-	// CodeEmbeddedMessageTooDeep: a message attached too deeply to be converted.
+	// CodeEmbeddedMessageTooDeep: an attached message beyond the limits of depth
+	// or number, or one that is attached to itself.
 	CodeEmbeddedMessageTooDeep item.Code = "embedded-message-too-deep"
 	// CodeEmptyValueNotWritten: a property that is empty, which the target does not write.
 	CodeEmptyValueNotWritten item.Code = "empty-value-not-written"

@@ -22,8 +22,8 @@ import (
 // format cannot carry, or carries in another form.
 const CodeWriterLimit item.Code = "tnef-writer-limit"
 
-// maxMessages bounds the messages of one stream when Limits.MaxDepth is
-// removed.
+// maxMessages bounds the messages of one stream: several attached at each
+// level would otherwise grow with the power of the depth.
 const maxMessages = 100_000
 
 // Write writes m as a TNEF stream and returns what the format could not carry.
@@ -35,7 +35,8 @@ const maxMessages = 100_000
 // the code page can hold them. The code page is that of the message, or 1252
 // when it names a Unicode form. Attachment data is streamed. Of the options
 // Write takes [WithLimits] (MaxDepth), [WithLegacyKey] and
-// [WithoutRecipients]. An error means that w or some content failed, and what
+// [WithoutRecipients]. An attached message beyond the depth limit, past the
+// first 100,000, or attached to itself is left out and reported. An error means that w or some content failed, and what
 // reached w is then incomplete.
 func Write(w io.Writer, m *mapi.Message, opts ...Option) (item.LossReport, error) {
 	cfg := newConfig(opts)
@@ -213,6 +214,16 @@ func join(path, part string) string {
 	return path + "/" + part
 }
 
+// within reports that m is the message of node i or of one that holds it.
+func within(nodes []*node, i int, m *mapi.Message) bool {
+	for ; i >= 0; i = nodes[i].parent {
+		if nodes[i].m == m {
+			return true
+		}
+	}
+	return false
+}
+
 func (e *encoder) encode(m *mapi.Message) (*blob, error) {
 	if m == nil {
 		return nil, errors.New("tnef: no message")
@@ -241,6 +252,10 @@ func (e *encoder) encode(m *mapi.Message) (*blob, error) {
 				return nil, err
 			}
 			if child == nil {
+				continue
+			}
+			if within(nodes, i, child) {
+				e.lose(path, mapi.PidTagAttachDataObject, item.LossDropped, "embedded message left out: it is attached to itself")
 				continue
 			}
 			n.children[k] = len(nodes)

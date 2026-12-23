@@ -36,7 +36,7 @@ import (
 // [WithTNEFMessage]. An error means that a table or content of the item could
 // not be read.
 func ToMIME(m *mapi.Message, opts ...Option) (*eml.Message, item.LossReport, error) {
-	ex := &exporter{c: newConfig(opts)}
+	ex := &exporter{c: newConfig(opts), open: map[*mapi.Message]bool{}}
 	root, err := ex.message(m, "", 0)
 	if err != nil {
 		return nil, nil, err
@@ -51,6 +51,9 @@ type exporter struct {
 	c        *config
 	r        reporter
 	messages int
+	// open holds the messages being converted, each attached to the one
+	// before it, so that one attached to itself is met only once.
+	open map[*mapi.Message]bool
 }
 
 // boundaries replaces the random boundaries of the multiparts that were made
@@ -160,6 +163,8 @@ func (ex *exporter) signedRoot(m *mapi.Message, class string) (*eml.Entity, erro
 // message builds the entity of one message, header and body.
 func (ex *exporter) message(m *mapi.Message, path string, depth int) (*eml.Entity, error) {
 	ex.messages++
+	ex.open[m] = true
+	defer delete(ex.open, m)
 	used := keys(mapi.PidTagMessageClass)
 	class := text1(m, mapi.PidTagMessageClass)
 	root, err := ex.signedRoot(m, class)
@@ -456,6 +461,10 @@ func (ex *exporter) attachment(a *mapi.Attachment, path string, depth int) (*exp
 		}
 		if inner == nil {
 			drop(CodeAttachmentWithoutData, "the attached message cannot be read")
+			return nil, nil
+		}
+		if ex.open[inner] {
+			drop(CodeEmbeddedMessageTooDeep, "the message is attached to itself")
 			return nil, nil
 		}
 		if depth >= ex.c.limits.MaxEmbeddedDepth || ex.messages >= ex.c.limits.MaxMessages {
