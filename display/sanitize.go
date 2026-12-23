@@ -77,6 +77,8 @@ func (s *sanitizer) run(html string) {
 		s.limit("document structure")
 	}
 	if doc != nil {
+		// The body is seldom longer than what it was made from.
+		s.out = make([]byte, 0, min(len(html), s.o.limits.MaxOutput)+64)
 		s.collectFaces(doc.Root())
 		s.walk(doc.Root())
 	}
@@ -136,28 +138,28 @@ func parse(html string, maxDepth int) (doc *onehtml.Document, cut bool) {
 
 // assemble puts the kept rules and the body into the box.
 func (s *sanitizer) assemble() string {
-	b := make([]byte, 0, len(s.css)+len(s.out)+512)
-	b = append(b, "<style>"...)
-	b = append(b, boxRule...)
-	// The rules hold no "<": see cssString.
-	b = append(b, s.css...)
-	b = append(b, `</style><div class="`+boxClass+`"><div class="`+scopeClass...)
+	var class, rest []byte // the inner div's attributes
 	for _, a := range s.body {
 		if a.name == "class" {
-			b = append(b, ' ')
-			b = appendAttrValue(b, a.value)
+			class = appendAttrValue(append(class, ' '), a.value)
+		} else {
+			rest = appendAttr(rest, a.name, a.value)
 		}
 	}
-	b = append(b, '"')
-	for _, a := range s.body {
-		if a.name != "class" {
-			b = appendAttr(b, a.name, a.value)
-		}
-	}
-	b = append(b, '>')
-	b = append(b, s.out...)
-	b = append(b, "</div></div>"...)
-	return string(b)
+	var b strings.Builder
+	b.Grow(len(s.css) + len(class) + len(rest) + len(s.out) + 256)
+	b.WriteString("<style>")
+	b.WriteString(boxRule)
+	// The rules hold no "<": see cssString.
+	b.Write(s.css)
+	b.WriteString(`</style><div class="` + boxClass + `"><div class="` + scopeClass)
+	b.Write(class)
+	b.WriteByte('"')
+	b.Write(rest)
+	b.WriteByte('>')
+	b.Write(s.out)
+	b.WriteString("</div></div>")
+	return b.String()
 }
 
 // frame is a pending step of the walk: a node to visit, or an end tag to write.
