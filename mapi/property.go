@@ -447,24 +447,48 @@ func FromFileTime(v uint64) (time.Time, bool) {
 }
 
 func utf16Bytes(s string) []byte {
-	ascii := 0
-	for ascii < len(s) && s[ascii] < utf8.RuneSelf {
-		ascii++
-	}
-	b := make([]byte, 2*ascii, len(s)*2)
-	for i := range ascii {
-		b[2*i] = s[i]
-	}
-	for _, r := range s[ascii:] {
-		if r >= 0x10000 && r <= 0x10FFFF {
-			r -= 0x10000
-			b = binary.LittleEndian.AppendUint16(b, uint16(0xD800+r>>10))
-			b = binary.LittleEndian.AppendUint16(b, uint16(0xDC00+r&0x3FF))
+	// No code unit takes less than a byte of s, and most take just one.
+	b := make([]byte, 2*len(s))
+	n := 0
+	for i := 0; i < len(s); {
+		// Eight ASCII bytes at a time: each is its own code unit.
+		if len(s)-i >= 8 {
+			c := s[i : i+8]
+			x := uint64(c[0]) | uint64(c[1])<<8 | uint64(c[2])<<16 | uint64(c[3])<<24 |
+				uint64(c[4])<<32 | uint64(c[5])<<40 | uint64(c[6])<<48 | uint64(c[7])<<56
+			if x&0x8080808080808080 == 0 {
+				binary.LittleEndian.PutUint64(b[n:], spread(uint32(x)))
+				binary.LittleEndian.PutUint64(b[n+8:], spread(uint32(x>>32)))
+				i, n = i+8, n+16
+				continue
+			}
+		}
+		// ASCII leaves every other byte as it is, at zero.
+		if c := s[i]; c < utf8.RuneSelf {
+			b[n] = c
+			i, n = i+1, n+2
 			continue
 		}
-		b = binary.LittleEndian.AppendUint16(b, uint16(r))
+		r, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+		if r >= 0x10000 {
+			r -= 0x10000
+			binary.LittleEndian.PutUint16(b[n:], uint16(0xD800+r>>10))
+			binary.LittleEndian.PutUint16(b[n+2:], uint16(0xDC00+r&0x3FF))
+			n += 4
+			continue
+		}
+		binary.LittleEndian.PutUint16(b[n:], uint16(r))
+		n += 2
 	}
-	return b
+	return b[:n]
+}
+
+// spread puts a zero byte after each of four bytes.
+func spread(v uint32) uint64 {
+	x := uint64(v)
+	x = (x | x<<16) & 0x0000ffff0000ffff
+	return (x | x<<8) & 0x00ff00ff00ff00ff
 }
 
 // narrowString decodes code page text up to its first NUL.

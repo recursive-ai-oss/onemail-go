@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
 
 	"recursiveai.org/go/onemail/pst/internal/filelock"
 )
@@ -61,6 +62,19 @@ type Summary struct {
 	AllocationMaps int
 	FreeBytes      int64
 }
+
+// writeRun is the most bytes gathered for one write.
+const writeRun = 64 << 10
+
+// writeBuffers and sortBuffers keep the memory of finished writers for the next.
+var (
+	writeBuffers = sync.Pool{New: func() any {
+		// Room for a full write and the gap and block that may follow it.
+		b := make([]byte, 0, writeRun+8<<10)
+		return &b
+	}}
+	sortBuffers sync.Pool
+)
 
 // Writer writes a new Unicode store from front to back: blocks as they are
 // made, then the B-trees, the allocation maps and, last of all, the header. A
@@ -125,6 +139,7 @@ func NewWriter(out Output, opts ...WriterOption) (*Writer, error) {
 		return nil, fmt.Errorf("%w: encryption %d", ErrInvalid, cfg.encryption)
 	}
 	w := &Writer{out: out, cfg: cfg, nextPage: 0x40, pending: map[BID]struct{}{}, index: -1}
+	w.buf = (*writeBuffers.Get().(*[]byte))[:0]
 	w.nodeSort = sorter{size: nodeEntrySize, run: cfg.run, newSpool: cfg.spool}
 	w.blockSort = sorter{size: blockEntrySize, run: cfg.run, newSpool: cfg.spool}
 	for i := range w.counters {
@@ -255,7 +270,7 @@ func (w *Writer) alloc(n, align int) (int64, error) {
 // reserve readies the write buffer for n bytes at offset.
 func (w *Writer) reserve(offset int64, n int) error {
 	gap := offset - w.bufAt - int64(len(w.buf))
-	if len(w.buf) > 0 && (gap < 0 || gap > 8192 || len(w.buf)+n > 64<<10) {
+	if len(w.buf) > 0 && (gap < 0 || gap > 8192 || len(w.buf)+n > writeRun) {
 		if err := w.flush(); err != nil {
 			return err
 		}
@@ -510,6 +525,11 @@ func (w *Writer) Close() error {
 			err = e
 		}
 		w.closer = nil
+	}
+	if w.buf != nil {
+		b := w.buf[:0]
+		writeBuffers.Put(&b)
+		w.buf = nil
 	}
 	w.done = true
 	return err

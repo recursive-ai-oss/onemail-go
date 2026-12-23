@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
+	"sync"
 	"unicode/utf16"
 
 	"recursiveai.org/go/onemail/item"
@@ -14,6 +16,9 @@ import (
 
 // spoolRows is the bytes of table rows a folder keeps before spooling them.
 const spoolRows = 32 << 10
+
+// rowBuffers keeps the memory rows were held in for later folders and stores.
+var rowBuffers sync.Pool
 
 // rowStore holds the rows of one table until the table is written.
 type rowStore struct {
@@ -32,14 +37,14 @@ type rowChunk struct {
 func (b *Builder) addRow(s *rowStore, columns []mapi.Tag, nid ndb.NID, f *fields) error {
 	// A row is its identifier, the number of cells and for each the column,
 	// the length and the value.
-	rec := le.AppendUint16(le.AppendUint32(nil, uint32(nid)), 0)
+	rec := le.AppendUint16(le.AppendUint32(b.rec[:0], uint32(nid)), 0)
 	n := 0
 	for i, tag := range columns {
 		v, ok := f.get(uint16(tag.ID()))
 		if !ok || v.t != tag.Type() {
 			continue
 		}
-		value, ok, err := v.short()
+		value, ok, err := v.view()
 		if err != nil {
 			return err
 		}
@@ -55,7 +60,13 @@ func (b *Builder) addRow(s *rowStore, columns []mapi.Tag, nid ndb.NID, f *fields
 			return err
 		}
 	}
+	if s.buf == nil {
+		if p, ok := rowBuffers.Get().(*[]byte); ok {
+			s.buf = *p
+		}
+	}
 	s.buf = append(s.buf, rec...)
+	b.rec = rec
 	s.count++
 	return nil
 }
@@ -109,11 +120,12 @@ func (b *Builder) rows(s *rowStore, t *ltp.TableBuilder) error {
 	for i, tag := range columns {
 		at[i], _ = columnIndex(t.Columns(), uint16(tag.ID()))
 	}
+	var row []ltp.Cell // used again for each row
 	add := func(chunk []byte) error {
 		for len(chunk) > 0 {
 			id, n := le.Uint32(chunk), int(le.Uint16(chunk[4:]))
 			chunk = chunk[6:]
-			row := make([]ltp.Cell, n)
+			row = slices.Grow(row[:0], n)[:n]
 			for i := range row {
 				column, size := le.Uint16(chunk), int(le.Uint32(chunk[2:]))
 				row[i] = ltp.Cell{Column: at[column], Value: item.Bytes(chunk[6 : 6+size])}
@@ -134,7 +146,14 @@ func (b *Builder) rows(s *rowStore, t *ltp.TableBuilder) error {
 			return err
 		}
 	}
-	return add(s.buf)
+	err := add(s.buf)
+	// The table has its own copy of every row.
+	if n := cap(s.buf); n > 0 && n <= 4*spoolRows {
+		p := s.buf[:0]
+		rowBuffers.Put(&p)
+	}
+	s.buf = nil
+	return err
 }
 
 func columnIndex(columns []ltp.Column, id uint16) (int, bool) {

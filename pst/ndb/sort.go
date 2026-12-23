@@ -73,6 +73,11 @@ func (s *sorter) add(rec []byte) error {
 			return err
 		}
 	}
+	if s.buf == nil {
+		if b, ok := sortBuffers.Get().(*[]byte); ok {
+			s.buf = *b
+		}
+	}
 	s.buf = append(s.buf, rec...)
 	return nil
 }
@@ -204,6 +209,11 @@ func (c *chunkReader) Read(p []byte) (int, error) {
 }
 
 func (s *sorter) close() error {
+	// A buffer grown for a large store is left to the collector.
+	if n := cap(s.buf); n > 0 && n <= 1<<20 {
+		b := s.buf[:0]
+		sortBuffers.Put(&b)
+	}
 	s.buf = nil
 	if s.spool == nil {
 		return nil

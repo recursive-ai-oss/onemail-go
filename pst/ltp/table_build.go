@@ -6,6 +6,7 @@ import (
 	"io"
 	"slices"
 
+	"recursiveai.org/go/onemail/internal/inmem"
 	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/mapi"
 	"recursiveai.org/go/onemail/pst/ndb"
@@ -43,7 +44,7 @@ func newValues(b *ndb.BlockBuilder, next func() ndb.NID) values {
 	return values{blocks: b, next: next}
 }
 
-// spill writes a long value as a subnode.
+// spill writes a long value to a subnode of its own.
 func (v *values) spill(r io.Reader, size int64) (ndb.NID, error) {
 	info, err := v.blocks.WriteData(io.LimitReader(r, size))
 	if err != nil {
@@ -52,34 +53,58 @@ func (v *values) spill(r io.Reader, size int64) (ndb.NID, error) {
 	if info.Length != size {
 		return 0, io.ErrUnexpectedEOF
 	}
-	id := v.next()
-	v.subs = append(v.subs, ndb.Subnode{NID: id, Data: info.Root})
-	v.length += size
-	return id, nil
+	return v.subnode(info.Root, size), nil
 }
 
-// read returns a short value's bytes, or writes a long one to a subnode and
-// returns that.
-func (v *values) read(c item.Content) (b []byte, sub ndb.NID, err error) {
+// subnode names the data tree of a value of size bytes.
+func (v *values) subnode(root ndb.BID, size int64) ndb.NID {
+	id := v.next()
+	v.subs = append(v.subs, ndb.Subnode{NID: id, Data: root})
+	v.length += size
+	return id
+}
+
+// read returns a value short enough for the heap, or writes a longer one to a
+// subnode. borrowed reports that b is the caller's own memory, which has to be
+// copied to be kept.
+func (v *values) read(c item.Content) (b []byte, borrowed bool, sub ndb.NID, err error) {
 	if c == nil {
-		return nil, 0, nil
+		return nil, false, 0, nil
+	}
+	// Bytes already in memory need no reader and no copy of their own.
+	borrowed = true
+	if k, ok := c.(inmem.Kept); ok {
+		c, borrowed = k.Content, false
+	}
+	if m, ok := c.(inmem.Content); ok {
+		switch {
+		case len(m) == 0:
+			return nil, false, 0, nil
+		case len(m) <= MaxAllocation:
+			return m, borrowed, 0, nil
+		}
+		info, err := v.blocks.Data(m)
+		if err != nil {
+			return nil, false, 0, err
+		}
+		return nil, false, v.subnode(info.Root, info.Length), nil
 	}
 	size, err := c.Size()
 	if err != nil || size == 0 {
-		return nil, 0, err
+		return nil, false, 0, err
 	}
 	r, err := c.Open()
 	if err != nil {
-		return nil, 0, err
+		return nil, false, 0, err
 	}
 	defer r.Close()
 	if size > MaxAllocation {
 		sub, err = v.spill(r, size)
-		return nil, sub, err
+		return nil, false, sub, err
 	}
 	b = make([]byte, size)
 	_, err = io.ReadFull(r, b)
-	return b, 0, err
+	return b, false, 0, err
 }
 
 // inlineFixed reports whether a property context holds a value of the type in
@@ -109,7 +134,10 @@ func Storable(t mapi.PropType, size int64) bool {
 type PropertyBuilder struct {
 	values
 	props []builtProperty
-	seen  map[uint16]bool
+	seen  map[uint16]bool // nil while the properties are few enough to search
+	first [24]builtProperty
+	// held is where the values copied for the heap are kept.
+	held []byte
 	// sizeAt is the property Finish sets to sizeBelow plus the heap's length.
 	sizeAt    int
 	sizeBelow int64
@@ -126,18 +154,47 @@ type builtProperty struct {
 // makes. next gives the identifiers of the subnodes it needs; nil counts from
 // 1 with the list and table node type.
 func NewPropertyBuilder(b *ndb.BlockBuilder, next func() ndb.NID) *PropertyBuilder {
-	return &PropertyBuilder{values: newValues(b, next), seen: map[uint16]bool{}, sizeAt: -1}
+	p := &PropertyBuilder{values: newValues(b, next), sizeAt: -1}
+	p.props = p.first[:0]
+	return p
 }
 
 // Len returns the number of properties.
 func (p *PropertyBuilder) Len() int { return len(p.props) }
 
+// has reports that a property has been set.
+func (p *PropertyBuilder) has(id uint16) bool {
+	if p.seen != nil {
+		return p.seen[id]
+	}
+	return slices.ContainsFunc(p.props, func(q builtProperty) bool { return q.id == id })
+}
+
+// hold copies a value into memory of the builder's own.
+func (p *PropertyBuilder) hold(b []byte) []byte {
+	if len(b) > cap(p.held)-len(p.held) {
+		// What was held before stays where it is.
+		p.held = make([]byte, 0, max(len(b), 512, min(2*cap(p.held), 32<<10)))
+	}
+	n := len(p.held)
+	p.held = append(p.held, b...)
+	return p.held[n:len(p.held):len(p.held)]
+}
+
 func (p *PropertyBuilder) add(prop builtProperty) error {
-	if p.seen[prop.id] {
+	if p.has(prop.id) {
 		return fmt.Errorf("%w: property %#04x twice", ndb.ErrInvalid, prop.id)
 	}
-	p.seen[prop.id] = true
 	p.props = append(p.props, prop)
+	switch {
+	case p.seen != nil:
+		p.seen[prop.id] = true
+	case len(p.props) > 48:
+		p.seen = make(map[uint16]bool, len(p.props))
+		for _, q := range p.props {
+			p.seen[q.id] = true
+		}
+	}
 	return nil
 }
 
@@ -154,10 +211,10 @@ func (p *PropertyBuilder) Set(id uint16, t mapi.PropType, value item.Content) er
 	if !Storable(t, size) {
 		return fmt.Errorf("%w: property %#04x of type %#04x and %d bytes", ndb.ErrInvalid, id, uint16(t), size)
 	}
-	if p.seen[id] {
+	if p.has(id) {
 		return fmt.Errorf("%w: property %#04x twice", ndb.ErrInvalid, id)
 	}
-	b, sub, err := p.read(value)
+	b, borrowed, sub, err := p.read(value)
 	if err != nil {
 		return err
 	}
@@ -166,6 +223,8 @@ func (p *PropertyBuilder) Set(id uint16, t mapi.PropType, value item.Content) er
 		var field [4]byte
 		copy(field[:], b)
 		prop.hnid, prop.bytes = le.Uint32(field[:]), nil
+	} else if borrowed {
+		prop.bytes = p.hold(b)
 	}
 	return p.add(prop)
 }
@@ -208,8 +267,9 @@ func (p *PropertyBuilder) Finish() (Node, error) {
 	var size int64
 	if p.sizeAt >= 0 {
 		p.sizeAt = slices.IndexFunc(p.props, func(q builtProperty) bool { return q.id == sizeID })
-		dry := ndb.NewBlockBuilder(ndb.EncryptionNone, nil, func(*ndb.NewBlock) error { return nil })
-		info, err := p.heap(dry)
+		// The size counts the heap it is in, so that is laid out once
+		// without writing it.
+		info, err := p.heap(&HeapBuilder{client: ClientPropertyContext})
 		if err != nil {
 			return Node{}, err
 		}
@@ -217,21 +277,24 @@ func (p *PropertyBuilder) Finish() (Node, error) {
 		total := min(p.sizeBelow+size, 1<<31-1)
 		p.props[p.sizeAt].hnid = uint32(total)
 	}
-	info, err := p.heap(p.blocks)
+	info, err := p.heap(NewHeapBuilder(p.blocks, ClientPropertyContext))
 	if err != nil {
 		return Node{}, err
 	}
 	return Node{Data: info.Root, Subnodes: p.subs, HeapBlocks: info.Blocks, Length: p.length + info.Length}, nil
 }
 
-func (p *PropertyBuilder) heap(b *ndb.BlockBuilder) (ndb.DataInfo, error) {
-	h := NewHeapBuilder(b, ClientPropertyContext)
+func (p *PropertyBuilder) heap(h *HeapBuilder) (ndb.DataInfo, error) {
 	t, err := NewBTHBuilder(h, 2, 6)
 	if err != nil {
 		return ndb.DataInfo{}, err
 	}
 	h.SetRoot(t.HID())
-	hnids := make([]uint32, len(p.props))
+	var few [48]uint32
+	hnids := few[:]
+	if len(p.props) > len(few) {
+		hnids = make([]uint32, len(p.props))
+	}
 	for i, q := range p.props {
 		hnids[i] = q.hnid
 		if len(q.bytes) > 0 {
@@ -293,8 +356,19 @@ type TableBuilder struct {
 	rows    int
 	last    uint32
 	pending []byte
+	row     []byte // the row being made
 	matrix  *ndb.TreeWriter
 	err     error
+}
+
+// repeats reports that a tag is there twice in a sorted list.
+func repeats(tags []mapi.Tag) bool {
+	for i := 1; i < len(tags); i++ {
+		if tags[i] == tags[i-1] {
+			return true
+		}
+	}
+	return false
 }
 
 // maxColumns is what the count in the table's description holds.
@@ -315,7 +389,7 @@ func NewTableBuilder(b *ndb.BlockBuilder, columns []mapi.Tag, opt TableOptions) 
 	slices.SortFunc(tags, func(a, b mapi.Tag) int {
 		return cmp.Compare(uint32(a.ID())<<16|uint32(a.Type()), uint32(b.ID())<<16|uint32(b.Type()))
 	})
-	if len(tags) > maxColumns || len(slices.Compact(slices.Clone(tags))) != len(tags) ||
+	if len(tags) > maxColumns || repeats(tags) ||
 		!slices.Contains(tags, rowID) || !slices.Contains(tags, version) {
 		return nil, fmt.Errorf("%w: %d columns, repeated or with another row identifier", ndb.ErrInvalid, len(tags))
 	}
@@ -398,7 +472,12 @@ func (t *TableBuilder) addRow(id uint32, cells []Cell) error {
 	} else if _, ok := t.ids[id]; ok {
 		return fmt.Errorf("%w: row %#x twice", ndb.ErrState, id)
 	}
-	row := make([]byte, t.rowSize)
+	if t.row == nil {
+		t.row = make([]byte, t.rowSize)
+		t.pending = make([]byte, 0, 4*t.rowSize)
+	}
+	row := t.row
+	clear(row)
 	bitmap := t.groups[2]
 	exists := func(c Column) { row[bitmap+c.Bit/8] |= 0x80 >> (c.Bit % 8) }
 	for _, cell := range cells {
@@ -428,7 +507,7 @@ func (t *TableBuilder) addRow(id uint32, cells []Cell) error {
 		if !Storable(c.Type, size) {
 			return fmt.Errorf("%w: column %#04x of %d bytes", ndb.ErrInvalid, c.ID, size)
 		}
-		b, sub, err := t.read(cell.Value)
+		b, _, sub, err := t.read(cell.Value)
 		if err != nil {
 			return err
 		}

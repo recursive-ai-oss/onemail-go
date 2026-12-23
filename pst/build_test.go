@@ -433,3 +433,90 @@ func FuzzBuild(f *testing.F) {
 		}
 	})
 }
+
+// The builder is done with a message's bytes when AddMessage returns, so a
+// caller may use the same buffers for the next one.
+func TestBuildKeepsNoCallerBytes(t *testing.T) {
+	opts := []pst.WriteOption{pst.WithStoreID(testSet), pst.WithTimestamp(time.Date(2002, 1, 1, 0, 0, 0, 0, time.UTC))}
+	store := func(scribble bool) []byte {
+		var out recorded
+		b, err := pst.NewBuilder(&out, opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer b.Close()
+		for i := range 20 {
+			m := sample(i, 100*i*i)
+			if _, err := b.IPMSubtree().AddMessage(m); err != nil {
+				t.Fatal(err)
+			}
+			if scribble {
+				overwrite(t, m)
+			}
+		}
+		if _, err := b.Complete(); err != nil {
+			t.Fatal(err)
+		}
+		return out.data
+	}
+	if !bytes.Equal(store(false), store(true)) {
+		t.Fatal("changing a message after it was added changed the store")
+	}
+}
+
+// overwrite fills every value a message holds in memory.
+func overwrite(t *testing.T, m *mapi.Message) {
+	objects := []*mapi.Object{&m.Object}
+	recipients, err := m.RecipientTable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range recipients {
+		objects = append(objects, &r.Object)
+	}
+	attachments, err := m.AttachmentTable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range attachments {
+		objects = append(objects, &a.Object)
+		if a.HasMessage() {
+			inner, err := a.Message()
+			if err != nil {
+				t.Fatal(err)
+			}
+			overwrite(t, inner)
+		}
+	}
+	for _, o := range objects {
+		for p := range o.Props.All() {
+			for i := range p.Count() {
+				b, err := p.BytesAt(i)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for j := range b {
+					b[j] ^= 0xa5
+				}
+			}
+		}
+	}
+}
+
+// Builders share pools of buffers, so several at once must not disturb one
+// another.
+func TestBuildConcurrently(t *testing.T) {
+	opts := []pst.WriteOption{pst.WithStoreID(testSet), pst.WithTimestamp(time.Date(2002, 1, 1, 0, 0, 0, 0, time.UTC))}
+	var want recorded
+	build(t, &want, 30, 5000, opts...)
+	for i := range 8 {
+		t.Run(fmt.Sprint(i), func(t *testing.T) {
+			t.Parallel()
+			var got recorded
+			build(t, &got, 30, 5000, opts...)
+			if !bytes.Equal(got.data, want.data) {
+				t.Error("a store built beside others differs")
+			}
+		})
+	}
+}

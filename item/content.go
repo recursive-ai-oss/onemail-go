@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"io"
 	"os"
+
+	"recursiveai.org/go/onemail/internal/inmem"
 )
 
 // Content is a run of bytes that is read when wanted: a body, an attachment,
@@ -21,12 +23,7 @@ type Content interface {
 
 // Bytes returns Content over b, which is retained and must not be modified
 // while the Content is in use.
-func Bytes(b []byte) Content { return byteContent(b) }
-
-type byteContent []byte
-
-func (b byteContent) Open() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(b)), nil }
-func (b byteContent) Size() (int64, error)         { return int64(len(b)), nil }
+func Bytes(b []byte) Content { return inmem.Content(b) }
 
 // File returns Content read from the named file each time it is opened. The
 // file is not touched until then, so a missing file is reported by Open or
@@ -63,7 +60,7 @@ type Body struct {
 // Text reads the body and decodes it. Line endings are left as stored. The
 // whole body is held in memory; use Content to stream a large one.
 func (b *Body) Text() (string, error) {
-	data, ok := b.Content.(byteContent)
+	data, ok := b.Content.(inmem.Content)
 	if !ok {
 		var err error
 		if data, err = readContent(b.Content); err != nil {

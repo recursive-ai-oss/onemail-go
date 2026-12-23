@@ -115,6 +115,7 @@ type Builder struct {
 	next [32]uint32 // the next node index by type
 	sub  uint32     // the highest value subnode index used
 
+	rec      []byte // the row being made
 	spool    ndb.Spool
 	spoolEnd int64
 
@@ -377,7 +378,7 @@ func (f *FolderWriter) addMessage(m *mapi.Message, rows *rowStore, kind ndb.NIDT
 		}
 		if kind == ndb.NIDTypeNormalMessage {
 			flags, ok := out.fields.get(pidMessageFlags)
-			v, _, err := flags.short()
+			v, _, err := flags.view()
 			if err != nil {
 				return err
 			}
@@ -508,11 +509,7 @@ func (b *Builder) complete(ctx context.Context) error {
 		f := newFields()
 		f.set(textField(pidMessageClass, ""))
 		f.set(int32Field(0x6605, int32(ndb.NIDRootFolder)))
-		row, err := cells(t.Columns(), f)
-		if err != nil {
-			return err
-		}
-		return t.AddRow(1, row)
+		return putRow(t, 1, f)
 	})
 	if err != nil {
 		return err
@@ -574,11 +571,7 @@ func (b *Builder) writeFolder(f *FolderWriter) error {
 		children := slices.Clone(f.children)
 		slices.SortFunc(children, func(x, y *FolderWriter) int { return compareNID(x.nid, y.nid) })
 		for _, c := range children {
-			row, err := cells(t.Columns(), c.folderFields())
-			if err != nil {
-				return err
-			}
-			if err := t.AddRow(uint32(c.nid), row); err != nil {
+			if err := putRow(t, uint32(c.nid), c.folderFields()); err != nil {
 				return err
 			}
 		}

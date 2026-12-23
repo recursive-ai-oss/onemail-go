@@ -3,6 +3,7 @@ package ltp_test
 import (
 	"bytes"
 	"encoding/binary"
+	"io"
 	"testing"
 
 	"recursiveai.org/go/onemail/item"
@@ -165,5 +166,53 @@ func TestTableUnordered(t *testing.T) {
 	}
 	if d := append(heap.Defects(), file.Defects()...); len(d) > 0 {
 		t.Fatal(d)
+	}
+}
+
+// Set takes its own copy of a value, so the caller may use the buffer again
+// before Finish.
+func TestPropertyValueCopied(t *testing.T) {
+	buf := make([]byte, 1000)
+	file, n := written(t, func(b *ndb.BlockBuilder) (ndb.BID, []ndb.Subnode) {
+		p := ltp.NewPropertyBuilder(b, nil)
+		// Past the number searched one by one, and more than one holding buffer.
+		for i := range 100 {
+			for j := range buf {
+				buf[j] = byte(i)
+			}
+			if err := p.Set(uint16(0x6000+i), mapi.TypeBinary, item.Bytes(buf)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := p.Set(0x6000, mapi.TypeBinary, nil); err == nil {
+			t.Fatal("a property was set twice")
+		}
+		node, err := p.Finish()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return node.Data, node.Subnodes
+	})
+	heap, err := ltp.OpenHeap(file, n.Data, n.Sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc, err := heap.PropertyContext()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 100 {
+		prop, ok, err := pc.Property(uint16(0x6000 + i))
+		if !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+		r, err := prop.Value.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(r)
+		if err != nil || !bytes.Equal(got, bytes.Repeat([]byte{byte(i)}, len(buf))) {
+			t.Fatalf("property %d: %v, %d bytes", i, err, len(got))
+		}
 	}
 }

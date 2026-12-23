@@ -116,7 +116,11 @@ func (b *BlockBuilder) Block(data []byte) (BID, error) {
 }
 
 // Tree starts a data tree whose data blocks the caller sizes.
-func (b *BlockBuilder) Tree() *TreeWriter { return &TreeWriter{b: b} }
+func (b *BlockBuilder) Tree() *TreeWriter {
+	t := &TreeWriter{b: b}
+	t.ids, t.sizes = t.few.ids[:0], t.few.sizes[:0]
+	return t
+}
 
 // Data writes a run of bytes as a data tree, cut into full blocks.
 func (b *BlockBuilder) Data(data []byte) (DataInfo, error) {
@@ -166,6 +170,12 @@ type TreeWriter struct {
 	total int64
 	open  int
 	done  bool
+
+	// few holds the lists of a short tree.
+	few struct {
+		ids   [2]BID
+		sizes [2]uint16
+	}
 }
 
 // Add writes the next data block.

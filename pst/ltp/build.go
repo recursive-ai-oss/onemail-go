@@ -36,6 +36,13 @@ type HeapBuilder struct {
 	// fill is the fill level of every finished block.
 	fill []uint8
 	done bool
+	// A heap with no tree is only laid out, for the length it would have.
+	length int64
+
+	few struct {
+		waiting [2]*openBlock
+		fill    [8]uint8
+	}
 }
 
 type openBlock struct {
@@ -44,6 +51,7 @@ type openBlock struct {
 	slot   int // place in the data tree
 	index  int
 	pinned bool
+	first  [32]uint16
 }
 
 // NewHeapBuilder returns a builder of a heap with the client signature, its
@@ -124,6 +132,10 @@ func (h *HeapBuilder) open() error {
 	}
 	i := h.blocks
 	b := &openBlock{data: blockBuffers.Get().(*[heapBlockData]byte)[:blockHeader(i)], index: i}
+	b.ends = b.first[:0]
+	if h.fill == nil {
+		h.fill, h.waiting = h.few.fill[:0], h.few.waiting[:0]
+	}
 	if i == 0 || isBitmap(i) {
 		b.pinned = true
 	}
@@ -164,11 +176,21 @@ func (h *HeapBuilder) seal(more bool) error {
 		clear(b.data[n:])
 	}
 	var err error
-	if b.pinned {
-		if b.slot, err = h.tree.Reserve(); err == nil {
+	if h.tree == nil {
+		h.length += int64(len(b.data))
+	}
+	switch {
+	case b.pinned:
+		// It may still be written to, also when only laid out.
+		if h.tree != nil {
+			b.slot, err = h.tree.Reserve()
+		}
+		if err == nil {
 			h.waiting = append(h.waiting, b)
 		}
-	} else {
+	case h.tree == nil:
+		release(b)
+	default:
 		err = h.tree.Add(b.data)
 		release(b)
 	}
@@ -190,6 +212,12 @@ func (h *HeapBuilder) Finish() (ndb.DataInfo, error) {
 		return ndb.DataInfo{}, err
 	}
 	h.done = true
+	if h.tree == nil {
+		for _, b := range h.waiting {
+			release(b)
+		}
+		return ndb.DataInfo{Length: h.length}, nil
+	}
 	for _, b := range h.waiting {
 		switch {
 		case b.index == 0:
@@ -236,6 +264,11 @@ type BTHBuilder struct {
 	header             []byte
 	levels             [][]byte
 	last               []byte
+
+	few struct {
+		levels [3][]byte
+		last   [16]byte
+	}
 }
 
 // NewBTHBuilder starts a tree with keys of 2, 4, 8 or 16 bytes and values of 1
@@ -253,7 +286,9 @@ func NewBTHBuilder(h *HeapBuilder, keySize, valueSize int) (*BTHBuilder, error) 
 	if err != nil {
 		return nil, err
 	}
-	return &BTHBuilder{h: h, keySize: keySize, valueSize: valueSize, id: id, header: header}, nil
+	t := &BTHBuilder{h: h, keySize: keySize, valueSize: valueSize, id: id, header: header}
+	t.levels, t.last = t.few.levels[:0], nil
+	return t, nil
 }
 
 // HID returns the address of the tree's header.
@@ -268,13 +303,16 @@ func (t *BTHBuilder) Add(key, value []byte) error {
 	if t.last != nil && compareKeys(key, t.last) <= 0 {
 		return fmt.Errorf("%w: keys out of order or repeated", ndb.ErrState)
 	}
+	if t.last == nil {
+		t.last = t.few.last[:0]
+	}
 	t.last = append(t.last[:0], key...)
 	return t.add(0, key, value)
 }
 
 func (t *BTHBuilder) add(level int, key, value []byte) error {
 	if level == len(t.levels) {
-		t.levels = append(t.levels, nil)
+		t.levels = append(t.levels, make([]byte, 0, 32*(len(key)+len(value))))
 	}
 	size := len(key) + len(value)
 	if len(t.levels[level]) == MaxAllocation/size*size {

@@ -3,7 +3,6 @@ package pst
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +11,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"recursiveai.org/go/onemail/internal/inmem"
 	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/mapi"
 	"recursiveai.org/go/onemail/pst/ltp"
@@ -96,9 +96,18 @@ func timeField(id uint16, v time.Time) field {
 func textField(id uint16, s string) field { return bytesField(id, mapi.TypeUnicode, utf16le(s)) }
 
 func utf16le(s string) []byte {
-	var b []byte
-	for _, u := range utf16.Encode([]rune(s)) {
-		b = binary.LittleEndian.AppendUint16(b, u)
+	if s == "" {
+		return nil
+	}
+	// No code unit takes less than a byte of s, and most take just one.
+	b := make([]byte, 0, 2*len(s))
+	for _, r := range s {
+		if r < 0x10000 {
+			b = append(b, byte(r), byte(r>>8))
+			continue
+		}
+		hi, lo := utf16.EncodeRune(r)
+		b = append(b, byte(hi), byte(hi>>8), byte(lo), byte(lo>>8))
 	}
 	return b
 }
@@ -107,13 +116,29 @@ func utf16le(s string) []byte {
 // identifier.
 type fields struct {
 	list []field
-	at   map[uint16]int
+	at   map[uint16]int // nil while the list is short enough to search
 }
 
-func newFields() *fields { return &fields{at: map[uint16]int{}} }
+// searched is the most properties looked through one by one.
+const searched = 48
+
+func newFields() *fields { return &fields{} }
+
+func (f *fields) index(id uint16) (int, bool) {
+	if f.at != nil {
+		i, ok := f.at[id]
+		return i, ok
+	}
+	for i := range f.list {
+		if f.list[i].id == id {
+			return i, true
+		}
+	}
+	return 0, false
+}
 
 func (f *fields) get(id uint16) (field, bool) {
-	i, ok := f.at[id]
+	i, ok := f.index(id)
 	if !ok {
 		return field{}, false
 	}
@@ -121,18 +146,55 @@ func (f *fields) get(id uint16) (field, bool) {
 }
 
 func (f *fields) set(v field) {
-	if i, ok := f.at[v.id]; ok {
+	if i, ok := f.index(v.id); ok {
 		f.list[i] = v
 		return
 	}
-	f.at[v.id] = len(f.list)
 	f.list = append(f.list, v)
+	switch {
+	case f.at != nil:
+		f.at[v.id] = len(f.list) - 1
+	case len(f.list) > searched:
+		f.reindex()
+	}
+}
+
+// reindex builds the index of a long list.
+func (f *fields) reindex() {
+	f.at = make(map[uint16]int, len(f.list))
+	for i, v := range f.list {
+		f.at[v.id] = i
+	}
+}
+
+// kept is the value for a property context that is finished before the call
+// writing the item returns, so that a long one need not be copied.
+func (f field) kept() item.Content {
+	if m, ok := f.value.(inmem.Content); ok && len(m) >= 256 && len(m) <= ltp.MaxAllocation {
+		return inmem.Kept{Content: m}
+	}
+	return f.value
+}
+
+// view is short without the copy, for bytes that are read and dropped before
+// the call that asked for them returns: they may be the caller's own.
+func (f field) view() ([]byte, bool, error) {
+	if m, ok := f.value.(inmem.Content); ok {
+		if len(m) > maxRowValue {
+			return nil, false, nil
+		}
+		return m, true, nil
+	}
+	return f.short()
 }
 
 // short returns the value of a property of at most maxRowValue bytes.
 func (f field) short() ([]byte, bool, error) {
 	if f.value == nil {
 		return nil, true, nil
+	}
+	if m, ok := f.value.(inmem.Content); ok && len(m) <= maxRowValue {
+		return append(make([]byte, 0, len(m)), m...), true, nil
 	}
 	n, err := f.value.Size()
 	if err != nil || n > maxRowValue {
@@ -209,7 +271,8 @@ func (s *subnodes) next() ndb.NID {
 // Names are given identifiers, and what cannot be stored is reported and left
 // out.
 func (w *itemWriter) convert(o *mapi.Object, skipData bool) (*fields, error) {
-	out := newFields()
+	// Room for the properties that may be added.
+	out := &fields{list: make([]field, 0, min(o.Props.Len(), 1<<10)+10)}
 	for p := range o.Props.All() {
 		var id uint16
 		switch {
@@ -302,7 +365,7 @@ func (w *itemWriter) unicodeFields(o *mapi.Object, f *fields, columns []mapi.Tag
 		if v.t != mapi.TypeString8 || !hasColumn(columns, mapi.MakeTag(mapi.ID(v.id), mapi.TypeUnicode)) {
 			continue
 		}
-		b, ok, err := v.short()
+		b, ok, err := v.view()
 		if err != nil {
 			return err
 		}
@@ -399,7 +462,7 @@ func (w *itemWriter) message(m *mapi.Message, nid ndb.NID, depth int) (written, 
 		if v.id == pidMessageSize {
 			continue
 		}
-		if err := pc.Set(v.id, v.t, v.value); err != nil {
+		if err := pc.Set(v.id, v.t, v.kept()); err != nil {
 			return out, err
 		}
 	}
@@ -417,11 +480,11 @@ func (w *itemWriter) message(m *mapi.Message, nid ndb.NID, depth int) (written, 
 	if hadSize || w.required {
 		size := int32Field(pidMessageSize, int32(min(out.size, 1<<31-1)))
 		if hadSize {
-			have, _, err := carried.short()
+			have, _, err := carried.view()
 			if err != nil {
 				return out, err
 			}
-			want, _, _ := size.short()
+			want, _, _ := size.view()
 			if carried.t != mapi.TypeInt32 || !bytes.Equal(have, want) {
 				w.report(DefectPropertyAdjusted)
 			}
@@ -444,7 +507,7 @@ func (w *itemWriter) requiredFields(f *fields, m *mapi.Message, nid ndb.NID, dis
 		flags = flagHasAttachment
 	}
 	if have, ok := f.get(pidMessageFlags); ok && have.t == mapi.TypeInt32 {
-		b, _, err := have.short()
+		b, _, err := have.view()
 		if err != nil {
 			return err
 		}
@@ -488,7 +551,8 @@ func (w *itemWriter) requiredFields(f *fields, m *mapi.Message, nid ndb.NID, dis
 	return nil
 }
 
-// cells returns the cells a row of a table takes from an object's properties.
+// cells returns the cells a row of a table takes from an object's properties,
+// as copies that may be kept.
 func cells(columns []ltp.Column, f *fields) ([]ltp.Cell, error) {
 	var out []ltp.Cell
 	for i, c := range columns {
@@ -507,16 +571,40 @@ func cells(columns []ltp.Column, f *fields) ([]ltp.Cell, error) {
 	return out, nil
 }
 
+// putRow adds the row of an object's properties to a table. The table takes
+// what it keeps of a value before AddRow returns, so bytes already in memory
+// are handed to it as they are.
+func putRow(t *ltp.TableBuilder, id uint32, f *fields) error {
+	columns := t.Columns()
+	out := make([]ltp.Cell, 0, len(columns))
+	for i, c := range columns {
+		v, ok := f.get(c.ID)
+		if !ok || v.t != c.Type {
+			continue
+		}
+		if m, ok := v.value.(inmem.Content); ok {
+			if len(m) <= maxRowValue {
+				out = append(out, ltp.Cell{Column: i, Value: v.value})
+			}
+			continue
+		}
+		b, ok, err := v.short()
+		if err != nil {
+			return err
+		}
+		if ok {
+			out = append(out, ltp.Cell{Column: i, Value: item.Bytes(b)})
+		}
+	}
+	return t.AddRow(id, out)
+}
+
 // recipients writes the recipient table, and returns the display lists by
 // recipient type.
 func (w *itemWriter) recipients(list []*mapi.Recipient) (ndb.Subnode, int64, [4]string, error) {
 	var display [4]string
 	var names [4][]string
 	columns := slices.Clone(recipientColumns)
-	have := map[mapi.Tag]bool{}
-	for _, t := range columns {
-		have[t] = true
-	}
 	rows := make([]*fields, len(list))
 	for i, r := range list {
 		f, err := w.convert(&r.Object, false)
@@ -532,19 +620,18 @@ func (w *itemWriter) recipients(list []*mapi.Recipient) (ndb.Subnode, int64, [4]
 		kept := f.list[:0]
 		for _, v := range f.list {
 			t := mapi.MakeTag(mapi.ID(v.id), v.t)
-			if !have[t] {
+			if !slices.Contains(columns, t) {
 				if len(columns) >= 253 {
 					w.report(DefectTooManyChildren)
 					continue
 				}
-				have[t] = true
 				columns = append(columns, t)
 			}
 			kept = append(kept, v)
 		}
-		rows[i] = &fields{list: kept, at: map[uint16]int{}}
-		for j, v := range kept {
-			rows[i].at[v.id] = j
+		rows[i] = &fields{list: kept}
+		if len(kept) > searched {
+			rows[i].reindex()
 		}
 		if kind := int(r.Type()); kind > 0 && kind < 4 {
 			names[kind] = append(names[kind], r.DisplayName())
@@ -558,9 +645,10 @@ func (w *itemWriter) recipients(list []*mapi.Recipient) (ndb.Subnode, int64, [4]
 	if err != nil {
 		return ndb.Subnode{}, 0, display, err
 	}
+	var row []ltp.Cell
 	for i, f := range rows {
 		// A recipient's values are whole, however long.
-		var row []ltp.Cell
+		row = row[:0]
 		for j, c := range t.Columns() {
 			if v, ok := f.get(c.ID); ok && v.t == c.Type {
 				row = append(row, ltp.Cell{Column: j, Value: v.value})
@@ -602,11 +690,7 @@ func (w *itemWriter) attachments(list []*mapi.Attachment, depth int) ([]ndb.Subn
 				return nil, 0, err
 			}
 		}
-		row, err := cells(table.Columns(), out.fields)
-		if err != nil {
-			return nil, 0, err
-		}
-		if err := table.AddRow(uint32(nid), row); err != nil {
+		if err := putRow(table, uint32(nid), out.fields); err != nil {
 			return nil, 0, err
 		}
 	}
@@ -674,7 +758,7 @@ func (w *itemWriter) attachment(a *mapi.Attachment, depth int) (written, error) 
 
 	pc := ltp.NewPropertyBuilder(w.blocks, node.next)
 	for _, v := range f.list {
-		if err := pc.Set(v.id, v.t, v.value); err != nil {
+		if err := pc.Set(v.id, v.t, v.kept()); err != nil {
 			return out, err
 		}
 	}
