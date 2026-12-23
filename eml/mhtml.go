@@ -122,9 +122,16 @@ func FindMHTML(e *Entity) (*MHTML, bool) {
 		parent *node
 	}
 	stack := []*node{{e: e, scope: scopeOf(mhtmlScope{}, nil, e)}}
+	// A built tree may hold an entity in many places; where it holds no
+	// multipart/related once, it holds none the next time.
+	seen := map[*Entity]bool{}
 	for len(stack) > 0 {
 		n := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
+		if seen[n.e] {
+			continue
+		}
+		seen[n.e] = true
 		if t := n.e.mediaType(); t == "multipart/related" && n.e.kind == KindMultipart {
 			var around []*Entity
 			for p := n.parent; p != nil; p = p.parent {

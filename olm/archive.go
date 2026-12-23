@@ -45,6 +45,8 @@ type Archive struct {
 
 	// checked remembers the attachment entries recovery has read through.
 	checked sync.Map
+	// short holds the names of the entries found to be cut or damaged.
+	short sync.Map
 
 	indexOnce sync.Once
 	indexErr  error

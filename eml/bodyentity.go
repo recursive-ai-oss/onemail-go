@@ -4,4 +4,9 @@ package eml
 // "text/plain" or "text/html", chosen as [Message.TextBody] and
 // [Message.HTMLBody] choose it, or nil when there is none. It gives what the
 // shared view does not, such as the part's Content-Type parameters.
-func (m *Message) BodyEntity(mediaType string) *Entity { return m.bodyEntity(mediaType) }
+// It is nil too for a tree that shares entities without bound, for which
+// [Message.TextBody] returns the error.
+func (m *Message) BodyEntity(mediaType string) *Entity {
+	e, _ := m.bodyEntity(mediaType)
+	return e
+}

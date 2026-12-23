@@ -23,9 +23,9 @@ import (
 // format cannot carry, or carries in another form.
 const CodeWriterLimit item.Code = "tnef-writer-limit"
 
-// maxMessages bounds the messages of one stream: several attached at each
-// level would otherwise grow with the power of the depth.
-const maxMessages = 10_000
+// CodeAttachmentIncomplete is reported by [Write] for an attachment whose data
+// is only partly there (see [item.Incomplete]): what is left of it is written.
+const CodeAttachmentIncomplete item.Code = "attachment-incomplete"
 
 // Write writes m as a TNEF stream and returns what the format could not carry.
 //
@@ -35,9 +35,11 @@ const maxMessages = 10_000
 // subject, dates, priority and so on) are written as well, text ones only when
 // the code page can hold them. The code page is that of the message, or 1252
 // when it names a Unicode form. Attachment data is streamed. Of the options
-// Write takes [WithLimits] (MaxDepth), [WithLegacyKey] and
-// [WithoutRecipients]. An attached message beyond the depth limit, past the
-// first 100,000, or attached to itself is left out and reported. An error means that w or some content failed, and what
+// Write takes [WithLimits] (MaxDepth,
+// MaxMessages and MaxRepeatedBytes), [WithLegacyKey] and
+// [WithoutRecipients]. An attached message beyond the depth limit, past
+// Limits.MaxMessages or Limits.MaxRepeatedBytes, or attached to itself is left
+// out and reported. An error means that w or some content failed, and what
 // reached w is then incomplete.
 func Write(w io.Writer, m *mapi.Message, opts ...Option) (item.LossReport, error) {
 	cfg := newConfig(opts)
@@ -248,8 +250,12 @@ func (e *encoder) encode(m *mapi.Message) (*blob, error) {
 				continue
 			}
 			path := join(n.path, "attachment "+strconv.Itoa(k))
-			if n.depth >= e.cfg.limits.MaxDepth || len(nodes) >= maxMessages {
+			if n.depth >= e.cfg.limits.MaxDepth {
 				e.lose(path, mapi.PidTagAttachDataObject, item.LossDropped, "embedded message left out: nested too deep")
+				continue
+			}
+			if len(nodes) >= e.cfg.limits.MaxMessages {
+				e.lose(path, mapi.PidTagAttachDataObject, item.LossDropped, "embedded message left out: the stream holds too many messages")
 				continue
 			}
 			child, err := a.Message()
@@ -493,6 +499,10 @@ func (e *encoder) attachment(s *blob, a *mapi.Attachment, child *blob, page stre
 	// OLE objects in the property list (MS-OXTNEF section 2.2.3.8).
 	skip := map[mapi.ID]bool{}
 	p, ok := o.Props.Get(mapi.PidTagAttachDataBinary)
+	if ok && p.Type() == mapi.TypeBinary && p.Count() > 0 && item.Incomplete(p.Value(0)) {
+		e.losses = append(e.losses, item.Loss{Family: item.FamilyMAPI, Name: lossName(mapi.PidTagAttachDataBinary), Path: lossPath(path),
+			Kind: item.LossApproximated, Code: CodeAttachmentIncomplete, Reason: "part of the data is not there"})
+	}
 	if ok && p.Type() == mapi.TypeBinary && child == nil &&
 		method != mapi.AttachEmbeddedMessage && method != mapi.AttachOLE {
 		var data blob

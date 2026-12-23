@@ -3,9 +3,11 @@ package convert
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -247,6 +249,14 @@ func (c *config) propertyEntry(s *srcItem, e *StoreEntry, to item.Format) error 
 	m := s.mapi
 	switch {
 	case m != nil:
+		// The MSG and TNEF writers say this themselves.
+		if to != item.FormatMSG && to != item.FormatTNEF {
+			losses, err := c.incomplete(m)
+			if err != nil {
+				return err
+			}
+			e.Losses = append(e.Losses, losses...)
+		}
 	case s.mime != nil:
 		var err error
 		if m, e.Losses, err = FromMIME(s.mime, c.options()...); err != nil {
@@ -550,8 +560,21 @@ func (c *config) viewAt(it item.Item, depth int, left *int) (*eml.Message, item.
 		// hold one.
 		_, err = io.Copy(digest, r)
 		r.Close()
-		if err != nil {
+		// A content says it is incomplete when the failure is damage to it,
+		// and not the source that cannot be read.
+		var limit *item.LimitError
+		switch cut := item.Incomplete(at.Content); {
+		case err != nil && (!cut || errors.As(err, &limit)):
 			return nil, nil, err
+		case err != nil:
+			lose(a.FileName, CodeAttachmentWithoutData, "the attachment's data cannot be read")
+			continue
+		case cut && c.wholeAttachments:
+			lose(a.FileName, CodeAttachmentIncomplete, "part of the data is not there")
+			continue
+		case cut:
+			losses = append(losses, item.Loss{Family: item.FamilyMIME, Name: a.FileName, Kind: item.LossApproximated,
+				Code: CodeAttachmentIncomplete, Reason: "part of the data is not there"})
 		}
 		io.WriteString(digest, at.FileName+"\x00"+at.ContentType+"\x00"+at.ContentID+"\x00")
 		d.Attachments = append(d.Attachments, at)
@@ -621,4 +644,42 @@ func sourceOf(it item.Item) (*srcItem, error) {
 	}
 	s.keywords = slices.Clip(s.keywords)
 	return s, nil
+}
+
+// incomplete lists the attachments of an Outlook item, and of the messages
+// attached to it, whose data is only partly there.
+func (c *config) incomplete(m *mapi.Message) (item.LossReport, error) {
+	type at struct {
+		m    *mapi.Message
+		path string
+	}
+	var r item.LossReport
+	seen := map[*mapi.Message]bool{m: true}
+	for stack := []at{{m: m}}; len(stack) > 0; {
+		next := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		list, err := next.m.AttachmentTable()
+		if err != nil {
+			return nil, err
+		}
+		for i, a := range list {
+			path := next.path + "attachment[" + strconv.Itoa(i) + "]"
+			if d := a.Data(); d != nil && item.Incomplete(d) {
+				r = append(r, item.Loss{Family: item.FamilyMAPI, Name: "PidTagAttachDataBinary", Path: path,
+					Kind: item.LossApproximated, Code: CodeAttachmentIncomplete, Reason: "part of the data is not there"})
+			}
+			if !a.HasMessage() || len(seen) >= c.limits.MaxMessages {
+				continue
+			}
+			inner, err := a.Message()
+			if err != nil {
+				return nil, err
+			}
+			if inner != nil && !seen[inner] {
+				seen[inner] = true
+				stack = append(stack, at{inner, path + "/message/"})
+			}
+		}
+	}
+	return r, nil
 }

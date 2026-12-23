@@ -12,6 +12,11 @@
 // nesting, part count and header size. Blanks after a boundary are padding, up
 // to 998 of them; a line with more is body text.
 //
+// A tree built in memory may hold one entity in many places. One that expands
+// to more than 10,000 entities, and to more than 16 times the places something
+// was added, is refused with a [*item.LimitError] by writing it and by
+// [Message.TextBody], [Message.HTMLBody] and [Message.Attachments].
+//
 // A *Message is an [item.Item].
 //
 // Delivery status, disposition and feedback reports are read with [FindReport]

@@ -134,7 +134,10 @@ const (
 	CodeUnsupportedCodePage item.Code = "unsupported-code-page"
 
 	// CodeDuplicateProperty: a property is there twice; the later is written.
-	CodeDuplicateProperty item.Code = "duplicate-property"
+	// CodeAttachmentIncomplete: part of an attachment's data was lost to
+	// damage (see [item.Incomplete]). What is left of it is written.
+	CodeAttachmentIncomplete item.Code = "attachment-incomplete"
+	CodeDuplicateProperty    item.Code = "duplicate-property"
 	// CodeEmptyStringDropped: an empty string is left out.
 	CodeEmptyStringDropped item.Code = "empty-string-dropped"
 	// CodeStringConverted: a string is written in the other string type.
@@ -169,7 +172,7 @@ func loss(code item.Code, location, property string) item.Loss {
 	case CodePropertyAdjusted, CodeStringConverted, CodeEmptyStringDropped:
 		kind = item.LossInternal
 	case CodeDuplicateProperty, CodeStringNotRepresentable, CodeUnsupportedCodePage,
-		CodeFixedValueResized, CodeOddStringLength:
+		CodeFixedValueResized, CodeOddStringLength, CodeAttachmentIncomplete:
 		kind = item.LossApproximated
 	}
 	reason := string(code)

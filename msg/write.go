@@ -338,6 +338,9 @@ func (p *planner) message(at pending) (inner []pending, err error) {
 		if err := p.write(t, &a.Object, attachmentKind, i, make([]byte, objectHeader), holds, where); err != nil {
 			return nil, err
 		}
+		if d := a.Data(); d != nil && item.Incomplete(d) {
+			p.find(CodeAttachmentIncomplete, where, "PidTagAttachDataBinary")
+		}
 		switch {
 		// A message attached to itself would go down for ever.
 		case embedded != nil && (at.depth >= p.limits.MaxDepth || p.embedded >= maxEmbedded || within(&at, embedded)):

@@ -75,7 +75,10 @@ type composer struct {
 	now     time.Time
 	carried int64 // of Limits.MaxCarriedBytes
 	rebuilt int   // messages rebuilt from the shared view
-	losses  losslog.Log
+	// tooBig holds the attached Outlook messages that did not fit in what was
+	// left to carry: one attached many times is converted once.
+	tooBig map[*mapi.Message]bool
+	losses losslog.Log
 }
 
 func (c *composer) defect(code item.Code) {
@@ -605,17 +608,12 @@ func (c *composer) carry(a item.Attachment, inline bool, depth int) (*eml.Entity
 			c.defect(DefectAttachmentSkipped)
 			return nil, nil
 		}
-		// It is read now, so that one that cannot be read whole is left out
-		// here rather than failing, or being cut, when the message is written.
-		data, ok := c.take(a.Content)
-		if !ok {
+		// It is read through now, so that one that cannot be read whole is
+		// left out here rather than failing, or being cut, when the message is
+		// written. It is not held: the message reads it again.
+		if !c.verify(a.Content, size) {
 			return nil, nil
 		}
-		if int64(len(data)) < size {
-			c.defect(DefectAttachmentSkipped)
-			return nil, nil
-		}
-		a.Content = item.Bytes(data)
 		return leafPart(a, inline, c.utf8)
 	case a.Embedded != nil && depth < maxRebuilt:
 		it, eerr := a.Embedded()
@@ -657,6 +655,24 @@ func (c *composer) take(content item.Content) ([]byte, bool) {
 	}
 	c.defect(DefectAttachmentSkipped)
 	return nil, false
+}
+
+// verify reads through content that still fits in what may be carried, and
+// reports whether all size bytes of it are there.
+func (c *composer) verify(content item.Content, size int64) bool {
+	left := c.limits.MaxCarriedBytes - c.carried
+	r, err := content.Open()
+	if err == nil {
+		defer r.Close()
+		var n int64
+		n, err = io.Copy(io.Discard, io.LimitReader(r, min(left, 1<<62)+1))
+		if err == nil && n >= size && n <= left {
+			c.carried += n
+			return true
+		}
+	}
+	c.defect(DefectAttachmentSkipped)
+	return false
 }
 
 // leafPart takes the part a draft makes for an attachment, so that names and
@@ -772,7 +788,7 @@ func (c *composer) exported(it item.Item) (*eml.Message, item.LossReport, error)
 		}
 		out, losses, err := convert.ToMIME(m, convert.WithoutIncompleteAttachments())
 		for _, l := range losses {
-			if l.Code == convert.CodeAttachmentWithoutData {
+			if l.Code == convert.CodeAttachmentWithoutData || l.Code == convert.CodeAttachmentIncomplete {
 				c.defect(DefectAttachmentSkipped)
 			}
 		}
@@ -812,6 +828,11 @@ func holdsAtMost(m *mapi.Message, most int) (bool, error) {
 // when it does not fit in what may be carried. A MIME message is copied byte
 // for byte, and the original's tree is not touched.
 func (c *composer) standalone(it item.Item, depth int) (*eml.Message, error) {
+	outlook, _ := mapi.Of(it)
+	if c.tooBig[outlook] {
+		c.defect(DefectAttachmentSkipped)
+		return nil, nil
+	}
 	m, ok := it.(*eml.Message)
 	if !ok {
 		exported, losses, err := c.exported(it)
@@ -842,6 +863,13 @@ func (c *composer) standalone(it item.Item, depth int) (*eml.Message, error) {
 	out := &cappedBuffer{most: c.limits.MaxCarriedBytes - c.carried}
 	if _, err := m.WriteTo(out); err != nil {
 		if errors.Is(err, errFull) {
+			// The room left only shrinks.
+			if outlook != nil {
+				if c.tooBig == nil {
+					c.tooBig = map[*mapi.Message]bool{}
+				}
+				c.tooBig[outlook] = true
+			}
 			c.defect(DefectAttachmentSkipped)
 			return nil, nil
 		}

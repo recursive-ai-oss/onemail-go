@@ -436,6 +436,9 @@ func (vc *vcardWriter) attachments(m *mapi.Message, photo *mapi.Attachment) erro
 				if data, err = readAll(p.Value(0)); err != nil {
 					return err
 				}
+				if item.Incomplete(p.Value(0)) {
+					vc.r.property(mapi.PidTagAttachDataBinary, "attachment["+strconv.Itoa(i)+"]", item.LossApproximated, CodeAttachmentIncomplete, "part of the data is not there")
+				}
 			}
 			switch kind := pictureType(data); {
 			case vc.c.noPhoto:

@@ -24,6 +24,11 @@ func (s streamContent) Open() (io.ReadCloser, error) {
 
 func (s streamContent) Size() (int64, error) { return s.entry.Size, nil }
 
+// Incomplete reports a stream that damage cut short.
+func (s streamContent) Incomplete() bool {
+	return s.entry.Damaged && s.entry.Size < s.entry.DeclaredSize
+}
+
 // elementContent is one string of a multi-valued property: a stream without the
 // terminator that ends it.
 type elementContent struct {

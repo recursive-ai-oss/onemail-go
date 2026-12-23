@@ -50,7 +50,13 @@ func TNEFParts(m *eml.Message, opts ...Option) ([]TNEFPart, error) {
 	var out []TNEFPart
 	// The header of the message each entity belongs to.
 	headers := map[*eml.Entity]*eml.Header{}
+	n := 0
 	for e := range m.Root.All() {
+		if n++; n == manyEntities {
+			if err := sharedWithoutBound(m); err != nil {
+				return nil, err
+			}
+		}
 		h := headers[e]
 		if h == nil {
 			h = &m.Root.Header

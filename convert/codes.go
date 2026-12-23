@@ -37,8 +37,13 @@ const (
 	CodeAttachmentByReference item.Code = "attachment-by-reference"
 	// CodeAttachmentNotCarried: an attachment the target does not hold.
 	CodeAttachmentNotCarried item.Code = "attachment-not-carried"
-	// CodeAttachmentWithoutData: an attachment with no content.
+	// CodeAttachmentWithoutData: an attachment with no content, or with content
+	// that cannot be read.
 	CodeAttachmentWithoutData item.Code = "attachment-without-data"
+	// CodeAttachmentIncomplete: part of an attachment's data was lost to damage
+	// (see [item.Incomplete]). What is left of it is carried, or with
+	// [WithoutIncompleteAttachments] nothing.
+	CodeAttachmentIncomplete item.Code = "attachment-incomplete"
 	// CodeAttendeeRoleNotCarried: a role with no recipient type.
 	CodeAttendeeRoleNotCarried item.Code = "attendee-role-not-carried"
 	// CodeAttendeeStatus: the status, type and response of the attendees of a record.

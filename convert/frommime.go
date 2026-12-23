@@ -130,8 +130,29 @@ func body(parts []part, kind string, taken []bool) int {
 	return found
 }
 
+// manyEntities is how far a walk goes before it asks whether the tree has an
+// end: only one built in memory can share its entities without bound.
+const manyEntities = 10_000
+
+// sharedWithoutBound returns the error [eml.Message.Attachments] gives for a
+// tree that shares entities without bound, having looked first at whether the
+// tree is long enough to be one.
+func sharedWithoutBound(m *eml.Message) error {
+	n := 0
+	for range m.Root.All() {
+		if n++; n == manyEntities {
+			_, err := m.Attachments()
+			return err
+		}
+	}
+	return nil
+}
+
 // message converts one message at a depth of embedding.
 func (im *importer) message(m *eml.Message, path string, depth int) (*mapi.Message, error) {
+	if err := sharedWithoutBound(m); err != nil {
+		return nil, err
+	}
 	im.messages++
 	out := mapi.NewMessage()
 	root := m.Root
@@ -278,6 +299,17 @@ func readAll(c item.Content) ([]byte, error) {
 	}
 	defer r.Close()
 	return io.ReadAll(r)
+}
+
+// contentAway reports a part whose content Apple Mail keeps in a separate
+// file, leaving the part empty with the length, as in a partly downloaded
+// message.
+func contentAway(e *eml.Entity) bool {
+	if _, away := e.Header.Lookup("X-Apple-Content-Length"); !away || e.Kind() != eml.KindLeaf {
+		return false
+	}
+	size, err := e.Body().Size()
+	return err == nil && size == 0
 }
 
 // htmlBody stores an HTML part in its own charset when Windows has a code page
@@ -683,6 +715,10 @@ func extension(name string) string {
 func (im *importer) attachment(out *mapi.Message, p part, path string, depth, index int, outermost bool) error {
 	e := p.e
 	where := at(path, "attachment["+strconv.Itoa(index)+"]")
+	if contentAway(e) {
+		im.mime("X-Apple-Content-Length", where, item.LossDropped, CodeAttachmentWithoutData, "the content is kept in a separate file")
+		return nil
+	}
 	a := mapi.NewAttachment(mapi.Int32(mapi.PidTagAttachNumber, int32(index)))
 	o := &a.Object
 

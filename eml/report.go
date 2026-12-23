@@ -104,7 +104,9 @@ func ReportOf(e *Entity) (*Report, bool) {
 // FindReport returns the view of the first multipart/report in e, in document
 // order, attached messages included.
 func FindReport(e *Entity) (*Report, bool) {
-	for x := range e.All() {
+	// The first in document order is the same when each entity is looked at
+	// once, however often a built tree holds it.
+	for _, x := range e.distinct() {
 		if r, ok := ReportOf(x); ok {
 			return r, true
 		}

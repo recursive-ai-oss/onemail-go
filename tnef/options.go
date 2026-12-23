@@ -23,6 +23,9 @@ type Limits struct {
 	// MaxValues is the number of values of a multi-valued property. Default
 	// 1,000,000.
 	MaxValues int
+	// MaxMessages is the number of messages one stream is written with, the
+	// outermost included. Default 10,000.
+	MaxMessages int
 	// MaxDepth is the number of messages embedded one in another, for reading
 	// and writing. Default 16. Every level checksums what it holds again, so
 	// removing this limit makes hostile input cost quadratic time.
@@ -51,6 +54,7 @@ func DefaultLimits() Limits {
 		MaxRecipients:     65_536,
 		MaxProperties:     1_000_000,
 		MaxValues:         1_000_000,
+		MaxMessages:       10_000,
 		MaxDepth:          16,
 		MaxRTFBytes:       256 << 20,
 		MaxEagerBytes:     64 << 10,
@@ -104,6 +108,7 @@ func newConfig(opts []Option) config {
 	l.MaxRecipients = bound(l.MaxRecipients, d.MaxRecipients, math.MaxInt)
 	l.MaxProperties = bound(l.MaxProperties, d.MaxProperties, math.MaxInt)
 	l.MaxValues = bound(l.MaxValues, d.MaxValues, math.MaxInt)
+	l.MaxMessages = bound(l.MaxMessages, d.MaxMessages, math.MaxInt)
 	l.MaxDepth = bound(l.MaxDepth, d.MaxDepth, math.MaxInt)
 	l.MaxRTFBytes = bound(l.MaxRTFBytes, d.MaxRTFBytes, math.MaxInt64)
 	l.MaxEagerBytes = bound(l.MaxEagerBytes, d.MaxEagerBytes, math.MaxInt64)

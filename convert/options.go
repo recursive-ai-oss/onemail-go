@@ -107,10 +107,12 @@ func WithoutMicrosoftExtensions() Option { return func(c *config) { c.noExtensio
 // instead of unpacking it.
 func WithTNEFKept() Option { return func(c *config) { c.keepTNEF = true } }
 
-// WithoutIncompleteAttachments makes [ToMIME] leave out an attachment that
-// cannot be read whole, as damage leaves some (see [item.Incomplete]), and
-// report it with [CodeAttachmentWithoutData]. By default what can be read of
-// it is written.
+// WithoutIncompleteAttachments leaves out an attachment whose data is known to
+// be only partly there, as damage leaves some (see [item.Incomplete]) or a
+// content that turns out to be unreadable, in [ToMIME] and the conversion of a
+// store. By default what is left of it is carried. Either way
+// it is reported with [CodeAttachmentIncomplete] or
+// [CodeAttachmentWithoutData].
 func WithoutIncompleteAttachments() Option {
 	return func(c *config) { c.wholeAttachments = true }
 }

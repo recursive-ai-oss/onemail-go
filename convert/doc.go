@@ -10,6 +10,10 @@
 // and reported. An error means the source could not be read, such as an I/O
 // failure while loading a message's tables or content.
 //
+// An attachment whose data is only partly there, as damage leaves some (see
+// [item.Incomplete]), is carried as far as it goes and reported with
+// [CodeAttachmentIncomplete]; see [WithoutIncompleteAttachments].
+//
 // The results are deterministic: the same item and options give the same bytes.
 // Where a format needs a time or an identifier that the source lacks, it is
 // taken or derived from the source, never from the clock.

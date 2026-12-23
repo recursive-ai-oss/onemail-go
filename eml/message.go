@@ -187,7 +187,7 @@ func (m *Message) RTFBody() (*item.Body, error) {
 
 // Attachments returns the attachments. An attached message has an Embedded
 // item, which is a *Message.
-func (m *Message) Attachments() ([]item.Attachment, error) { return m.attachments(), nil }
+func (m *Message) Attachments() ([]item.Attachment, error) { return m.attachments() }
 
 // Defects returns the defects of the whole tree and of the header fields the
 // view reads.
@@ -235,7 +235,12 @@ func (m *Message) defects() []item.Defect {
 	base, _ := m.Root.Range()
 	base = max(base, 0)
 	tree := len(list)
-	for e := range m.Root.All() {
+	// Of a tree that shares too much, each entity says its own once.
+	entities, err := m.Root.entities()
+	if err != nil {
+		entities = m.Root.distinct()
+	}
+	for _, e := range entities {
 		for _, d := range e.defects {
 			d.Offset -= base
 			list = append(list, d)
@@ -264,16 +269,23 @@ func (m *Message) defects() []item.Defect {
 
 // bodyEntity finds the part that holds the body of a type, or nil. See
 // [Message] for the rules.
-func (m *Message) bodyEntity(want string) *Entity {
+func (m *Message) bodyEntity(want string) (*Entity, error) {
 	stack := []*Entity{m.Root}
-	for len(stack) > 0 {
+	for seen := 1; len(stack) > 0; seen++ {
+		// Only a tree that shares entities can go on for ever; it is asked
+		// about once a walk is long.
+		if seen == sharedFloor {
+			if err := m.Root.checkShared(); err != nil {
+				return nil, err
+			}
+		}
 		e := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		switch e.kind {
 		case KindLeaf:
 			if t := e.mediaType(); t == want {
 				if d, _ := e.Disposition(); d != "attachment" {
-					return e
+					return e, nil
 				}
 			}
 		case KindMultipart:
@@ -293,11 +305,15 @@ func (m *Message) bodyEntity(want string) *Entity {
 			}
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 func (m *Message) body(want string) (*item.Body, error) {
-	if e := m.bodyEntity(want); e != nil {
+	e, err := m.bodyEntity(want)
+	switch {
+	case err != nil:
+		return nil, err
+	case e != nil:
 		return e.textBody()
 	}
 	return m.unpackedBody(func(u *Unpacked) *item.Body {
@@ -308,15 +324,27 @@ func (m *Message) body(want string) (*item.Body, error) {
 	}), nil
 }
 
-func (m *Message) attachments() []item.Attachment {
-	text, html := m.bodyEntity("text/plain"), m.bodyEntity("text/html")
+func (m *Message) attachments() ([]item.Attachment, error) {
+	text, err := m.bodyEntity("text/plain")
+	if err != nil {
+		return nil, err
+	}
+	html, err := m.bodyEntity("text/html")
+	if err != nil {
+		return nil, err
+	}
 	type next struct {
 		e           *Entity
 		alternative bool
 	}
 	var list []item.Attachment
 	stack := []next{{e: m.Root}}
-	for len(stack) > 0 {
+	for seen := 1; len(stack) > 0; seen++ {
+		if seen == sharedFloor {
+			if err := m.Root.checkShared(); err != nil {
+				return nil, err
+			}
+		}
 		n := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		e := n.e
@@ -341,7 +369,7 @@ func (m *Message) attachments() []item.Attachment {
 		}
 		list = append(list, m.attachment(e, disposition))
 	}
-	return list
+	return list, nil
 }
 
 func (m *Message) attachment(e *Entity, disposition string) item.Attachment {

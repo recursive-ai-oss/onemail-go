@@ -45,6 +45,18 @@
 // plain text only carries the author's words without their formatting. When
 // both are given, the text stands for the HTML where no HTML part is written.
 //
+// # Attachments
+//
+// An attachment is carried whole or not at all, and one left out is reported
+// with [DefectAttachmentSkipped]: one whose content is missing or cannot be
+// read, one that damage cut short (see [item.Incomplete]), a part whose content
+// Apple Mail keeps in a separate file, and what does not fit in
+// [Limits.MaxCarriedBytes]. An empty file is carried as an empty file. Bytes
+// that are all there but fail a checksum are carried; the source they came from
+// reports the defect. A MIME original attached whole goes byte for byte, and
+// what it lacks is still reported. Attachments are read through while composing
+// to find this out, without being held, and again when the message is written.
+//
 // # Outlook originals
 //
 // The result is a MIME message. An Outlook item attached to a forward (see

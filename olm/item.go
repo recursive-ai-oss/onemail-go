@@ -187,10 +187,14 @@ func (a *Archive) newAttachment(it *Item, el *Element) (at item.Attachment, lost
 func (a *Archive) drainAttachment(e *zip.Entry) error {
 	r, err := e.Open()
 	if err != nil {
+		a.short.Store(e.Name, int64(0))
 		return err
 	}
 	defer r.Close()
-	_, err = io.Copy(io.Discard, r)
+	n, err := io.Copy(io.Discard, r)
+	if err != nil && n < e.Size {
+		a.short.Store(e.Name, n)
+	}
 	return err
 }
 
@@ -200,11 +204,18 @@ type content struct {
 	entry   *zip.Entry
 }
 
-func (c *content) Size() (int64, error) { return c.entry.Size, nil }
+func (c *content) Size() (int64, error) {
+	// An entry found to be cut has, with recovery, what decoded of it.
+	if n, short := c.archive.short.Load(c.entry.Name); short && c.archive.cfg.recovery {
+		return n.(int64), nil
+	}
+	return c.entry.Size, nil
+}
 
 func (c *content) Open() (io.ReadCloser, error) {
 	r, err := c.entry.Open()
 	if err != nil {
+		c.lacks(0)
 		return nil, c.failed(err)
 	}
 	return &contentReader{r: r, c: c}, nil
@@ -221,14 +232,34 @@ func (c *content) failed(err error) error {
 	return err
 }
 
+// lacks records that reading the entry gave only n bytes before it failed.
+// With recovery, what decoded is the content, so bytes that are all there but
+// fail their checksum are not missing any; without it, nothing of an entry
+// that fails can be relied on.
+func (c *content) lacks(n int64) {
+	if c.archive.src.failure() == nil && (n < c.entry.Size || !c.archive.cfg.recovery) {
+		c.archive.short.Store(c.entry.Name, n)
+	}
+}
+
+// Incomplete reports that the entry has been found to be cut or damaged, by
+// reading it.
+func (c *content) Incomplete() bool {
+	_, short := c.archive.short.Load(c.entry.Name)
+	return short
+}
+
 type contentReader struct {
 	r io.ReadCloser
 	c *content
+	n int64
 }
 
 func (r *contentReader) Read(p []byte) (int, error) {
 	n, err := r.r.Read(p)
+	r.n += int64(n)
 	if err != nil && err != io.EOF {
+		r.c.lacks(r.n)
 		err = r.c.failed(err)
 		// With recovery, what decoded is the content.
 		if r.c.archive.cfg.recovery && r.c.archive.src.failure() == nil {

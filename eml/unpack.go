@@ -47,9 +47,15 @@ func (m *Message) allUnpacked() []*Unpacked {
 	if m.unpacker == nil {
 		return nil
 	}
-	text, html := m.bodyEntity("text/plain"), m.bodyEntity("text/html")
+	// A tree that shares too much is walked once over each entity.
+	text, _ := m.bodyEntity("text/plain")
+	html, _ := m.bodyEntity("text/html")
+	entities, err := m.Root.entities()
+	if err != nil {
+		entities = m.Root.distinct()
+	}
 	var out []*Unpacked
-	for e := range m.Root.All() {
+	for _, e := range entities {
 		if e != text && e != html {
 			if u := m.unpack(e); u != nil {
 				out = append(out, u)

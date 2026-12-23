@@ -37,7 +37,8 @@ const (
 	DefectQuoteTruncated item.Code = "quote-truncated"
 	// The wanted body form, or any quotable one, is not there.
 	DefectBodyNotAvailable item.Code = "body-not-available"
-	// An attachment could not be read or is over [Limits.MaxCarriedBytes].
+	// An attachment or attached message was left out: it is missing, cut
+	// short, unreadable, or over what may be carried.
 	DefectAttachmentSkipped item.Code = "attachment-skipped"
 	// A message was rebuilt from the shared view and may have lost detail.
 	DefectParentSynthesized item.Code = "parent-synthesized"

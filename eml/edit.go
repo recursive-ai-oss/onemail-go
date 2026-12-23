@@ -322,6 +322,9 @@ func (e *Entity) prepare() error {
 	if !e.Modified() {
 		return nil
 	}
+	if err := e.checkShared(); err != nil {
+		return err
+	}
 	entities := slices.Collect(e.All())
 	for _, x := range entities {
 		if x.kind == KindLeaf && x.content != nil && x.encoding == "" {

@@ -96,6 +96,45 @@ An mbox, Maildir, PST, OLM or DBX with damage lists what can still be read and
 records the rest in its defects. For lost or deleted content see
 [Recover a PST](guide.md#recover-a-pst).
 
+## Attachments that are not all there
+
+Damage and partial downloads leave attachments that are missing or cut short: a
+TNEF stream that ends inside the data, an archive entry that is gone or cannot
+be read, a store with lost blocks, an MSG stream whose sector chain ends early,
+a part whose content Apple Mail keeps in a separate file
+(`X-Apple-Content-Length` with an empty body).
+
+- A **reply or forward** leaves such an attachment out and reports
+  `attachment-skipped`. It never sends an empty or short file in its place.
+- A **conversion** carries what is there and reports `attachment-incomplete`,
+  so that nothing salvaged is thrown away. `convert.WithoutIncompleteAttachments`
+  leaves it out instead. One with nothing to carry is reported
+  `attachment-without-data`. The MSG and TNEF writers report
+  `attachment-incomplete` too.
+- `item.Incomplete` answers for one attachment's content.
+
+Bytes that are all there but fail their checksum are not missing: they are
+carried, and the file or store they came from reports the defect. An archive
+entry that fails its checksum can be read only with `olm.WithRecovery`; without
+it the entry counts as unreadable.
+
+## Messages that repeat or contain themselves
+
+A message built in memory can be attached to itself, or one message object
+attached many times over at several depths. Every writer stops at a message
+that contains itself and reports it. A message object attached again is
+written again only up to `MaxRepeatedBytes` (`convert`, `tnef`; 16 MiB), and
+the number of messages is limited (`MaxMessages`, 10,000, in both; the MSG
+writer refuses a message past its limits). The PST builder and attachments of
+bytes write what was added as often as it was added, so their output grows with
+what the caller attached.
+
+A MIME entity cannot be put inside itself. One entity may be added in many
+places; a tree that stands for more than 10,000 entities and more than 16
+times the places something was added, as "two of the level below" does level
+after level, is refused with an error matching `item.ErrLimit` when it is
+written or its bodies and attachments are listed.
+
 ## Limits
 
 Readers bound what hostile input can cost. The format packages have a `Limits`
@@ -120,7 +159,7 @@ fmt.Println(len(m.Root.Parts()), m.Defects()[0].Code)
 | `eml` | nesting 64, 10,000 entities, header block 1 MiB, field 256 KiB, input 2 GiB |
 | `msg` | embedded depth 32, one value 1 GiB |
 | `pst` | folder depth 256, embedded depth 32, 256 MiB of properties for a message |
-| `tnef` | embedded depth 16, attribute 1 GiB |
+| `tnef` | embedded depth 16, 10,000 messages written, attribute 1 GiB |
 | `olm` | XML depth 64, record 1 GiB, expansion ratio 1000 |
 | `rtf` | 256 MiB decompressed, expansion ratio 20, group depth 1000 |
 | `display` | input 8,000,000 bytes, element depth 256, output 64 MiB |

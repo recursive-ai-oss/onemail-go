@@ -500,6 +500,13 @@ func (ex *exporter) attachment(a *mapi.Attachment, path string, depth int) (*exp
 			drop(CodeAttachmentWithoutData, "the attachment has no data")
 			return nil, nil
 		}
+		if item.Incomplete(data) {
+			if ex.c.wholeAttachments {
+				drop(CodeAttachmentIncomplete, "part of the data is not there")
+				return nil, nil
+			}
+			ex.r.property(mapi.PidTagAttachDataBinary, path, item.LossApproximated, CodeAttachmentIncomplete, "part of the data is not there")
+		}
 		if ex.c.wholeAttachments && !whole(data) {
 			drop(CodeAttachmentWithoutData, "the attachment's data cannot be read whole")
 			return nil, nil
@@ -671,9 +678,6 @@ func withProperty(m *mapi.Message, p mapi.Property) (*mapi.Message, error) {
 
 // whole reports whether all of c can be read.
 func whole(c item.Content) bool {
-	if item.Incomplete(c) {
-		return false
-	}
 	size, err := c.Size()
 	if err != nil {
 		return false
@@ -684,5 +688,5 @@ func whole(c item.Content) bool {
 	}
 	defer r.Close()
 	n, err := io.Copy(io.Discard, r)
-	return err == nil && n >= size
+	return err == nil && n >= size && !item.Incomplete(c)
 }
