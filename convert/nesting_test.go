@@ -1,6 +1,8 @@
 package convert_test
 
 import (
+	"archive/zip"
+	"bytes"
 	"errors"
 	"io"
 	"path/filepath"
@@ -10,6 +12,7 @@ import (
 	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/mapi"
 	"recursiveai.org/go/onemail/msg"
+	"recursiveai.org/go/onemail/olm"
 	"recursiveai.org/go/onemail/pst"
 	"recursiveai.org/go/onemail/tnef"
 )
@@ -90,4 +93,49 @@ func count(losses item.LossReport, code item.Code) (n int) {
 		}
 	}
 	return n
+}
+
+// An archive can name an attachment whose file it does not hold. That is a loss,
+// not an empty file; an empty file the archive does hold is kept.
+func TestOLMAttachmentMissing(t *testing.T) {
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	for name, data := range map[string]string{
+		"Local/com.microsoft.__Messages/Inbox/message_00001.xml": "<emails><email><OPFMessageCopySubject>s</OPFMessageCopySubject>" +
+			"<OPFMessageCopyAttachmentList>" +
+			`<messageAttachment OPFAttachmentName="gone.txt" OPFAttachmentURL="Local/gone"/>` +
+			`<messageAttachment OPFAttachmentName="empty.txt" OPFAttachmentURL="Local/empty"/>` +
+			"</OPFMessageCopyAttachmentList></email></emails>",
+		"Local/empty": "",
+	} {
+		w, err := z.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.WriteString(w, data)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	a, err := olm.NewFile(bytes.NewReader(b.Bytes()), int64(b.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for it, err := range a.Messages() {
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, to := range []item.Format{item.FormatEML, item.FormatMSG} {
+			data, losses, err := convert.To(it, to)
+			if err != nil || count(losses, convert.CodeAttachmentWithoutData) != 1 {
+				t.Errorf("%v: %v, %v", to, losses, err)
+			}
+			if bytes.Contains(data, []byte("gone.txt")) {
+				t.Errorf("%v: the missing file is written", to)
+			}
+			if to == item.FormatEML && !bytes.Contains(data, []byte("empty.txt")) {
+				t.Error("the empty file is left out")
+			}
+		}
+	}
 }

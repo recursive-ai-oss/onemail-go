@@ -190,7 +190,7 @@ func (in *inspector) item(e *entry) error {
 	}
 	for _, a := range attachments {
 		j := jsonAttachment{Name: a.FileName, Type: a.ContentType}
-		if in.sizes && a.Content != nil {
+		if in.sizes && a.Content != nil && !a.Missing {
 			if n, err := a.Content.Size(); err == nil {
 				j.Size = &n
 			}

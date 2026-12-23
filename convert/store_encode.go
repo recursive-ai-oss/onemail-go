@@ -412,7 +412,8 @@ const maxViewDepth = 8
 // copy has it. An RTF body and properties of the item's own format are not
 // carried. The result has a Date field only when the item has a date.
 // Attached items are built eight levels down and, together, up to
-// Limits.MaxMessages; what is beyond is reported.
+// Limits.MaxMessages; what is beyond is reported, as is an attachment whose
+// content the source does not hold, which is left out.
 func ItemToMIME(it item.Item, opts ...Option) (*eml.Message, item.LossReport, error) {
 	return newConfig(opts).viewMIME(it)
 }
@@ -535,7 +536,8 @@ func (c *config) viewAt(it item.Item, depth int, left *int) (*eml.Message, item.
 			}
 			at.ContentType = "message/rfc822"
 		}
-		if at.Content == nil {
+		// Missing content reads as empty, which would pass for an empty file.
+		if at.Content == nil || a.Missing {
 			lose(a.FileName, CodeAttachmentWithoutData, "the attachment has no data")
 			continue
 		}
