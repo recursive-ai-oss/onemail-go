@@ -83,7 +83,15 @@ Three separate questions have to be answered:
 In `crypto/smime` and `crypto/openpgp`, `Result.Verify` asks all three and also
 checks that nothing unsigned was added around the content. Show only
 `Result.Content` as verified; other parts and header fields such as the subject
-are normally not covered. S/MIME revocation is **not** checked.
+are normally not covered.
+
+S/MIME revocation is checked only by the lists and responses you give
+(`smime.WithCRLs`, `smime.WithOCSPResponses`) and those the message carries;
+nothing is fetched. A certificate known to be revoked, anywhere in the chain,
+is never trusted. By default one whose status is unknown is trusted, and
+`SignerResult.Revocation` says so. With `smime.WithRevocation` the status must
+be known, and `Verify` answers `smime.ErrRevocationUnknown` for a signature that
+is otherwise in order: show it as signed but not checked.
 
 Encryption alone says nothing about who wrote a message. Most encrypted mail
 does not detect tampering, so do not load remote content from decrypted mail,

@@ -114,15 +114,19 @@ type openConfig struct {
 	crls                              []*pkix.CRL
 	ocsp                              []*pkix.OCSPBasicResponse
 	revocation                        validate.Scope
+	// revocationRequired records that WithRevocation was used: the zero
+	// scope asks for the most.
+	revocationRequired bool
 }
 
 // OpenOption configures [Open] and [OpenMAPI].
 type OpenOption func(*openConfig)
 
 // WithRoots gives the trust anchors. Without one no signer is trusted: the
-// system's certificate store is never used. A certificate known to be revoked is
-// never trusted, but one whose status no revocation data settles still is: see
-// [WithCRLs] and [WithRevocation].
+// system's certificate store is never used. A certificate known to be revoked,
+// anywhere in the chain, is never trusted. A chain whose status no revocation
+// data settles still is, unless [WithRevocation] is given: see also
+// [WithCRLs].
 func WithRoots(certs ...*x509.Certificate) OpenOption {
 	return func(c *openConfig) { c.roots = append(c.roots, certs...) }
 }
@@ -146,10 +150,15 @@ func WithOCSPResponses(responses ...*pkix.OCSPBasicResponse) OpenOption {
 }
 
 // WithRevocation says which certificates of a chain must have a known
-// revocation status for the signer to be trusted. The default,
-// [validate.RequireNone], trusts a chain whose status is unknown.
+// revocation status for the signer to be trusted. A signer for which only that
+// is missing has [StatusRevocationUnknown]. Without this option a chain of
+// unknown status is trusted, and [SignerResult.Revocation] says that it is
+// unknown. [validate.RequireNone] requires no data. Whatever the scope, and
+// without the option too, a certificate known to be revoked is never trusted,
+// and revocation data that is given but cannot be processed leaves the status
+// unknown and the signer not trusted.
 func WithRevocation(s validate.Scope) OpenOption {
-	return func(c *openConfig) { c.revocation = s }
+	return func(c *openConfig) { c.revocation, c.revocationRequired = s, true }
 }
 
 // WithSignerCertificates gives candidates for signer certificates a message

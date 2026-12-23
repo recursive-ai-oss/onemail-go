@@ -302,10 +302,10 @@ func statusOf(err error) Status {
 
 func (o *opener) verifyOptions() *pgp.VerifyOptions {
 	return &pgp.VerifyOptions{
-		Certificates: o.cfg.certs,
-		Revokers:     o.cfg.revokers,
-		Time:         o.cfg.at,
-		Policy:       o.verify,
+		Signers:  o.cfg.certs,
+		Revokers: o.cfg.revokers,
+		Time:     o.cfg.at,
+		Policy:   o.verify,
 		// RFC 9580 section 5.2.3.36: a signature inside encrypted content
 		// may name whom it is for, and must then name this recipient.
 		EncryptedTo: o.encryptedTo,

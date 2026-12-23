@@ -103,8 +103,8 @@ func (o *opener) run(m *eml.Message) error {
 			}
 		}
 		if layer.signed() {
-			// A sound signature, whether or not its certificate is trusted.
-			sound := layer.OK() || layer.Status == StatusUntrustedChain
+			// A sound signature, whether or not its signer is trusted.
+			sound := layer.OK() || layer.Status.soundSignature()
 			bad = bad || !sound
 			covered := next
 			if !sound {

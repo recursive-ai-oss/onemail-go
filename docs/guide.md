@@ -490,7 +490,8 @@ Keys and certificates for S/MIME and OpenPGP come from the packages of
 `recursiveai.org/go/onecrypto`: `cms`, and `openpgp`, imported as `pgp` below.
 
 `crypto/smime` is in the `crypto` module. Give it the certificate authorities
-you trust with `WithRoots`; the operating system's store is never used.
+you trust with `WithRoots`; the operating system's store is never used. Nothing
+is fetched for revocation: see [security](security.md).
 
 ```go
 signed, err := smime.Sign(m, []cms.Signer{{Certificate: alice.cert, Key: alice.key}})

@@ -67,8 +67,8 @@ func writeOptions(opts []WriteOption) (*writeConfig, error) {
 func (c *writeConfig) signersWithHash(signers []pgp.Signer) []pgp.Signer {
 	signers = slices.Clone(signers)
 	for i := range signers {
-		if signers[i].Digest == 0 {
-			signers[i].Digest = c.hash
+		if signers[i].Hash == 0 {
+			signers[i].Hash = c.hash
 		}
 	}
 	return signers
@@ -87,8 +87,8 @@ func oneDigest(signers []pgp.Signer, opts *pgp.SignOptions) ([]pgp.Signer, error
 		if err != nil {
 			return nil, err
 		}
-		if s.Digest != 0 {
-			named[s.Digest] = true
+		if s.Hash != 0 {
+			named[s.Hash] = true
 		}
 		if longest == 0 || h.Size() > longest.Size() {
 			longest = h
@@ -101,7 +101,7 @@ func oneDigest(signers []pgp.Signer, opts *pgp.SignOptions) ([]pgp.Signer, error
 		longest = h
 	}
 	for i := range signers {
-		signers[i].Digest = longest
+		signers[i].Hash = longest
 	}
 	return signers, nil
 }

@@ -175,11 +175,13 @@ func (o *opener) decrypt(l *Layer, data []byte) []byte {
 		return nil
 	}
 	plain, res, err := cms.DecryptBytes(data, keys, &cms.DecryptOptions{
-		LegacyCiphers:         o.cfg.legacy,
-		RefusePKCS1v15:        o.cfg.refusePKCS1,
-		RequireAuthentication: o.cfg.requireAuth,
-		Time:                  o.cfg.at,
-		Policy:                o.remaining(),
+		AllowLegacyCiphers: o.cfg.legacy,
+		RefusePKCS1v15:     o.cfg.refusePKCS1,
+		// Most mail is CBC, which does not show alteration.
+		// [Layer.Authenticated] says which was read.
+		AllowUnauthenticated: !o.cfg.requireAuth,
+		Time:                 o.cfg.at,
+		Policy:               o.remaining(),
 	})
 	switch {
 	case err == nil:
@@ -260,7 +262,7 @@ func (o *opener) remaining() *policy.Policy {
 
 func (o *opener) decompress(l *Layer, data []byte) []byte {
 	var out bytes.Buffer
-	if _, err := cms.Decompress(&out, bytes.NewReader(data), o.remaining()); err != nil {
+	if _, err := cms.Decompress(&out, bytes.NewReader(data), &cms.DecompressOptions{Policy: o.remaining()}); err != nil {
 		l.failFor(err)
 		return nil
 	}

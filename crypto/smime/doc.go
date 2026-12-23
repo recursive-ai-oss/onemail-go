@@ -23,7 +23,8 @@
 // Nothing is fetched, so revocation is checked only by the data the caller
 // gives ([WithCRLs], [WithOCSPResponses]) and the message carries. A
 // certificate known to be revoked is never trusted. One of unknown status is,
-// unless [WithRevocation] asks for more: see [SignerResult.Revocation].
+// unless [WithRevocation] requires it to be known: see
+// [SignerResult.Revocation] and [StatusRevocationUnknown].
 //
 // Anyone can sign with a self-made certificate that names any address, so a
 // sound signature alone says nothing about who sent a message. [Result.Verify]

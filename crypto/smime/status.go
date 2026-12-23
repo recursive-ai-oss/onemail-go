@@ -13,8 +13,8 @@ import (
 // "" when there is no S/MIME layer. Its class is "smime-status" and its
 // data-level attribute is "ok" only when [Result.Verify] succeeds, else
 // "warning". The only text it takes from a certificate is the plain mail
-// addresses of a trusted one, escaped; a signer that is not trusted is not
-// named. It holds no script, style or link.
+// addresses of one that chains to a root, escaped: a trusted one, or one whose
+// revocation status alone is missing. Other signers are not named. It holds no script, style or link.
 //
 // [Render] puts the block above what is to be shown, which is
 // [Result.Message].
@@ -47,6 +47,8 @@ func StatusHTML(r *Result) string {
 				say("A signer's certificate has been revoked.")
 			} else if l.Status == StatusUntrustedChain {
 				say("The signer's certificate is not trusted: anyone can sign with a certificate naming any address.")
+			} else if l.Status == StatusRevocationUnknown {
+				say("Not verified: whether a signer's certificate has been revoked could not be checked.")
 			} else {
 				say("Not verified: " + describe(l.Status) + ".")
 			}
@@ -60,10 +62,10 @@ func StatusHTML(r *Result) string {
 	// Whether any signature was made over the content itself.
 	written := slices.ContainsFunc(r.Signers, func(s *SignerResult) bool { return !s.OverEncrypted })
 	for _, s := range r.Signers {
-		// Only a trusted certificate is quoted: anyone can put any text into
-		// one of their own.
+		// Only a certificate that chains to a root is quoted: anyone can put
+		// any text into one of their own.
 		who := "an unnamed signer"
-		if s.Trusted {
+		if quoted(s) {
 			who = named(s.Addresses)
 		}
 		mismatch := s.SenderMatch != SenderMatches || r.untrustedSender
@@ -72,9 +74,9 @@ func StatusHTML(r *Result) string {
 			say("The signature of " + who + " does not hold: " + describe(s.Status) + ".")
 		case revoked(s):
 			say("The certificate of " + who + " has been revoked.")
-		case !s.Trusted && s.OverEncrypted:
+		case !quoted(s) && s.OverEncrypted:
 			say("The encrypted form of the message was signed with a certificate that is not trusted.")
-		case !s.Trusted:
+		case !quoted(s):
 			say("Signed by " + who + " with a certificate that is not trusted.")
 		case s.OverEncrypted && written:
 			line := "An outer signature, over the message as encrypted, is by " + who
@@ -87,6 +89,8 @@ func StatusHTML(r *Result) string {
 				"its signer need not know what it says.")
 		case mismatch:
 			say("Signed by " + who + ", which is not the address this message is from.")
+		case unchecked(s):
+			say("Signed by " + who + ".")
 		default:
 			say("Signed by " + who + ". The signature is valid and the certificate chains to a trusted root.")
 			switch {
@@ -97,6 +101,9 @@ func StatusHTML(r *Result) string {
 			default:
 				say("Whether the certificate has been revoked was not checked.")
 			}
+		}
+		if s.SignatureValid && unchecked(s) {
+			say("Whether the certificate of " + who + " has been revoked could not be checked.")
 		}
 		if len(s.Weak) > 0 {
 			say("The signature uses weak algorithms or an unsuitable certificate.")
@@ -125,7 +132,7 @@ func StatusHTML(r *Result) string {
 	for _, line := range lines {
 		line = html.EscapeString(line)
 		for _, s := range r.Signers {
-			if who := named(s.Addresses); s.Trusted && !isASCII(who) {
+			if who := named(s.Addresses); quoted(s) && !isASCII(who) {
 				who = html.EscapeString(who)
 				line = strings.Replace(line, who, "<bdi>"+who+"</bdi>", 1)
 			}
@@ -135,6 +142,10 @@ func StatusHTML(r *Result) string {
 	b.WriteString("</div>")
 	return b.String()
 }
+
+func unchecked(s *SignerResult) bool { return s.Chain == cms.ChainRevocationUnknown }
+
+func quoted(s *SignerResult) bool { return s.Trusted || unchecked(s) }
 
 func revoked(s *SignerResult) bool {
 	return s.SignatureValid && s.Revocation == cms.RevocationRevoked

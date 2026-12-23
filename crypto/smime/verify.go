@@ -206,6 +206,8 @@ func (o *opener) verifyOptions() *cms.VerifyOptions {
 		CRLs:          o.cfg.crls,
 		OCSP:          o.cfg.ocsp,
 		Revocation:    o.cfg.revocation,
+
+		AllowUnknownRevocation: !o.cfg.revocationRequired,
 	}
 }
 
@@ -226,7 +228,7 @@ func (o *opener) signers(l *Layer, sd *cms.SignedData, res *cms.Result, err erro
 		l.failFor(err)
 		return
 	}
-	var invalid, untrusted, revoked *SignerResult
+	var invalid, untrusted, revoked, unchecked *SignerResult
 	for _, c := range res.Signers {
 		s := signerResult(c)
 		l.Signers = append(l.Signers, s)
@@ -234,6 +236,11 @@ func (o *opener) signers(l *Layer, sd *cms.SignedData, res *cms.Result, err erro
 		case !s.SignatureValid:
 			if invalid == nil {
 				invalid = s
+			}
+		case s.Chain == cms.ChainRevocationUnknown:
+			s.Status = StatusRevocationUnknown
+			if unchecked == nil {
+				unchecked = s
 			}
 		case !s.Trusted:
 			if untrusted == nil {
@@ -267,6 +274,8 @@ func (o *opener) signers(l *Layer, sd *cms.SignedData, res *cms.Result, err erro
 			why = errors.New("smime: the signature is sound but no root was given to trust the certificate by")
 		}
 		l.fail(StatusUntrustedChain, why)
+	case unchecked != nil && !o.cfg.untrusted:
+		l.fail(StatusRevocationUnknown, unchecked.Err)
 	default:
 		l.Status = StatusValid
 	}

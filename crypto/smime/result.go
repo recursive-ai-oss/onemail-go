@@ -4,10 +4,12 @@ import (
 	"crypto/x509"
 	"encoding/asn1"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
 	"recursiveai.org/go/onecrypto/cms"
+	"recursiveai.org/go/onecrypto/pkix/validate"
 	"recursiveai.org/go/onecrypto/policy"
 	"recursiveai.org/go/onemail/eml"
 	"recursiveai.org/go/onemail/item"
@@ -87,6 +89,11 @@ const (
 	// The signature is sound, but the certificate does not chain to an anchor,
 	// or no anchor was given.
 	StatusUntrustedChain Status = "untrusted-chain"
+	// Signed, not checked: the signature is sound and the certificate chains
+	// to an anchor, but whether it has been revoked is not known and had to be,
+	// because of [WithRevocation] or because revocation data that was given
+	// cannot be processed.
+	StatusRevocationUnknown Status = "revocation-unknown"
 
 	StatusMalformed        Status = "malformed"
 	StatusStructureInvalid Status = "structure-invalid"
@@ -306,7 +313,17 @@ var (
 	// The message was encrypted and then signed, with no signature inside the
 	// encryption: nothing says who wrote the content.
 	ErrSignedCiphertext = errors.New("smime: the signature covers only encrypted data, not the content")
+	// Nothing else is wrong, but a required revocation status is not known
+	// ([StatusRevocationUnknown]). It also matches
+	// [validate.ErrRevocationUnknown].
+	ErrRevocationUnknown = fmt.Errorf("smime: signed, but not checked for revocation: %w", validate.ErrRevocationUnknown)
 )
+
+// soundSignature reports the statuses of a signed layer that say nothing
+// against its signature, only about trust in its signer.
+func (s Status) soundSignature() bool {
+	return s == StatusUntrustedChain || s == StatusRevocationUnknown
+}
 
 // Verify returns nil only if the message is signed, the content and not just
 // its encrypted form is what was signed (signing, encrypting and signing again,
@@ -318,8 +335,9 @@ var (
 //
 // A certificate known to be revoked fails it, but by default one of unknown
 // revocation status passes, so a signature made with a stolen and revoked key
-// does when no revocation data says so: see [WithRevocation]. A signer can
-// also be removed from a message with several without any sign; a caller that
+// does when no revocation data says so: see [WithRevocation]. With that option
+// such a signature gives [ErrRevocationUnknown], which is returned only when
+// nothing else is wrong. A signer can also be removed from a message with several without any sign; a caller that
 // needs a particular one must look for it in Signers.
 //
 // Verify says nothing about headers other than the
@@ -327,7 +345,7 @@ var (
 // are normally not signed, and a signed message can be sent on to others.
 func (r *Result) Verify() error {
 	signed := false
-	var opened, untrusted bool
+	var opened, untrusted, unchecked bool
 	for _, l := range r.Layers {
 		if l.signed() {
 			signed = true
@@ -335,13 +353,17 @@ func (r *Result) Verify() error {
 				if !s.SignatureValid {
 					return ErrSignature
 				}
-				untrusted = untrusted || !s.Trusted
+				if s.Chain == cms.ChainRevocationUnknown {
+					unchecked = true
+				} else {
+					untrusted = untrusted || !s.Trusted
+				}
 			}
 			if l.Status == StatusStructureInvalid || l.Status == StatusMalformed || l.Status == StatusLimitExceeded {
 				return ErrSignature
 			}
 		}
-		opened = opened || !l.OK() && l.Status != StatusUntrustedChain
+		opened = opened || !l.OK() && !l.Status.soundSignature()
 	}
 	switch {
 	case opened || r.depthReached:
@@ -360,8 +382,12 @@ func (r *Result) Verify() error {
 			return ErrSender
 		}
 	}
-	if r.untrustedSender {
+	switch {
+	case r.untrustedSender:
 		return ErrSender
+	case unchecked:
+		// Last, so that it says nothing else is wrong.
+		return ErrRevocationUnknown
 	}
 	return nil
 }

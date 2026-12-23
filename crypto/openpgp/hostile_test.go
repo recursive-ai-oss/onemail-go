@@ -78,11 +78,7 @@ func TestClassicalOnly(t *testing.T) {
 
 func TestUntrustedCertificateSize(t *testing.T) {
 	bob := newKey(t, "Bob <bob@example.org>")
-	public, err := bob.Public()
-	if err != nil {
-		t.Fatal(err)
-	}
-	key, err := public.Armored()
+	key, err := bob.Armored()
 	if err != nil {
 		t.Fatal(err)
 	}
