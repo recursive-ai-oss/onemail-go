@@ -47,6 +47,29 @@ func TestSelectNeedsEncryption(t *testing.T) {
 	}
 }
 
+// Asked to act as someone else, only a mechanism that can say so is chosen.
+func TestSelectAuthzID(t *testing.T) {
+	cred := sasl.Credentials{Username: "u", Password: "p", Token: "t", AuthzID: "other"}
+	target := sasl.Target{TLS: &tls.ConnectionState{}}
+	offered := []string{"LOGIN", "CRAM-MD5", "NTLM", "XOAUTH2", "OAUTHBEARER", "PLAIN", "SCRAM-SHA-256"}
+	got, err := sasl.Select(offered, cred, target)
+	if err != nil || names(got) != "OAUTHBEARER SCRAM-SHA-256 PLAIN" {
+		t.Fatalf("%s, %v", names(got), err)
+	}
+	if first, err := got[0].Start(); err != nil || !bytes.HasPrefix(first, []byte("n,a=other,")) {
+		t.Fatalf("%q, %v", first, err)
+	}
+	_, err = sasl.Select(offered[:4], cred, target)
+	if !errors.Is(err, sasl.ErrNoMechanism) || !strings.Contains(err.Error(), "another identity") {
+		t.Fatal(err)
+	}
+	// One's own name is no other identity.
+	cred.AuthzID = "u"
+	if got, err = sasl.Select(offered[:4], cred, target); err != nil || names(got) != "XOAUTH2 NTLM CRAM-MD5 LOGIN" {
+		t.Fatalf("%s, %v", names(got), err)
+	}
+}
+
 func TestSeparatorsRefused(t *testing.T) {
 	for _, m := range []sasl.Mechanism{
 		sasl.Plain("", "a\x00b", "p"), sasl.Plain("", "u", "p\x00"), sasl.External("\x00"),

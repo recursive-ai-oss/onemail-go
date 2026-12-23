@@ -70,7 +70,8 @@ func WithSecurity(s Security) Option { return func(o *config) { o.security = s }
 
 // WithCredentials makes a Client authenticate after connecting, with the
 // mechanisms [sasl.Select] picks from those the server offers, and with LOGIN
-// when it offers none that fits and there is a password.
+// when it offers none that fits and there is a password. LOGIN is not used to
+// act as another identity (Credentials.AuthzID): connecting then fails.
 func WithCredentials(cred sasl.Credentials) Option {
 	return func(o *config) { o.credentials = &cred }
 }

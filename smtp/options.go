@@ -138,7 +138,8 @@ func WithLimits(l Limits) Option {
 }
 
 // WithCredentials makes a Client authenticate after connecting, with the
-// mechanisms [sasl.Select] picks from those the server offers.
+// mechanisms [sasl.Select] picks from those the server offers. Connecting fails
+// when none of them can act as the Credentials.AuthzID asked for.
 func WithCredentials(cred sasl.Credentials) Option {
 	return func(c *config) { c.credentials = &cred }
 }

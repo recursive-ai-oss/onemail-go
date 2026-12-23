@@ -69,6 +69,26 @@ func TestCredentialsStayHomeWithoutEncryption(t *testing.T) {
 	}
 }
 
+// A caller who asked to act as someone else is not signed in as himself, by a
+// mechanism or by LOGIN.
+func TestAuthzIDNotDropped(t *testing.T) {
+	cred := sasl.Credentials{Username: "ann", Password: "pw", Token: "tok", AuthzID: "bob"}
+	for _, offered := range []string{"", " AUTH=LOGIN AUTH=CRAM-MD5 AUTH=NTLM AUTH=XOAUTH2"} {
+		s := newFakeServer("* OK [CAPABILITY IMAP4rev1 SASL-IR"+offered+"] ready", nil)
+		c, err := imap.Dial(context.Background(), s.address, imap.WithSecurity(imap.NoTLS), imap.AllowInsecureAuth(), imap.WithCredentials(cred))
+		if !errors.Is(err, sasl.ErrNoMechanism) {
+			t.Errorf("%q: %v", offered, err)
+		}
+		if err == nil {
+			c.Close()
+		}
+		s.close()
+		if got := s.commands(); len(got) != 0 {
+			t.Errorf("%q: sent %q", offered, got)
+		}
+	}
+}
+
 func TestDefaultPort(t *testing.T) {
 	stop := errors.New("stop")
 	for _, tt := range []struct {

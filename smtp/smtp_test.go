@@ -253,6 +253,19 @@ func TestNoCleartextCredentials(t *testing.T) {
 	}
 }
 
+func TestAuthzIDNotDropped(t *testing.T) {
+	s := &server{ext: []string{"AUTH LOGIN CRAM-MD5 XOAUTH2"}}
+	_, err := smtp.Dial(ctx, s.start(t), smtp.WithSecurity(smtp.NoTLS), smtp.AllowInsecureAuth(),
+		smtp.WithCredentials(sasl.Credentials{Username: "u", Password: "p", Token: "t", AuthzID: "other"}))
+	if !errors.Is(err, smtp.ErrAuth) || !errors.Is(err, sasl.ErrNoMechanism) {
+		t.Fatal(err)
+	}
+	<-s.done
+	if strings.Contains(s.log.String(), "AUTH") {
+		t.Fatal(s.log.String())
+	}
+}
+
 func TestInjectionRefused(t *testing.T) {
 	s := &server{ext: []string{"DSN"}}
 	c := connect(t, s)

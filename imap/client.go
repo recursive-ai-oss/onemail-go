@@ -126,7 +126,8 @@ func (c *Client) signIn(ctx context.Context, cred sasl.Credentials) error {
 	if err == nil {
 		return c.Authenticate(ctx, mechanisms...)
 	}
-	if cred.Password == "" {
+	// LOGIN cannot act as another identity.
+	if cred.Password == "" || cred.AuthzID != "" && cred.AuthzID != cred.Username {
 		return err
 	}
 	return c.Login(ctx, cred.Username, cred.Password)

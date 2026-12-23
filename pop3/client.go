@@ -123,7 +123,8 @@ func (c *Client) credentials(ctx context.Context, cred sasl.Credentials) error {
 	if err == nil {
 		return c.authenticate(ctx, mechanisms)
 	}
-	if cred.Password == "" {
+	// USER and PASS cannot act as another identity.
+	if cred.Password == "" || cred.AuthzID != "" && cred.AuthzID != cred.Username {
 		return fmt.Errorf("%w: %w", ErrAuth, err)
 	}
 	if _, err := conn.Login(ctx, cred.Username, cred.Password); err != nil {

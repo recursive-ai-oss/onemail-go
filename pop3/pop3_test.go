@@ -229,6 +229,22 @@ func TestNoSecretsInClear(t *testing.T) {
 	}
 }
 
+// Neither a mechanism nor USER and PASS signs a caller in as himself when he
+// asked to act as someone else.
+func TestAuthzIDNotDropped(t *testing.T) {
+	for _, offered := range [][]string{capa("USER"), capa("USER", "SASL LOGIN CRAM-MD5 XOAUTH2")} {
+		s := &server{replies: map[string][]string{"CAPA": offered}}
+		_, err := connect(t, s, pop3.AllowInsecureAuth(),
+			pop3.WithCredentials(sasl.Credentials{Username: "u", Password: "p", Token: "t", AuthzID: "other"}))
+		if !errors.Is(err, pop3.ErrAuth) || !errors.Is(err, sasl.ErrNoMechanism) {
+			t.Error(err)
+		}
+		if got := s.sent(); strings.Contains(got, "USER") || strings.Contains(got, "AUTH") {
+			t.Error(got)
+		}
+	}
+}
+
 func second[T any](_ T, err error) error { return err }
 
 func TestSecretsNotTraced(t *testing.T) {
