@@ -3,6 +3,10 @@
 Task by task. Each package's reference (`go doc recursiveai.org/go/onemail/...`)
 has the full options and more examples.
 
+Every package builds for `GOOS=js GOARCH=wasm`, and the format packages are
+tested there with Node.js. A browser has no files or sockets, so there give them
+bytes or an `io.ReaderAt` rather than a path.
+
 - [Open anything](#open-anything)
 - [Read a message](#read-a-message)
 - [Mailboxes and PST stores](#mailboxes-and-pst-stores)
