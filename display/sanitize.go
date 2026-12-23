@@ -83,6 +83,9 @@ func (s *sanitizer) run(html string) {
 		s.walk(doc.Root())
 	}
 	s.res.HTML = s.assemble()
+	if settled(s.css, s.out) {
+		return // it parses as written
+	}
 	stable, ok := stabilize(s.res.HTML)
 	if !ok {
 		// The markup will not settle, so only its words are given.

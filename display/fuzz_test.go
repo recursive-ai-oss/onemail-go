@@ -27,6 +27,10 @@ func checkOutput(t testing.TB, html string, allowRemote bool) {
 		}
 	}
 	for _, doctype := range []string{"", "<!DOCTYPE html>"} {
+		// Whichever path was taken, parsing and writing again changes nothing.
+		if next, inside, ok := reserialize(doctype, html); !ok || !inside || next != html {
+			fail("not stable (ok %v, inside %v): %.2000q", ok, inside, next)
+		}
 		doc, err := onehtml.ParseBytes([]byte(doctype+html), onehtml.WithEncoding("utf-8"),
 			onehtml.WithLimits(onehtml.Limits{MaxDepth: -1, MaxNodes: -1, MaxAttributes: -1, MaxTotalAttributes: -1}))
 		if err != nil {
