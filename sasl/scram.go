@@ -226,7 +226,7 @@ func (m *scram) verify(serverFinal string) ([]byte, error) {
 	v, ok := strings.CutPrefix(first, "v=")
 	got, err := base64.StdEncoding.DecodeString(v)
 	if !ok || err != nil || expected == nil || !hmac.Equal(got, expected) {
-		return nil, exchangeError(m.name, "the server did not prove that it knows the password")
+		return nil, exchangeError(m.name, "%w", ErrServerProof)
 	}
 	m.serverSignature = expected
 	return []byte{}, nil
@@ -235,7 +235,7 @@ func (m *scram) verify(serverFinal string) ([]byte, error) {
 // Done fails when the server reports success without having sent its proof.
 func (m *scram) Done() error {
 	if m.step < 2 || m.serverSignature == nil {
-		return exchangeError(m.name, "success before the server proved that it knows the password")
+		return exchangeError(m.name, "%w", ErrServerProof)
 	}
 	return nil
 }

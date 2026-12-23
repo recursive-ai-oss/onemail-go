@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/base64"
+	"errors"
 	"io"
 	"net"
 	"slices"
@@ -559,6 +560,10 @@ func (c *Conn) Authenticate(ctx context.Context, m sasl.Mechanism) (*Result, err
 				} else {
 					answer, failed = m.Next(challenge)
 				}
+			}
+			if errors.Is(failed, sasl.ErrServerProof) {
+				c.w.Close()
+				return nil, failed
 			}
 			if failed != nil {
 				err = send(nil, "*")

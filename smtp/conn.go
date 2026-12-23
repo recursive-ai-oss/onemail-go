@@ -303,7 +303,8 @@ func (c *Conn) Authenticate(ctx context.Context, m sasl.Mechanism) (Reply, error
 			if err := m.Done(); err != nil {
 				// The server thinks the session is authenticated and the
 				// client does not trust it: it cannot go on.
-				return r, c.w.Fail(err)
+				c.w.Close()
+				return r, err
 			}
 			return r, nil
 		case 334:
@@ -318,6 +319,10 @@ func (c *Conn) Authenticate(ctx context.Context, m sasl.Mechanism) (Reply, error
 				response, err = m.Next(challenge)
 			}
 			if err != nil {
+				if errors.Is(err, sasl.ErrServerProof) {
+					c.w.Close()
+					return r, err
+				}
 				// "*" cancels the exchange.
 				if _, rerr := c.roundTrip(ctx, "*"); rerr != nil {
 					return r, errors.Join(err, rerr)

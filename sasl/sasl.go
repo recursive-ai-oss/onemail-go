@@ -54,6 +54,12 @@ var (
 	// the client's side: a challenge that is malformed or out of place, or a
 	// server that fails to prove itself.
 	ErrExchange = errors.New("sasl: authentication exchange failed")
+	// ErrServerProof reports a server that did not prove that it knows the
+	// password, though the mechanism requires it (SCRAM, RFC 5802 section 5):
+	// its proof was wrong, or it reported success without one. It may not be
+	// the server it claims to be. The error matches ErrExchange too, and the
+	// clients of smtp, imap and pop3 close the connection.
+	ErrServerProof = errors.New("the server did not prove that it knows the password")
 	// ErrCredentials reports credentials that cannot be put in a mechanism's
 	// message safely, such as a name holding the separator of its fields.
 	ErrCredentials = errors.New("sasl: credentials cannot be sent safely")

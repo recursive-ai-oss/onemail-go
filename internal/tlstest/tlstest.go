@@ -25,6 +25,8 @@ type Server struct {
 	// Client is the configuration that trusts the server.
 	Client *tls.Config
 
+	done chan struct{}
+
 	mu       sync.Mutex
 	bindings []string
 }
@@ -57,6 +59,7 @@ func Serve(t testing.TB, greeting string, reply func(line string) string) *Serve
 	}
 	s := &Server{Address: l.Addr().String(), Client: &tls.Config{RootCAs: roots, ServerName: "localhost"}}
 	done := make(chan struct{})
+	s.done = done
 	go func() {
 		defer close(done)
 		c, err := l.Accept()
@@ -102,4 +105,25 @@ func (s *Server) Bindings() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]string(nil), s.bindings...)
+}
+
+// Wait returns when the client's connection has ended.
+func (s *Server) Wait() { <-s.done }
+
+// Impostor answers the lines of a SCRAM exchange (RFC 5802) as a server that
+// does not know the password. Asked for its proof it sends a wrong one, or
+// with none set returns false, for the caller to report success without one.
+func Impostor(line, prefix string, none bool) (string, bool) {
+	data, err := base64.StdEncoding.DecodeString(line[strings.LastIndexByte(line, ' ')+1:])
+	if err != nil {
+		return "", false
+	}
+	message := string(data)
+	if _, nonce, ok := strings.Cut(message, ",r="); ok && !strings.HasPrefix(message, "c=") {
+		return prefix + base64.StdEncoding.EncodeToString([]byte("r="+nonce+"x,s=c2FsdA==,i=4096")), true
+	}
+	if none || !strings.HasPrefix(message, "c=") {
+		return "", false
+	}
+	return prefix + base64.StdEncoding.EncodeToString([]byte("v=c2FsdA==")), true
 }
