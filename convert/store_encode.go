@@ -459,6 +459,9 @@ func identifier(s string) string {
 // the messages that may still be read: without it, items that each hold several
 // more would grow with the power of the depth.
 func (c *config) viewAt(it item.Item, depth int, left *int) (*eml.Message, item.LossReport, error) {
+	if err := stale(it); err != nil {
+		return nil, nil, err
+	}
 	var losses item.LossReport
 	lose := func(name string, code item.Code, reason string) {
 		losses = append(losses, item.Loss{Family: item.Family(it.Provenance().Format), Name: name, Kind: item.LossDropped,
@@ -598,8 +601,20 @@ func (c *config) viewAt(it item.Item, depth int, left *int) (*eml.Message, item.
 	return m, losses, nil
 }
 
+// stale is [mapi.Message.Stale] of the Outlook item behind it, if there is
+// one.
+func stale(it item.Item) error {
+	if m, ok := mapi.Of(it); ok {
+		return m.Stale()
+	}
+	return nil
+}
+
 // sourceOf makes a store item of one item held by itself.
 func sourceOf(it item.Item) (*srcItem, error) {
+	if err := stale(it); err != nil {
+		return nil, err
+	}
 	var s *srcItem
 	switch v := it.(type) {
 	case *eml.Message:

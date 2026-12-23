@@ -214,12 +214,16 @@ func logicalObject(adjusted bool, o *mapi.Object, skip ...mapi.ID) string {
 			continue
 		}
 		h := sha256.New()
+		failed := ""
 		for i := range p.Count() {
 			v, err := p.BytesAt(i)
+			if err != nil {
+				failed = " " + err.Error()
+			}
 			fmt.Fprint(h, len(v), err)
 			h.Write(v)
 		}
-		lines = append(lines, fmt.Sprintf("%04x %x %x", uint16(p.ID()), p.Type(), h.Sum(nil)[:6]))
+		lines = append(lines, fmt.Sprintf("%04x %x %x", uint16(p.ID()), p.Type(), h.Sum(nil)[:6])+failed)
 	}
 	slices.Sort(lines)
 	return "{" + strings.Join(lines, ";") + "}"
@@ -516,6 +520,12 @@ func (m *model) under(id, top ndb.NID) bool {
 	return false
 }
 
+// kept is a message of the editor kept unread, and what it held when read.
+type kept struct {
+	m     *pst.Message
+	whole string
+}
+
 // sequence runs one random session and checks it.
 func sequence(t *testing.T, kind int, steer []byte) {
 	r := rand.New(&choices{steer, rand.NewPCG(uint64(kind), uint64(len(steer)))})
@@ -582,6 +592,7 @@ func sequence(t *testing.T, kind int, steer []byte) {
 		lastState, defects, before = next, now, after
 		md = newModel(before)
 	}
+	var held []*kept
 	for range 4 + r.IntN(20) {
 		var msgs, dirs []ndb.NID
 		for _, id := range slices.Sorted(maps.Keys(md.parent)) {
@@ -753,6 +764,78 @@ func sequence(t *testing.T, kind int, steer []byte) {
 			}
 		} else {
 			trace = append(trace, fmt.Sprintf("%s(%s)", opNames[op], what))
+		}
+
+		// A message is kept unread across what follows, and used later.
+		switch r.IntN(8) {
+		case 0:
+			id := pickM()
+			fresh, err := e.Message(id)
+			if err != nil {
+				break
+			}
+			m, err := e.Message(id)
+			must(t, err)
+			h := &kept{m, logicalObject(adjusted, &fresh.Object) + logicalRest(adjusted, fresh.Message)}
+			if len(held) < 3 {
+				held = append(held, h)
+			} else {
+				held[r.IntN(3)] = h
+			}
+			trace = append(trace, fmt.Sprintf("hold(%x)", id))
+		case 1, 2:
+			if len(held) == 0 {
+				break
+			}
+			h := held[r.IntN(len(held))]
+			// The folders may have changed with what was just done.
+			folders := e.Folders()
+			var id ndb.NID
+			var err error
+			use := r.IntN(4)
+			switch use {
+			case 0:
+				// Only the lists, which later uses then have.
+				_, rerr := h.m.RecipientTable()
+				_, aerr := h.m.AttachmentTable()
+				trace = append(trace, fmt.Sprintf("peek(%x)%v,%v", h.m.ID, rerr, aerr))
+			case 1:
+				got := logicalObject(adjusted, &h.m.Object) + logicalRest(adjusted, h.m.Message)
+				if !adjusted && got != h.whole && !strings.Contains(got, pst.ErrStale.Error()) {
+					fail("held %x reads short without an error\n was %s\n now %s", h.m.ID, h.whole, got)
+				}
+				trace = append(trace, fmt.Sprintf("read(%x)", h.m.ID))
+			case 2:
+				f := folders[r.IntN(len(folders))]
+				id, err = e.AddMessage(f, h.m.Message)
+				if err == nil {
+					md.parent[id], md.added[id] = f, true
+				}
+				trace = append(trace, fmt.Sprintf("add-held(%x->%x)%v", h.m.ID, id, err))
+			case 3:
+				id = h.m.ID
+				if _, ok := md.parent[id]; !ok || r.IntN(2) == 0 {
+					for _, other := range slices.Sorted(maps.Keys(md.parent)) {
+						if isMessage(other) && r.IntN(3) == 0 {
+							id = other
+						}
+					}
+				}
+				err = e.ReplaceMessage(id, h.m.Message)
+				if err == nil {
+					md.changed[id] = true
+				}
+				trace = append(trace, fmt.Sprintf("replace-held(%x with %x)%v", id, h.m.ID, err))
+			}
+			if use >= 2 && err == nil && !adjusted {
+				after, aerr := e.Message(id)
+				if aerr != nil {
+					fail("held %x: unreadable after: %v", id, aerr)
+				}
+				if got := logicalObject(adjusted, &after.Object) + logicalRest(adjusted, after.Message); got != h.whole {
+					fail("held %x stored short as %x\n was %s\n now %s", h.m.ID, id, h.whole, got)
+				}
+			}
 		}
 	}
 	commit()

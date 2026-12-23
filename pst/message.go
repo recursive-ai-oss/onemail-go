@@ -1,6 +1,8 @@
 package pst
 
 import (
+	"fmt"
+	"io"
 	"slices"
 
 	"recursiveai.org/go/onemail/item"
@@ -49,18 +51,19 @@ const (
 // A message that no longer fits a limit is still there to be listed: it has the
 // cells of its row, when the caller read it from a table, and the defect.
 func (s *Store) message(n ndb.Node, folder *Folder, index int64, row func() ([]mapi.Property, error)) (*Message, error) {
-	return s.messageWithin(s.walk, n, folder, index, row)
+	return s.messageWithin(s.walk, nil, n, folder, index, row)
 }
 
 // messageWithin reads a message that counts towards w, which is nil when only
-// the limits of one message are to apply.
-func (s *Store) messageWithin(w *walk, n ndb.Node, folder *Folder, index int64, row func() ([]mapi.Property, error)) (*Message, error) {
+// the limits of one message are to apply. gone, when not nil, says whether what
+// is read later is still there (see [Editor.staleCheck]).
+func (s *Store) messageWithin(w *walk, gone func() error, n ndb.Node, folder *Folder, index int64, row func() ([]mapi.Property, error)) (*Message, error) {
 	p := item.Provenance{Format: s.Format(), Offset: -1, Length: -1, Index: index}
 	if folder != nil {
 		p.Folder = folder.Path()
 	}
 	p.Recovery = s.recovery
-	shared := &tree{s: s, walk: w, node: n.NID, format: p, left: s.limits.MaxEmbeddedMessages,
+	shared := &tree{s: s, walk: w, gone: gone, node: n.NID, format: p, left: s.limits.MaxEmbeddedMessages,
 		budget: budget{s.limits.MaxMessageBytes},
 		most:   scaled(s.limits.MaxExpandedBytes, 64<<20, s.times(), s.f.Size())}
 	own := &part{}
@@ -84,7 +87,21 @@ func (s *Store) messageWithin(w *walk, n ndb.Node, folder *Folder, index int64, 
 	}
 	file := s.f
 	return &Message{Message: m, ID: n.NID, Associated: n.NID.Type() == ndb.NIDTypeAssocMessage, Folder: folder,
-		failed: func() (bool, error) { return ndbhook.ChecksumFailed(file, uint64(n.Data), uint64(n.Sub)) }}, nil
+		failed: func() (bool, error) {
+			if err := shared.stale(); err != nil {
+				return false, err
+			}
+			// The properties are read again for this, too.
+			if shared.gone != nil {
+				if _, ok, err := file.Block(n.Data); err != nil || !ok {
+					if err == nil {
+						err = fmt.Errorf("%w: %#x has been changed", ErrStale, uint32(n.NID))
+					}
+					return false, err
+				}
+			}
+			return ndbhook.ChecksumFailed(file, uint64(n.Data), uint64(n.Sub))
+		}}, nil
 }
 
 // times is how many times its length a store's content is taken to be at most,
@@ -99,6 +116,9 @@ func (s *Store) times() int64 {
 // tree is what a message of a folder and the messages embedded in it share.
 type tree struct {
 	s *Store
+	// gone, of a message of an editor, reports that the file no longer holds
+	// it.
+	gone func() error
 	// walk is what the message counts towards besides its own limits.
 	walk   *walk
 	node   ndb.NID
@@ -112,6 +132,68 @@ type tree struct {
 	most   int64
 	// over reports that the message itself did not fit.
 	over bool
+}
+
+// stale reports that nothing more of the tree can be read.
+func (t *tree) stale() error {
+	if t.gone == nil {
+		return nil
+	}
+	return t.gone()
+}
+
+// keep returns a value read from the file when asked for, so that asking once
+// it is gone says so.
+func (t *tree) keep(c item.Content) item.Content {
+	if t.gone == nil {
+		return c
+	}
+	return held{c, t.gone}
+}
+
+// held is a value of an editor's message that is still in the file.
+type held struct {
+	item.Content
+	gone func() error
+}
+
+// Stale reports that the value can no longer be read.
+func (h held) Stale() error { return h.gone() }
+
+func (h held) Incomplete() bool { return item.Incomplete(h.Content) }
+
+func (h held) Size() (int64, error) {
+	if err := h.gone(); err != nil {
+		return 0, err
+	}
+	return h.Content.Size()
+}
+
+func (h held) Open() (io.ReadCloser, error) {
+	if err := h.gone(); err != nil {
+		return nil, err
+	}
+	r, err := h.Content.Open()
+	if err != nil {
+		return nil, err
+	}
+	return heldReader{r, h.gone}, nil
+}
+
+// heldReader says why a value stopped being readable while it was read.
+type heldReader struct {
+	io.ReadCloser
+	gone func() error
+}
+
+func (r heldReader) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	if err != nil && err != io.EOF {
+		if stale := r.gone(); stale != nil {
+			err = stale
+		}
+	}
+	return n, err
 }
 
 // part is one message of a tree, which says itself when a limit left part of
@@ -177,8 +259,19 @@ func (t *tree) message(data, subnodes ndb.BID, sub ndb.NID, p item.Provenance, a
 		mapi.WithMaxDefects(t.s.limits.MaxDefects),
 		mapi.WithProperties(mapi.NewBag(props...)),
 		mapi.WithProvenance(p),
-		mapi.WithRecipients(func() ([]*mapi.Recipient, error) { return t.recipients(entries, sub, own) }),
-		mapi.WithAttachments(func() ([]*mapi.Attachment, error) { return t.attachments(entries, sub, above, own) }),
+		mapi.WithStaleCheck(t.gone),
+		mapi.WithRecipients(func() ([]*mapi.Recipient, error) {
+			if err := t.stale(); err != nil {
+				return nil, err
+			}
+			return t.recipients(entries, sub, own)
+		}),
+		mapi.WithAttachments(func() ([]*mapi.Attachment, error) {
+			if err := t.stale(); err != nil {
+				return nil, err
+			}
+			return t.attachments(entries, sub, above, own)
+		}),
 	)
 	// What was cut before there was a message to say so.
 	if own.m = m; own.cut {

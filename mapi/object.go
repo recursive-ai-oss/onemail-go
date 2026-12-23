@@ -182,6 +182,7 @@ type Message struct {
 	loadAttachments func() ([]*Attachment, error)
 	recipientsErr   error
 	attachmentsErr  error
+	stale           func() error
 
 	provenance item.Provenance
 	maxDefects int
@@ -203,6 +204,71 @@ func WithRecipients(load func() ([]*Recipient, error)) Option {
 // first asked for. It is called at most once.
 func WithAttachments(load func() ([]*Attachment, error)) Option {
 	return func(m *Message) { m.loadAttachments = load }
+}
+
+// WithStaleCheck sets a function that reports, with an error, that what the
+// message has not yet read can no longer be read: for a source that can lose
+// it, such as a store being edited. [Message.Stale] asks it. The functions of
+// [WithRecipients] and [WithAttachments] must report the same themselves.
+func WithStaleCheck(check func() error) Option {
+	return func(m *Message) { m.stale = check }
+}
+
+// Stale returns the reason why part of the message, its recipients,
+// attachments or attached messages can no longer be read from where the
+// message came from, and nil when nothing of it is known to be gone. A message
+// built in memory or read from a file that does not change is never stale. It
+// reads nothing. Writers and converters ask it before anything else, so that
+// a stale message is refused rather than taken for a shorter one; a caller
+// that uses methods without an error result on such a message should too.
+//
+// A property value says so for itself with a method Stale() error on its
+// [item.Content], and a list that failed to load by the error of its table.
+func (m *Message) Stale() error {
+	if m == nil {
+		return nil
+	}
+	var gone error
+	values := func(o *Object) {
+		for p := range o.Props.All() {
+			if v, ok := p.lazy.(interface{ Stale() error }); ok && gone == nil {
+				gone = v.Stale()
+			}
+		}
+	}
+	stack, seen := []*Message{m}, map[*Message]bool{}
+	for len(stack) > 0 && gone == nil {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if seen[n] {
+			continue
+		}
+		seen[n] = true
+		pending := n.loadRecipients != nil || n.loadAttachments != nil
+		// What failed to load stays failed.
+		failed := []error{n.recipientsErr, n.attachmentsErr}
+		values(&n.Object)
+		for _, r := range n.recipients {
+			values(&r.Object)
+		}
+		for _, a := range n.attachments {
+			values(&a.Object)
+			pending = pending || a.load != nil
+			failed = append(failed, a.loadErr)
+			if a.message != nil {
+				stack = append(stack, a.message)
+			}
+		}
+		for _, err := range failed {
+			if gone == nil {
+				gone = err
+			}
+		}
+		if gone == nil && pending && n.stale != nil {
+			gone = n.stale()
+		}
+	}
+	return gone
 }
 
 // WithProvenance records where the message was read from. The default has no

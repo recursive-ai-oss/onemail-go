@@ -22,6 +22,9 @@ import (
 // [WithoutPhoto] and [WithLimits]. An error means the item's attachments could
 // not be read.
 func ToVCard(m *mapi.Message, opts ...Option) (*contact.File, item.LossReport, error) {
+	if err := m.Stale(); err != nil {
+		return nil, nil, err
+	}
 	vc := &vcardWriter{c: newConfig(opts), used: keys()}
 	out := contact.New()
 	var err error

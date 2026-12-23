@@ -423,6 +423,11 @@ func (w *itemWriter) finishTable(t *ltp.TableBuilder, nid ndb.NID) (ndb.Subnode,
 func (w *itemWriter) message(m *mapi.Message, nid ndb.NID, depth int) (written, error) {
 	var out written
 	if depth == 0 {
+		// A message of an editor that has lost part of it is not written
+		// without that part.
+		if err := m.Stale(); err != nil {
+			return out, err
+		}
 		w.open, w.embedded = map[*mapi.Message]bool{}, 0
 	}
 	w.open[m] = true

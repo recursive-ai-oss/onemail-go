@@ -25,6 +25,9 @@ import (
 // [WithoutMicrosoftExtensions]. An error means the item's recipients,
 // attachments or body could not be read.
 func ToICalendar(m *mapi.Message, opts ...Option) (*calendar.Calendar, item.LossReport, error) {
+	if err := m.Stale(); err != nil {
+		return nil, nil, err
+	}
 	ic := &icalConv{c: newConfig(opts), used: keys()}
 	out := calendar.New()
 	root := out.Document().Root.Components("VCALENDAR")[0]

@@ -260,7 +260,11 @@ func (r *reading) storedProperty(id uint16, t mapi.PropType, v ltp.Value) (p map
 	}
 	rc.Close()
 	if !t.Multi() {
-		p = mapi.NewLazyProperty(mapi.ID(id), t, v)
+		var c item.Content = v
+		if r.tree != nil {
+			c = r.tree.keep(c)
+		}
+		p = mapi.NewLazyProperty(mapi.ID(id), t, c)
 		r.name(&p)
 		return p, true, nil
 	}

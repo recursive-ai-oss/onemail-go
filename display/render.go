@@ -10,6 +10,7 @@ import (
 
 	"recursiveai.org/go/onemail/internal/visible"
 	"recursiveai.org/go/onemail/item"
+	"recursiveai.org/go/onemail/mapi"
 )
 
 // View is a whole item as display HTML.
@@ -56,6 +57,9 @@ func Render(it item.Item, opts ...Option) (View, error) {
 	// A nil item, a nil pointer in the interface included, has nothing to show.
 	if r := reflect.ValueOf(it); it == nil || r.Kind() == reflect.Pointer && r.IsNil() {
 		return v, nil
+	}
+	if err := stale(it); err != nil {
+		return v, err
 	}
 	o := newOptions(opts)
 	body, err := BestBody(it, opts...)
@@ -156,6 +160,16 @@ func Render(it item.Item, opts ...Option) (View, error) {
 func visibleLine(s string) string { return visible.Line(s) }
 
 func appendLine(b []byte, s string) []byte { return appendText(b, visibleLine(s)) }
+
+// stale returns the reason why part of an Outlook item can no longer be read
+// from the store being edited that it came from (see [mapi.Message.Stale]):
+// shown without that part, it would pass for the whole item.
+func stale(it item.Item) error {
+	if m, ok := mapi.Of(it); ok {
+		return m.Stale()
+	}
+	return nil
+}
 
 func appendHeader(b []byte, it item.Item) []byte {
 	b = append(b, `<div class="omx-header">`...)

@@ -116,6 +116,11 @@ func compose(orig item.Item, v verb, opts []Option) (*Result, error) {
 	if orig == nil {
 		return nil, errNilOriginal
 	}
+	if m, ok := mapi.Of(orig); ok {
+		if err := m.Stale(); err != nil {
+			return nil, err
+		}
+	}
 	c := newComposer(opts)
 
 	original, _ := orig.Subject()

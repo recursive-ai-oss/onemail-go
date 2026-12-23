@@ -24,6 +24,9 @@ func CalendarOf(it item.Item) (*calendar.Calendar, error) {
 	if !ok {
 		return nil, nil
 	}
+	if err := m.Stale(); err != nil {
+		return nil, err
+	}
 	if _, ok := m.Appointment(); !ok {
 		if _, ok := m.Task(); !ok {
 			return nil, nil

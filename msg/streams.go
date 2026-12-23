@@ -24,6 +24,9 @@ type Stream struct {
 // read from a file does. For a message read from a sound file, the streams are
 // the file's own. The default limits of writing apply.
 func Streams(m *mapi.Message) ([]Stream, error) {
+	if err := m.Stale(); err != nil {
+		return nil, err
+	}
 	c := newWriteConfig([]WriteOption{WithStrings(StringsAsGiven), WithoutRequiredProperties(), WithEmptyStrings()})
 	var out []Stream
 	p := &planner{writeConfig: c, ctx: context.Background(), names: map[mapi.PropertyName]int{}}

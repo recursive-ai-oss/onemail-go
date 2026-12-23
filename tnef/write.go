@@ -46,6 +46,9 @@ const CodeAttachmentIncomplete item.Code = "attachment-incomplete"
 func Write(w io.Writer, m *mapi.Message, opts ...Option) (item.LossReport, error) {
 	cfg := newConfig(opts)
 	e := &encoder{cfg: &cfg, named: map[mapi.PropertyName]mapi.ID{}}
+	if err := m.Stale(); err != nil {
+		return e.losses, err
+	}
 	out, err := e.encode(m)
 	if err != nil {
 		return e.losses, err

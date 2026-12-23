@@ -239,7 +239,7 @@ func (t *tree) object(r *reading, a *mapi.Attachment, place ndb.NID, above []ndb
 			h.missing(place, uint16(idAttachDataObject), mapi.TypeObject, true)
 			content = incompleteContent{d}
 		}
-		stored := mapi.NewLazyProperty(idAttachDataObject, mapi.TypeObject, content)
+		stored := mapi.NewLazyProperty(idAttachDataObject, mapi.TypeObject, t.keep(content))
 		stored.Flags = 0
 		a.Props.Set(stored)
 		return nil
@@ -273,6 +273,9 @@ func (t *tree) object(r *reading, a *mapi.Attachment, place ndb.NID, above []ndb
 	format := t.format
 	format.Index = -1
 	a.SetMessageLoader(func() (*mapi.Message, error) {
+		if err := t.stale(); err != nil {
+			return nil, err
+		}
 		inner := &part{}
 		m, err := t.message(e.Data, e.Sub, place<<16^e.NID, format, above, inner)
 		if m == nil && err == nil {

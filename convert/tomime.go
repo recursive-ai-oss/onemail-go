@@ -39,6 +39,9 @@ import (
 // [WithTNEFMessage]. An error means that a table or content of the item could
 // not be read.
 func ToMIME(m *mapi.Message, opts ...Option) (*eml.Message, item.LossReport, error) {
+	if err := m.Stale(); err != nil {
+		return nil, nil, err
+	}
 	ex := &exporter{c: newConfig(opts), open: map[*mapi.Message]bool{}, seen: map[*mapi.Message]bool{}}
 	ex.repeated = int64(ex.c.limits.MaxRepeatedBytes)
 	root, err := ex.message(m, "", 0)

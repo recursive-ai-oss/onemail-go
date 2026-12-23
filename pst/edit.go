@@ -33,6 +33,11 @@ var (
 	// disagree, so deleting or moving it could destroy or lose something that
 	// another folder lists. Nothing was changed.
 	ErrMembership = errors.New("pst: the folder tables and the item disagree about where it is")
+	// ErrStale is returned for reading what a [Message] of [Editor.Message]
+	// had not yet read, once the editor no longer holds it: the message was
+	// replaced, changed or deleted, the change that made it was rolled back,
+	// or the editor is closed.
+	ErrStale = errors.New("pst: the message is no longer there to read")
 	// ErrCommitted is [ndb.ErrCommitted]: the changes are the state of the
 	// file, and finishing failed afterwards. Do not make them again.
 	ErrCommitted = ndb.ErrCommitted
@@ -113,10 +118,12 @@ func WithAutoCommit(rows int) EditOption {
 // Search folders' results and the search queues are not maintained. An Editor
 // is not safe for concurrent use.
 type Editor struct {
-	db    *ndb.Editor
-	cfg   editConfig
-	wcfg  writeConfig
-	items itemWriter
+	// closed is set by Close.
+	closed bool
+	db     *ndb.Editor
+	cfg    editConfig
+	wcfg   writeConfig
+	items  itemWriter
 
 	// store is the store as last committed, with the names added since.
 	store   *Store
@@ -433,9 +440,23 @@ func (e *Editor) Messages(folder ndb.NID, associated bool) ([]ndb.NID, error) {
 	return slices.Sorted(maps.Keys(ids)), nil
 }
 
-// Message reads a message as it is with the changes, to be looked at or to be
-// changed and given to [Editor.ReplaceMessage]. What it has not yet read is
-// readable until the message is replaced or deleted and that is committed.
+// Message reads a message as it is with the changes, to be looked at, changed
+// and given to [Editor.ReplaceMessage], or added elsewhere.
+//
+// Its recipients, attachments, attached messages and longer values are read
+// when first asked for. They can be read until the message is replaced, has
+// properties set or deleted, or is deleted itself (also by
+// [Editor.DeleteFolder]), until the change that made it is rolled back, or
+// until the editor is closed. Commits, moves and changes of other things leave
+// them readable.
+// Whatever was read by then stays usable: the lists and attached messages, and
+// values that are in memory. Longer values are read from the file each time.
+// Reading anything that is gone gives [ErrStale], and so does every writer and
+// converter given such a message. The methods that have no error result, such
+// as Subject or Recipients, show what is gone as absent: ask
+// [mapi.Message.Stale] first when the message may be stale. To remove a
+// message and add it again elsewhere, use [Editor.MoveMessage], or add it
+// before deleting it.
 //
 // The limits of one message apply, not those on reading a whole store (see
 // [Limits.MaxWalkBytes]). What a limit still leaves out, the message says in
@@ -447,11 +468,47 @@ func (e *Editor) Message(id ndb.NID) (*Message, error) {
 	}
 	// What one caller reads must not shorten what the next one gets, which
 	// may be written back over the stored message.
-	m, err := e.store.messageWithin(nil, n, nil, -1, nil)
+	gone, err := e.staleCheck(n)
+	if err != nil {
+		return nil, err
+	}
+	m, err := e.store.messageWithin(nil, gone, n, nil, -1, nil)
 	if m == nil && err == nil {
 		err = fmt.Errorf("%w: %#x cannot be read", ErrItemNotFound, uint32(id))
 	}
 	return m, err
+}
+
+// staleCheck returns the function that reports whether what is read later of
+// the node n is still there. All of that is under its subnode tree. Blocks are
+// never changed or numbered again, and a block holds its references to those
+// below it, so while the root of the tree is there, so is everything under it.
+func (e *Editor) staleCheck(n ndb.Node) (func() error, error) {
+	file := e.db.File()
+	root := n.Sub
+	if root != 0 {
+		// A tree that is missing already is damage, reported as such.
+		_, ok, err := file.Block(root)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			root = 0
+		}
+	}
+	return func() error {
+		if e.closed {
+			return fmt.Errorf("%w: %#x: the editor is closed", ErrStale, uint32(n.NID))
+		}
+		if root == 0 {
+			return nil
+		}
+		_, ok, err := file.Block(root)
+		if err == nil && !ok {
+			err = fmt.Errorf("%w: %#x has been changed or deleted", ErrStale, uint32(n.NID))
+		}
+		return err
+	}, nil
 }
 
 // readsWhole returns an error matching [ErrLossy] unless everything the message
@@ -1366,7 +1423,10 @@ func (e *Editor) Rollback() error {
 }
 
 // Close drops what is not committed and closes the file [OpenEditor] opened.
-func (e *Editor) Close() error { return e.db.Close() }
+func (e *Editor) Close() error {
+	e.closed = true
+	return e.db.Close()
+}
 
 // Commit makes the changes the state of the file. An error matching
 // [ErrCommitted] means it did, and that finishing failed. Any other error from

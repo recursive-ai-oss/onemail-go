@@ -207,6 +207,9 @@ func plan(ctx context.Context, w io.Writer, m *mapi.Message, c writeConfig) (*pl
 	if m == nil {
 		return p, errNoMessage
 	}
+	if err := m.Stale(); err != nil {
+		return p, err
+	}
 	if c.strings == StringsANSI {
 		e, ok := codePage(c.codePage)
 		if !ok {
