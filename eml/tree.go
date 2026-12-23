@@ -550,6 +550,33 @@ func writeEntity(w io.Writer, e *Entity) (int64, error) {
 		return err
 	}
 	err := e.walk(e.lineEnding(), true, func(data []byte, rest item.Content) error {
+		// A text held in memory is gathered with the lines around it; a short
+		// one that has to be encoded goes straight to where they are gathered.
+		short := false
+		switch c := rest.(type) {
+		case textContent:
+			data, rest = c, nil
+		case *encodedContent:
+			t, ok := c.src.(textContent)
+			short = ok && len(t) < heldSize
+		}
+		if short {
+			if len(held) >= heldSize {
+				if err := flush(); err != nil {
+					return err
+				}
+			}
+			if borrowed == nil {
+				borrowed = outputs.Get().(*[]byte)
+				held = (*borrowed)[:0]
+			}
+			c := rest.(*encodedContent)
+			enc := encoderFor((*appender)(&held), c.encoding, c.eol)
+			if _, err := enc.Write(c.src.(textContent)); err != nil {
+				return err
+			}
+			return enc.Close()
+		}
 		if rest == nil && len(data) < heldSize {
 			if len(held)+len(data) > heldSize {
 				if err := flush(); err != nil {
@@ -588,6 +615,14 @@ func writeEntity(w io.Writer, e *Entity) (int64, error) {
 		outputs.Put(borrowed)
 	}
 	return total, err
+}
+
+// appender gathers what is written to it.
+type appender []byte
+
+func (a *appender) Write(p []byte) (int, error) {
+	*a = append(*a, p...)
+	return len(p), nil
 }
 
 // heldSize is how much of a message's small pieces one write takes. It is less

@@ -13,25 +13,14 @@ import (
 // a literal announced at the end of a line is read, and the values go on in the
 // line that follows it. Lists are kept on an explicit stack.
 func (r *Reader) values(res *Response, line []byte, pos int, literals bool) ([]Value, error) {
-	stack := append(r.stack[:0], nil)
-	defer func() {
-		clear(stack)
-		r.stack = stack[:0]
-	}()
+	r.open, r.marks = r.open[:0], r.marks[:0]
+	defer r.release()
 	add := func(v Value) error {
 		if r.count++; r.count > r.lim.MaxItems {
 			return &item.LimitError{Limit: "response items", Max: int64(r.lim.MaxItems)}
 		}
-		top := len(stack) - 1
-		stack[top] = append(stack[top], v)
+		r.open = append(r.open, v)
 		return nil
-	}
-	pop := func() {
-		top := len(stack) - 1
-		list := stack[top]
-		stack[top] = nil
-		stack = stack[:top]
-		stack[top-1] = append(stack[top-1], Value{Kind: KindList, List: list})
 	}
 	lastClose := bytes.LastIndexByte(line, ']')
 	for {
@@ -44,7 +33,7 @@ func (r *Reader) values(res *Response, line []byte, pos int, literals bool) ([]V
 		var err error
 		switch c := line[pos]; {
 		case c == '(':
-			if len(stack) > r.lim.MaxNesting {
+			if len(r.marks) >= r.lim.MaxNesting {
 				r.defect(res, DefectNestingTooDeep, pos)
 				if err := add(Value{Kind: KindAtom, Data: line[pos:]}); err != nil {
 					return nil, err
@@ -54,21 +43,18 @@ func (r *Reader) values(res *Response, line []byte, pos int, literals bool) ([]V
 						return nil, err
 					}
 				}
-				for len(stack) > 1 {
-					pop()
-				}
-				return stack[0], nil
+				return r.closeAll(), nil
 			}
-			stack = append(stack, nil)
+			r.marks = append(r.marks, len(r.open))
 			pos++
 		case c == ')':
-			if len(stack) == 1 {
+			if len(r.marks) == 0 {
 				r.defect(res, DefectMalformed, pos)
 			} else {
 				if r.count++; r.count > r.lim.MaxItems {
 					return nil, &item.LimitError{Limit: "response items", Max: int64(r.lim.MaxItems)}
 				}
-				pop()
+				r.pop()
 			}
 			pos++
 		case c == '"':
@@ -82,8 +68,8 @@ func (r *Reader) values(res *Response, line []byte, pos int, literals bool) ([]V
 			if literals {
 				if size, ok := literalAt(line, pos); ok {
 					var name []byte
-					if top := stack[len(stack)-1]; len(top) > 0 {
-						name = top[len(top)-1].Data
+					if n := len(r.open); n > 0 && (len(r.marks) == 0 || n > r.marks[len(r.marks)-1]) {
+						name = r.open[n-1].Data
 					}
 					v, err := r.literal(res, name, size, pos)
 					if err != nil {
@@ -125,13 +111,46 @@ func (r *Reader) values(res *Response, line []byte, pos int, literals bool) ([]V
 			return nil, err
 		}
 	}
-	if len(stack) > 1 {
+	if len(r.marks) > 0 {
 		r.defect(res, DefectUnterminatedList, pos)
-		for len(stack) > 1 {
-			pop()
-		}
 	}
-	return slices.Clip(stack[0]), nil
+	return r.closeAll(), nil
+}
+
+// pop closes the innermost open list.
+func (r *Reader) pop() {
+	top := len(r.marks) - 1
+	start := r.marks[top]
+	r.marks = r.marks[:top]
+	list := Value{Kind: KindList, List: sized(r.open[start:])}
+	clear(r.open[start:])
+	r.open = append(r.open[:start], list)
+}
+
+// closeAll closes what is open and returns the values of the response.
+func (r *Reader) closeAll() []Value {
+	for len(r.marks) > 0 {
+		r.pop()
+	}
+	return sized(r.open)
+}
+
+// sized copies values into a slice of their own, nil when there are none.
+func sized(values []Value) []Value {
+	if len(values) == 0 {
+		return nil
+	}
+	out := make([]Value, len(values))
+	copy(out, values)
+	return out
+}
+
+// release drops what a response left behind, and the room a long one took.
+func (r *Reader) release() {
+	clear(r.open)
+	if cap(r.open) > 1024 || cap(r.marks) > 1024 {
+		r.open, r.marks = nil, nil
+	}
 }
 
 // unquote reads a quoted string from pos, just after its opening quote.

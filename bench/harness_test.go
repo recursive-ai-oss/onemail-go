@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -41,7 +42,8 @@ func register(name string, build func() ([]row, error)) {
 	}{name, sync.OnceValues(build)})
 }
 
-// ours is the name of this library's contender in every row.
+// ours is the name of this library's contender in every row. Further
+// contenders of ours, with another option, have it as a prefix.
 const ours = "onemail"
 
 func safe(f func() error) (err error) {
@@ -69,7 +71,7 @@ func TestCorrect(t *testing.T) {
 					switch {
 					case err == nil:
 						t.Logf("CHECK %s/%s ok", r.name, c.name)
-					case c.name == ours:
+					case strings.HasPrefix(c.name, ours):
 						t.Errorf("CHECK %s/%s: %v", r.name, c.name, err)
 					default:
 						t.Logf("CHECK %s/%s WRONG: %.300v", r.name, c.name, err)

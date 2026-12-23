@@ -1,6 +1,7 @@
 package wire
 
 import (
+	"bufio"
 	"bytes"
 	"compress/flate"
 	"context"
@@ -21,6 +22,7 @@ const (
 	initialBuffer = 4 << 10
 	writeBuffer   = 32 << 10
 	writeChunk    = 64 << 10
+	readAhead     = 64 << 10 // buffer of a connection that reads long literals
 )
 
 // Conn is a connection to a mail server. One goroutine may read while another
@@ -197,7 +199,7 @@ func (c *Conn) handshake(parent, bounded context.Context) error {
 	if conf.ServerName == "" {
 		conf.ServerName = c.host
 	}
-	tc := tls.Client(c.nc, conf)
+	tc := tls.Client(&tlsSocket{c.nc, bufio.NewReaderSize(c.nc, readAhead)}, conf)
 	// Deadlines of earlier reads and writes must not cut the handshake short.
 	c.nc.SetDeadline(time.Time{})
 	if err := tc.HandshakeContext(bounded); err != nil {
@@ -210,6 +212,15 @@ func (c *Conn) handshake(parent, bounded context.Context) error {
 	c.nc, c.src, c.secure = tc, tc, true
 	return nil
 }
+
+// tlsSocket is what TLS reads from: a buffer over the connection, so that the
+// records that have arrived are taken in fewer system calls.
+type tlsSocket struct {
+	net.Conn
+	r *bufio.Reader
+}
+
+func (s *tlsSocket) Read(p []byte) (int, error) { return s.r.Read(p) }
 
 // Compress puts raw DEFLATE (RFC 1951) around both directions, as COMPRESS does
 // (RFC 4978). Like StartTLS it refuses when input is already buffered.
@@ -388,10 +399,17 @@ func (c *Conn) Read(ctx context.Context, p []byte) (int, error) {
 		if err := c.Err(); err != nil {
 			return 0, err
 		}
-		if len(p) >= initialBuffer {
+		// A long read goes past the buffer. Without TLS a longer one is
+		// worth it: the middle of a literal is then read together with what
+		// follows it, in a third of the system calls. A TLS connection
+		// gives one record a call, so buffering would only add a copy.
+		if len(p) >= readAhead || len(p) >= initialBuffer && (c.secure || c.zw != nil) {
 			n, err := c.receive(ctx, p)
 			c.trace(false, p[:n])
 			return n, err
+		}
+		if len(p) >= initialBuffer && len(c.buf) < readAhead {
+			c.buf, c.r, c.w = make([]byte, readAhead), 0, 0
 		}
 		if err := c.fill(ctx); err != nil {
 			return 0, err

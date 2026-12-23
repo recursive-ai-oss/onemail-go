@@ -84,7 +84,10 @@ type Reader struct {
 	size   int64 // bytes held
 	offset int64 // bytes of the response consumed before the current line
 	count  int   // values
-	stack  [][]Value
+	// The values of the lists still open, one after another, and where each
+	// nested list starts. A finished list is copied out at its own size.
+	open  []Value
+	marks []int
 }
 
 // NewReader returns a Reader on r with the given limits.
@@ -148,7 +151,7 @@ func (r *Reader) Buffered() int { return r.src.Buffered() }
 // input is not an error: it is reported in Response.Defects. Only the
 // underlying reader, a limit (*item.LimitError) or a LiteralHandler fail.
 func (r *Reader) ReadResponse() (*Response, error) {
-	r.size, r.offset, r.count, r.stack = 0, 0, 0, r.stack[:0]
+	r.size, r.offset, r.count = 0, 0, 0
 	res := &Response{utf8: r.utf8}
 	line, err := r.readLine(res, true)
 	if err != nil {

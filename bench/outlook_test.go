@@ -109,6 +109,17 @@ func unicodeText(b []byte) string {
 	return strings.TrimRight(string(b), "\x00")
 }
 
+// tnefNoChecksums reads without verifying the attribute checksums, as the
+// other TNEF readers here do.
+func tnefNoChecksums(data []byte, keep taker) (s tnefSum, err error) {
+	f, err := tnef.Parse(data, tnef.WithoutChecksums())
+	if err != nil {
+		return s, err
+	}
+	got, err := itemSum(f.Message(), keep)
+	return tnefSum{got.Text, got.Atts}, err
+}
+
 func tnefTeamwork(data []byte, keep taker) (s tnefSum, err error) {
 	d, err := ttnef.Decode(data)
 	if err != nil {
@@ -160,7 +171,7 @@ func init() {
 			for _, l := range []struct {
 				name string
 				read func([]byte, taker) (tnefSum, error)
-			}{{ours, tnefOurs}, {"teamwork-tnef", tnefTeamwork}, {"uponusolutions-tnef", tnefUponu}} {
+			}{{ours, tnefNoChecksums}, {"onemail-checksums", tnefOurs}, {"teamwork-tnef", tnefTeamwork}, {"uponusolutions-tnef", tnefUponu}} {
 				r.contenders = append(r.contenders, contender{
 					name: l.name,
 					check: func() error {

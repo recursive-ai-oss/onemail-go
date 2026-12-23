@@ -397,3 +397,25 @@ func TestCompressFlushesInOneWrite(t *testing.T) {
 		t.Errorf("a flush took %d writes", counter.writes)
 	}
 }
+
+// Long reads with short ones between them give the bytes in order, whether they
+// come from the buffer or past it.
+func TestReadAcrossBuffer(t *testing.T) {
+	sent := make([]byte, 700<<10)
+	for i := range sent {
+		sent[i] = byte(i>>8 ^ i*7)
+	}
+	c := dial(t, serve(t, func(nc net.Conn) { nc.Write(sent); drain(nc) }), Config{})
+	var got []byte
+	for i, sizes := 0, []int{3, 5 << 10, 100, 20 << 10, 1, 200 << 10, 8 << 10}; len(got) < len(sent); i++ {
+		p := make([]byte, min(sizes[i%len(sizes)], len(sent)-len(got)))
+		n, err := c.Read(ctx, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, p[:n]...)
+	}
+	if !bytes.Equal(got, sent) {
+		t.Fatal("bytes differ")
+	}
+}

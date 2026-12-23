@@ -114,10 +114,35 @@ func (w *window) findFrom(pos, limit int64) (int64, error) {
 				break
 			}
 		}
-		if i := bytes.Index(b, lineFrom); i >= 0 {
+		if i := indexLineFrom(b); i >= 0 {
 			return min(at+int64(i)+1, limit), nil
 		}
 		at += int64(len(b) - len(lineFrom) + 1)
 	}
 	return limit, nil
+}
+
+// indexLineFrom is bytes.Index(b, lineFrom). "F" is far rarer in mail than the
+// end of a line, so it is looked for first, for as long as that pays.
+func indexLineFrom(b []byte) int {
+	at, misses := 1, 0
+	for at < len(b) {
+		i := bytes.IndexByte(b[at:], 'F')
+		if i < 0 {
+			return -1
+		}
+		at += i
+		if b[at-1] == '\n' && bytes.HasPrefix(b[at:], from) {
+			return at - 1
+		}
+		at++
+		if misses++; misses > 8+at/64 {
+			// Text full of "F": the general search does better.
+			if i := bytes.Index(b[at-1:], lineFrom); i >= 0 {
+				return at - 1 + i
+			}
+			return -1
+		}
+	}
+	return -1
 }

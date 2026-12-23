@@ -52,3 +52,19 @@ func TestUnquoteAnyReadSize(t *testing.T) {
 		}
 	}
 }
+
+// The search for a "From " line agrees with the general one, however many
+// letters "F" come before it.
+func TestIndexLineFrom(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 4))
+	atoms := []string{"F", "F", "F", "From ", "\n", "\nFrom", "rom ", "x"}
+	for range 3000 {
+		var b strings.Builder
+		for range r.IntN(200) {
+			b.WriteString(atoms[r.IntN(len(atoms))])
+		}
+		if got, want := indexLineFrom([]byte(b.String())), strings.Index(b.String(), "\nFrom "); got != want {
+			t.Fatalf("%q: %d, want %d", b.String(), got, want)
+		}
+	}
+}

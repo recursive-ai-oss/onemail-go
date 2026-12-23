@@ -5,6 +5,11 @@ of onemail. Each row does the same work in every library on the same generated
 input. Before a library is timed its answer is checked in full; one that gives a
 wrong answer is reported and not timed.
 
+Two rows name what makes them compare like with like:
+
+- TNEF: `onemail` reads with `tnef.WithoutChecksums`, since the other readers do not verify checksums; `onemail-checksums` is the default, which does.
+- IMAP: `go-imap-v2` keeps each body in memory, as `onemail` does; `go-imap-v2-discard` streams each body away unkept.
+
 ## Running
 
 The module builds against the checkout around it through a workspace file kept

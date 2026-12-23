@@ -247,6 +247,54 @@ func imapGo2(addr string, tlsConfig *tls.Config, h *held) error {
 	return c.Logout().Wait()
 }
 
+// imapGo2Held keeps each body in memory, as the other two clients here do.
+func imapGo2Held(addr string, tlsConfig *tls.Config, h *held) error {
+	var c *imapclient.Client
+	var err error
+	if tlsConfig != nil {
+		c, err = imapclient.DialTLS(addr, &imapclient.Options{TLSConfig: tlsConfig})
+	} else {
+		c, err = imapclient.DialInsecure(addr, nil)
+	}
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if err := c.Login("user", "secret").Wait(); err != nil {
+		return err
+	}
+	if _, err := c.Select("INBOX", nil).Wait(); err != nil {
+		return err
+	}
+	var set imap2.SeqSet
+	set.AddRange(1, 0)
+	cmd := c.Fetch(set, &imap2.FetchOptions{Flags: true, UID: true, BodySection: []*imap2.FetchItemBodySection{{}}})
+	for {
+		msg := cmd.Next()
+		if msg == nil {
+			break
+		}
+		// The streaming interface: the body is not held by the library.
+		for {
+			item := msg.Next()
+			if item == nil {
+				break
+			}
+			if body, ok := item.(imapclient.FetchItemDataBodySection); ok {
+				data := make([]byte, body.Literal.Size())
+				if _, err := io.ReadFull(body.Literal, data); err != nil {
+					return err
+				}
+				h.add(data)
+			}
+		}
+	}
+	if err := cmd.Close(); err != nil {
+		return err
+	}
+	return c.Logout().Wait()
+}
+
 func imapGo1(addr string, tlsConfig *tls.Config, h *held) error {
 	var c *client1.Client
 	var err error
@@ -350,7 +398,7 @@ func init() {
 			for _, l := range []struct {
 				name string
 				run  func(string, *tls.Config, *held) error
-			}{{ours, imapOurs}, {"go-imap-v2", imapGo2}, {"go-imap-v1", imapGo1}} {
+			}{{ours, imapOurs}, {"go-imap-v2", imapGo2Held}, {"go-imap-v2-discard", imapGo2}, {"go-imap-v1", imapGo1}} {
 				r.contenders = append(r.contenders, session(l.name, want, func(h *held) error { return l.run(addr, v.client, h) }))
 			}
 			rows = append(rows, r)

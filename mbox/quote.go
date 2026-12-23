@@ -5,6 +5,17 @@ import (
 	"io"
 )
 
+var quotedLine = []byte("\n>")
+
+// put appends src to dst. Reading transforms a buffer onto itself, and until
+// a ">" is dropped what is appended is already where it belongs.
+func put(dst, src []byte) []byte {
+	if n := len(dst); len(src) > 0 && cap(dst)-n >= len(src) && &dst[:n+1][n] == &src[0] {
+		return dst[:n+len(src)]
+	}
+	return append(dst, src...)
+}
+
 // quoting adds or removes the ">" of quoted "From " lines, a piece at a time
 // and in constant memory.
 type quoting struct {
@@ -32,6 +43,20 @@ func unquoting(v Variant, lengthValid bool) *quoting {
 // back until the line shows whether it goes; flush releases it at the end.
 func (q *quoting) transform(dst, src []byte) []byte {
 	for i := 0; i < len(src); i++ {
+		if q.mid && q.strip {
+			// Only a line starting ">" can change, so all before the next one
+			// is copied in one piece.
+			if n := bytes.Index(src[i:], quotedLine); n >= 0 {
+				dst = put(dst, src[i:i+n+1])
+				i += n
+				q.mid, q.quotes = false, 0
+				continue
+			}
+			if src[len(src)-1] == '\n' {
+				q.mid, q.quotes = false, 0
+			}
+			return put(dst, src[i:])
+		}
 		if q.mid {
 			// Nothing more happens to this line, so it is copied whole.
 			if n := bytes.IndexByte(src[i:], '\n'); n >= 0 {
@@ -123,9 +148,14 @@ func (t *quotedReader) Read(p []byte) (int, error) {
 		}
 		if len(p) >= 8*gap {
 			// Transform in the caller's buffer: the output never catches up
-			// with input still to be looked at.
-			n, err := t.r.Read(p[gap:])
-			out := t.q.transform(p[:0], p[gap:gap+n])
+			// with input still to be looked at. A read that owes nothing from
+			// the one before can start at the front.
+			at := gap
+			if t.q.strip && !t.q.held && t.q.matched == 0 {
+				at = 0
+			}
+			n, err := t.r.Read(p[at:])
+			out := t.q.transform(p[:0], p[at:at+n])
 			if t.err = err; err == io.EOF {
 				out = t.q.flush(out)
 			}
