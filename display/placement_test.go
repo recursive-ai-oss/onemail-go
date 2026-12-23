@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"recursiveai.org/go/onehtml"
+	"recursiveai.org/go/onemail/eml"
+	"recursiveai.org/go/onemail/item"
 )
 
 // The output stays in its box wherever a page puts it among elements that
@@ -61,5 +63,24 @@ func TestFontFacesRemoved(t *testing.T) {
 	}
 	if len(r.References) != 1 || r.References[0].Kind != KindFont || r.References[0].Outcome != Removed {
 		t.Errorf("remote %+v", r.References)
+	}
+}
+
+// The caller's function is asked for an attachment's address once, however
+// often the body refers to it.
+func TestAttachmentURLAskedOnce(t *testing.T) {
+	m, err := eml.Parse([]byte("Content-Type: multipart/related; boundary=b\r\n\r\n--b\r\nContent-Type: text/html\r\n\r\n" +
+		strings.Repeat(`<img src="cid:a">`, 100) + "\r\n--b\r\nContent-Type: image/png\r\nContent-ID: <a>\r\n\r\nx\r\n--b--\r\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, answer := range []string{"https://example.org/a", ""} {
+		asked := 0
+		if _, err := Render(m, AllowRemoteContent(), WithAttachmentURL(func(item.Attachment) string { asked++; return answer })); err != nil {
+			t.Fatal(err)
+		}
+		if asked != 1 {
+			t.Errorf("answer %q: asked %d times", answer, asked)
+		}
 	}
 }

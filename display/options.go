@@ -95,9 +95,10 @@ func newOptions(opts []Option) options {
 // WithLimits replaces the limits.
 func WithLimits(l Limits) Option { return func(o *options) { o.limits = l } }
 
-// AllowRemoteContent keeps images, backgrounds and fonts that are loaded from
-// http and https URLs. By default they are blocked, so that opening a message
-// tells its sender nothing. A [WithPolicy] function overrides this.
+// AllowRemoteContent keeps images and backgrounds that are loaded from http
+// and https URLs. By default they are blocked, so that opening a message tells
+// its sender nothing. A [WithPolicy] function overrides this. Fonts are never
+// loaded: a @font-face rule would hold for the whole page, so it is removed.
 func AllowRemoteContent() Option { return func(o *options) { o.allowRemote = true } }
 
 // WithPolicy has f decide each http and https URL the output could carry,
@@ -108,7 +109,7 @@ func WithPolicy(f func(Request) Decision) Option { return func(o *options) { o.p
 
 // WithResolver gives the URL to use for a "cid:" reference, a relative
 // reference or the address of a resource the message carries itself. It is
-// asked for images, backgrounds and fonts, never for links. What it returns is
+// asked for images and backgrounds, never for links. What it returns is
 // checked like a rewritten URL. [Render] supplies a resolver over the
 // message's parts, and tries this one first.
 func WithResolver(f func(Reference) (string, bool)) Option {

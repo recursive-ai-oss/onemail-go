@@ -18,6 +18,13 @@ First release.
 - SMTP, IMAP and POP3 clients, SASL with a Kerberos client, DKIM and ARC.
 - S/MIME and OpenPGP in the `crypto` module, PDF and PNG output in the
   `render` module, and the `onemail` command.
+- Text from a sender in the header block and attachment list cannot reorder,
+  hide or pile up over what stands around it, and `display.View` says which part
+  of the HTML is the message body.
+- In PDF and PNG output a body cannot paint over the header block or the
+  attachment list, also where it runs over several pages.
+- Fonts that a message declares are removed, and what they would load is
+  reported.
 - Time zones defined in a file are followed to any year, however many changes
   their rules make, and what cannot be followed is reported.
 - `calendar.ExpandBudget` bounds several expansions together; calendar cards

@@ -8,6 +8,22 @@
 //
 //	res, err := render.PDF(w, message)
 //
+// # The body stays in its place
+//
+// The header block and what display.WithCard adds come before the body, the
+// attachment list after it, and nothing in the body's markup or style sheets
+// paints over them or beside them: the body is clipped to its own box on every
+// page it runs over. A body can still draw something that looks like a header
+// block or a list below the real header, or on a later page, and a very tall
+// one puts the attachment list on a later page, which the page limits may
+// leave out. The real header block is always first.
+//
+// A page holds one message. To combine messages, render each on its own and
+// join the results.
+//
+// This holds for [PDF] and [PNG]. The document that [HTML] returns carries the
+// same style sheet, but how it is printed is up to what prints it.
+//
 // # Nothing is fetched
 //
 // The package never opens a connection or a file for a message. Images carried

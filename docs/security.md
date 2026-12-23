@@ -55,16 +55,30 @@ no script, event handler, frame, form, plug-in, SVG or MathML, cannot restyle
 the page around it, and loads nothing from the network unless your options
 allow it.
 
-- Remote images, backgrounds and fonts are blocked. `AllowRemoteContent` keeps
-  them, which tells the sender the message was opened. `WithPolicy` decides
-  each URL.
+- Remote images and backgrounds are blocked. `AllowRemoteContent` keeps them,
+  which tells the sender the message was opened. `WithPolicy` decides each URL.
+  Fonts of a message are never used: a font family it declares would hold for
+  the whole page.
 - Links stay. The sanitiser does not judge where they lead or whether their
   text is honest.
 - It does not say who sent a message, or stop a body imitating your interface
   inside its own box.
+- A body can draw a header block or an attachment list of its own, below the
+  real header or on a second page. Readers can trust only what stands first.
+- Subjects, names, addresses and file names are the sender's words. The header
+  block and attachment list take out direction controls and characters that
+  show nothing, keep at most four combining marks on a character, isolate each
+  name from the text around it and keep the end of a long address or file name.
+  Letters that merely look alike remain.
 - Show the result in an iframe with the `sandbox` attribute (without
   `allow-scripts` or `allow-same-origin`) or a view with scripting off, one
-  message per document, with a Content-Security-Policy behind it.
+  message per document, with a Content-Security-Policy behind it. Messages that
+  share a page are not isolated: the style rules of one apply to all of them.
+- Put the HTML in flow content such as a `div`, not directly inside `table` or
+  `tr`, where browsers move parts of it out of its box.
+- `render` keeps the body in its box on every page of a PDF or PNG. If you
+  print the HTML yourself, the page breaks and the clipping are your
+  browser's or engine's.
 
 Anything you supply (policy, resolver and attachment functions, the host page)
 is trusted.

@@ -11,9 +11,9 @@ import (
 	"io"
 	"math"
 	"strings"
-	"unicode"
 
 	"recursiveai.org/go/onemail/display"
+	"recursiveai.org/go/onemail/internal/visible"
 	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onerender"
 	"recursiveai.org/go/onerender/pdf"
@@ -211,8 +211,10 @@ func HTML(it item.Item, opts ...Option) (string, Result, error) {
 
 // pageStyle is added for a page of its own. The sanitiser clips a message to
 // its box so that it cannot cover the page around it; the body stays inside
-// that box here too.
-const pageStyle = `html,body{margin:0;padding:0}body{font-family:sans-serif;font-size:14px}`
+// that box here too. The clip path says so a second time: a box that is cut
+// over several pages keeps its overflow clipped where it ends only with it.
+const pageStyle = `html,body{margin:0;padding:0}body{font-family:sans-serif;font-size:14px}` +
+	`.omx-box{clip-path:inset(0)}`
 
 // build makes the document and notes what the view left out.
 func (j *job) build(it item.Item) error {
@@ -257,7 +259,6 @@ func (j *job) build(it item.Item) error {
 
 // oneLine makes a subject fit for a title.
 func oneLine(s string) string {
-	s = strings.ToValidUTF8(s, " ")
 	if len(s) > 1000 {
 		n := 1000
 		for n > 0 && s[n]&0xC0 == 0x80 {
@@ -265,9 +266,7 @@ func oneLine(s string) string {
 		}
 		s = s[:n]
 	}
-	return strings.Join(strings.FieldsFunc(s, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsControl(r) || r >= 0x202A && r <= 0x202E || r >= 0x2066 && r <= 0x2069
-	}), " ")
+	return strings.Join(strings.Fields(visible.Line(s)), " ")
 }
 
 // writeError carries an error of the caller's writer or function through

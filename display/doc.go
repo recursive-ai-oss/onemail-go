@@ -27,10 +27,19 @@
 //
 // Not covered: whether the sender is who they claim to be, misleading link
 // text, visual imitation inside the message's box, and whatever the caller's
-// policy or functions allow.
+// policy or functions allow. A body can draw something that looks like a
+// header block or an attachment list below the real one.
+//
+// Messages that share a page are not isolated from each other: the rules of
+// each apply to every message's box, so one can hide or restyle another, and
+// their ids and class names can collide.
 //
 // Show the output, as UTF-8, in an iframe with the sandbox attribute (without
 // allow-scripts and allow-same-origin) or a web view with script off, one
 // message per document, and add a Content-Security-Policy as a second line of
-// defence. Insert it only as the content of an element such as a div.
+// defence. Insert it only as the content of an element such as a div, not
+// directly inside a table or tr element, where a browser moves parts of it out.
+// The box holds on screen; printing is the browser's or engine's work, and
+// this package cannot say how it clips a box that is cut over several pages.
+// Package render lays a message out as pages.
 package display

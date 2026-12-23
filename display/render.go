@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"recursiveai.org/go/onemail/internal/visible"
 	"recursiveai.org/go/onemail/item"
 )
 
@@ -20,16 +21,28 @@ type View struct {
 	// Resolved lists the references in the body that were answered by a part of
 	// the item; those parts are left out of the attachment list.
 	Resolved []string
+	// BodyStart and BodyEnd are the byte offsets in HTML of the body and
+	// its style sheet: everything the message's HTML or text body made is in
+	// HTML[BodyStart:BodyEnd]. The banner, header block, card and attachment
+	// list are outside it. The two are equal when the item has no body.
+	BodyStart, BodyEnd int
 }
 
 const viewStyle = `.omx-view{font-family:sans-serif}.omx-header{margin:0 0 12px;padding:0 0 8px;border-bottom:1px solid #ccc}` +
 	`.omx-subject{font-size:1.3em;font-weight:bold;margin:0 0 4px}.omx-label{color:#666}` +
-	`.omx-files{margin:12px 0 0;padding:8px 0 0;border-top:1px solid #ccc;list-style:none}.omx-meta{color:#666}`
+	`.omx-files{margin:12px 0 0;padding:8px 0 0;border-top:1px solid #ccc;list-style:none}.omx-meta{color:#666}` +
+	// A long word without spaces, an address or a file name, wraps and does not
+	// run off the page with its end.
+	`.omx-header,.omx-files{overflow-wrap:anywhere}`
 
 // Render shows an item as HTML: the status banner of [WithStatusBanner], a
 // header block, what [WithCard] gives, the body chosen by [BestBody], and the
 // list of attachments. Everything that comes from the item is escaped or, for
-// the body, sanitised.
+// the body, sanitised. In the header block and the list, direction controls
+// and characters that show nothing are taken out, a character keeps at most
+// four combining marks, each name is isolated from the text around it (the
+// bdi element), and a long address or file name is cut in the middle so that
+// its end still shows.
 //
 // A "cid:" or Content-Location reference in the body (RFC 2392, RFC 2557) is
 // answered by the attachment it names, as a data URL for PNG, GIF, JPEG, WebP
@@ -122,7 +135,12 @@ func Render(it item.Item, opts ...Option) (View, error) {
 	if o.card != nil {
 		b = append(b, o.card(it)...)
 	}
+	v.BodyStart = len(b)
 	b = append(b, s.res.HTML...)
+	v.BodyEnd = len(b)
+	if body.Kind == NoBody {
+		v.BodyEnd = v.BodyStart
+	}
 	if !o.noAttachments {
 		b, err = appendAttachments(b, attachments, used, o.limits.MaxReported)
 		if err != nil {
@@ -133,19 +151,8 @@ func Render(it item.Item, opts ...Option) (View, error) {
 	return v, nil
 }
 
-// visibleLine makes text that the sender controls safe to show on one line:
-// control characters, direction overrides and invisible characters become
-// spaces.
-func visibleLine(s string) string {
-	return strings.Map(func(r rune) rune {
-		switch {
-		case unwritable(r), r == '\t', r == '\n', r == '\r', r == utf8.RuneError,
-			r >= 0x200B && r <= 0x200F, r >= 0x2028 && r <= 0x202E, r >= 0x2060 && r <= 0x2069, r == 0xFEFF, r == 0x061C:
-			return ' '
-		}
-		return r
-	}, strings.ToValidUTF8(s, " "))
-}
+// visibleLine makes text that the sender controls safe to show on one line.
+func visibleLine(s string) string { return visible.Line(s) }
 
 func appendLine(b []byte, s string) []byte { return appendText(b, visibleLine(s)) }
 
@@ -156,10 +163,8 @@ func appendHeader(b []byte, it item.Item) []byte {
 		b = appendLine(b, clip(subject, 1000))
 		b = append(b, "</div>"...)
 	}
-	line := func(label, value string) {
+	open := func(label string) {
 		b = append(b, `<div><span class="omx-label">`+label+`:</span> `...)
-		b = appendLine(b, value)
-		b = append(b, "</div>"...)
 	}
 	for _, f := range []struct {
 		label string
@@ -168,35 +173,59 @@ func appendHeader(b []byte, it item.Item) []byte {
 		if len(f.list) == 0 {
 			continue
 		}
-		var w strings.Builder
+		open(f.label)
 		for i, a := range f.list {
 			if i == 100 {
-				w.WriteString(" and " + strconv.Itoa(len(f.list)-i) + " more")
+				b = append(b, " and "+strconv.Itoa(len(f.list)-i)+" more"...)
 				break
 			}
 			if i > 0 {
-				w.WriteString(", ")
+				b = append(b, ", "...)
 			}
-			name, addr := clip(a.Name, 200), showURL(clip(a.Addr, 320))
+			name, addr := clip(a.Name, 200), clipMiddle(showURL(a.Addr), 320)
+			if name != "" {
+				b = appendIsolated(b, name)
+			}
 			switch {
-			case name == "":
-				w.WriteString(addr)
 			case addr == "":
-				w.WriteString(name)
+			case name == "":
+				b = appendIsolated(b, addr)
 			default:
-				w.WriteString(name + " <" + addr + ">")
+				b = append(appendIsolated(append(b, " &lt;"...), addr), "&gt;"...)
 			}
 		}
-		line(f.label, w.String())
+		b = append(b, "</div>"...)
 	}
 	if d, ok := it.Sent(); ok {
 		value := d.Time.Format("Mon, 2 Jan 2006 15:04")
 		if d.ZoneKnown {
 			value += d.Time.Format(" -07:00")
 		}
-		line("Date", value)
+		open("Date")
+		b = append(appendLine(b, value), "</div>"...)
 	}
 	return append(b, "</div>"...)
+}
+
+// appendIsolated writes a name of the sender's choosing so that its writing
+// direction cannot reorder what stands beside it.
+func appendIsolated(b []byte, s string) []byte {
+	return append(appendLine(append(b, "<bdi>"...), s), "</bdi>"...)
+}
+
+// clipMiddle cuts s to about n characters by leaving out its middle, so that
+// the end, where an address has its domain and a file its extension, shows.
+func clipMiddle(s string, n int) string {
+	if len(s) <= n || utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	const tail = 40
+	end := len(s)
+	for range tail {
+		_, size := utf8.DecodeLastRuneInString(s[:end])
+		end -= size
+	}
+	return clip(s, n-tail) + s[end:]
 }
 
 // clip cuts s to at most n characters, marking the cut.
@@ -229,12 +258,14 @@ func appendAttachments(b []byte, list []item.Attachment, used []bool, most int) 
 			b = append(b, "<li>…</li>"...)
 			break
 		}
-		name := a.FileName
+		// Runs of spaces are one, or they could push the extension out of the
+		// name that is kept.
+		name := strings.Join(strings.Fields(visibleLine(a.FileName)), " ")
 		if name == "" {
 			name = "(unnamed)"
 		}
 		b = append(b, "<li>"...)
-		b = appendLine(b, clip(name, 300))
+		b = appendIsolated(b, clipMiddle(name, 300))
 		b = append(b, ` <span class="omx-meta">`...)
 		b = appendLine(b, clip(a.ContentType, 100))
 		if a.Content != nil {
