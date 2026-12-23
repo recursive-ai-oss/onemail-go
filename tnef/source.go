@@ -56,10 +56,36 @@ func (s section) Open() (io.ReadCloser, error) {
 
 func (s section) Size() (int64, error) { return s.n, nil }
 
+// contents hands out content of memory input from blocks, so that each
+// attribute does not cost an allocation of its own.
+type contents []memory
+
+func (c *contents) of(s source, off, n int64) item.Content {
+	if s.mem == nil {
+		return s.content(off, n)
+	}
+	if len(*c) == cap(*c) {
+		*c = make(contents, 0, 16)
+	}
+	*c = append(*c, memory(s.mem[off:off+n:off+n]))
+	return &(*c)[len(*c)-1]
+}
+
+// inMemory returns the bytes of content that is part of an input slice.
+func inMemory(c item.Content) (memory, bool) {
+	switch m := c.(type) {
+	case memory:
+		return m, true
+	case *memory:
+		return *m, true
+	}
+	return nil, false
+}
+
 // sum returns the checksum of content: its bytes added up modulo 65536
 // (MS-OXTNEF section 2.1.3.2), and its length.
 func sum(c item.Content) (uint16, int64, error) {
-	if m, ok := c.(memory); ok {
+	if m, ok := inMemory(c); ok {
 		return sumBytes(m), int64(len(m)), nil
 	}
 	size, err := c.Size()
@@ -88,21 +114,38 @@ func sum(c item.Content) (uint16, int64, error) {
 }
 
 func sumBytes(b []byte) (total uint16) {
-	// Thirty-two bytes at a time, as two sets of four 16-bit sums, each of two
-	// bytes a step. A step adds at most 1020 to each, so 64 steps fit before
-	// they are added up.
+	// Eight words a step. all adds up the words as they are, and odd their odd
+	// bytes as four 16-bit sums. The sum of the even bytes is what is left of
+	// all without the odd ones: exact, also where all has wrapped. A step adds
+	// at most 1020 to each sum, so 64 steps fit before they are added up.
 	const mask = 0x00ff00ff00ff00ff
-	for len(b) >= 32 {
-		var first, second uint64
-		for range min(len(b)/32, 64) {
-			w := b[:32]
-			x, y := binary.LittleEndian.Uint64(w), binary.LittleEndian.Uint64(w[8:])
-			first += x&mask + x>>8&mask + y&mask + y>>8&mask
-			x, y = binary.LittleEndian.Uint64(w[16:]), binary.LittleEndian.Uint64(w[24:])
-			second += x&mask + x>>8&mask + y&mask + y>>8&mask
-			b = b[32:]
+	for len(b) >= 64 {
+		var all0, all1, odd0, odd1 uint64
+		for range min(len(b)/64, 64) {
+			w := (*[64]byte)(b)
+			x0, x1 := binary.LittleEndian.Uint64(w[0:]), binary.LittleEndian.Uint64(w[8:])
+			x2, x3 := binary.LittleEndian.Uint64(w[16:]), binary.LittleEndian.Uint64(w[24:])
+			x4, x5 := binary.LittleEndian.Uint64(w[32:]), binary.LittleEndian.Uint64(w[40:])
+			x6, x7 := binary.LittleEndian.Uint64(w[48:]), binary.LittleEndian.Uint64(w[56:])
+			all0 += x0
+			odd0 += x0 >> 8 & mask
+			all1 += x1
+			odd1 += x1 >> 8 & mask
+			all0 += x2
+			odd0 += x2 >> 8 & mask
+			all1 += x3
+			odd1 += x3 >> 8 & mask
+			all0 += x4
+			odd0 += x4 >> 8 & mask
+			all1 += x5
+			odd1 += x5 >> 8 & mask
+			all0 += x6
+			odd0 += x6 >> 8 & mask
+			all1 += x7
+			odd1 += x7 >> 8 & mask
+			b = b[64:]
 		}
-		for _, lanes := range [...]uint64{first, second} {
+		for _, lanes := range [...]uint64{all0 - odd0<<8, odd0, all1 - odd1<<8, odd1} {
 			total += uint16(lanes) + uint16(lanes>>16) + uint16(lanes>>32) + uint16(lanes>>48)
 		}
 	}
@@ -113,7 +156,7 @@ func sumBytes(b []byte) (total uint16) {
 }
 
 func readAll(c item.Content) ([]byte, error) {
-	if m, ok := c.(memory); ok {
+	if m, ok := inMemory(c); ok {
 		return m, nil
 	}
 	r, err := c.Open()

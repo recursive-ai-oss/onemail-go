@@ -83,8 +83,11 @@ func fold(name, value, eol string, width int) (line []byte, ok bool) {
 	out = append(out, ':')
 	ok = true
 	n, words, first := len(out), false, true
+	// One space follows the colon. It is counted with the first word rather than
+	// joined to the value, which would copy the value.
+	lead := 0
 	if value != "" {
-		value = " " + value
+		lead = 1
 	}
 	for i := 0; i < len(value); {
 		// One run of blanks and the word after it: a line may break before it.
@@ -103,12 +106,16 @@ func fold(name, value, eol string, width int) (line []byte, ok bool) {
 			limit = min(width, wordLine)
 		}
 		// After the colon a break is only worth it if the word then fits.
-		if n+len(part) > limit && (!first || len(part) <= limit) {
+		size := lead + len(part)
+		if n+size > limit && (!first || size <= limit) {
 			out = append(out, eol...)
 			n, words = 0, false
 		}
+		if lead > 0 {
+			out, lead = append(out, ' '), 0
+		}
 		out = append(out, part...)
-		n += len(part)
+		n += size
 		words = words || encoded
 		first = false
 		if n > maxLine {
@@ -404,7 +411,9 @@ func addressField(name string, list []Address, raw bool, eol string) (Field, err
 	if !validName(name) {
 		return Field{}, ErrInvalidHeader
 	}
-	var out []byte
+	// Room for a few mailboxes without growing.
+	var buf [256]byte
+	out := buf[:0]
 	first := wordLine - len(name) - 2
 	mailbox := func(n, addr string) error {
 		if !validAddr(addr) || !safeValue(n) {

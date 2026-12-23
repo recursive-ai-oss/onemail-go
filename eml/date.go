@@ -35,12 +35,17 @@ func digits(s string) (int, bool) {
 // is zero (d.Time.IsZero) and the defects say why.
 func ParseDate(b []byte) (d item.Date, defects []item.Defect) {
 	var f found
-	var words []string
-	for _, t := range tokenize(b[:min(len(b), 1024)], &f) {
+	var lentTokens [24]token
+	var lentWords [8]string
+	words := lentWords[:0]
+	// The words are cut from one copy of the field.
+	b = b[:min(len(b), 1024)]
+	field := string(b)
+	for _, t := range tokenize(lentTokens[:0], b, &f) {
 		if t.kind == tokComment {
 			continue
 		}
-		text := string(b[t.start:t.end])
+		text := field[t.start:t.end]
 		// The obsolete syntax allows white space around the colons of a time.
 		if n := len(words); n > 0 && (t.kind == ':' || strings.HasSuffix(words[n-1], ":")) {
 			words[n-1] += text
@@ -160,7 +165,7 @@ func ParseMessageIDs(b []byte) ([]string, []item.Defect) {
 	var ids []string
 	var loose []string
 	angled := false
-	for _, t := range tokenize(b, &f) {
+	for _, t := range tokenize(nil, b, &f) {
 		switch {
 		case t.kind == '<':
 			angled = true

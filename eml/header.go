@@ -62,7 +62,7 @@ func (f Field) Unfolded() []byte {
 		}
 		out = append(out, c)
 	}
-	return bytes.Trim(out, " \t\r\n")
+	return trimSpace(out)
 }
 
 // ValueOffset returns where [Field.Raw] begins in the input, just after the
@@ -193,13 +193,25 @@ func (h *Header) Get(name string) string {
 var addressFields = []string{"from", "sender", "reply-to", "to", "cc", "bcc",
 	"resent-from", "resent-sender", "resent-to", "resent-cc", "resent-bcc"}
 
+// trimSpace is bytes.Trim of the four white space bytes, without the set it
+// would make on each call.
+func trimSpace(b []byte) []byte {
+	for len(b) > 0 && isSpace(b[0]) {
+		b = b[1:]
+	}
+	for len(b) > 0 && isSpace(b[len(b)-1]) {
+		b = b[:len(b)-1]
+	}
+	return b
+}
+
 // name returns the name's bytes, trimmed. A leading byte order mark is not part
 // of it.
 func (f Field) name() []byte {
 	if f.line == nil {
 		return nil
 	}
-	return bytes.Trim(bytes.TrimPrefix(f.line[:f.colon], []byte("\ufeff")), " \t\r\n")
+	return trimSpace(bytes.TrimPrefix(f.line[:f.colon], []byte("\ufeff")))
 }
 
 func isName(name []byte, any ...string) bool {

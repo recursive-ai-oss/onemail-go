@@ -88,7 +88,7 @@ func endOfSegment(b []byte, i int) int {
 // white space or at its start, with nothing but white space or more comments
 // after them. "Report (1).pdf" keeps its parentheses.
 func stripComments(v []byte) []byte {
-	v = bytes.Trim(v, " \t\r\n")
+	v = trimSpace(v)
 	for len(v) > 0 && v[0] == '(' {
 		v = bytes.TrimLeft(v[skipComment(v, 0):], " \t\r\n")
 	}

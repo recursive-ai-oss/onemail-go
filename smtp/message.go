@@ -55,7 +55,8 @@ const maxHeader = 1 << 20
 // LF or a bare CR, so that no blind copy field hides behind a line end that
 // becomes CRLF on the way.
 func readHeader(r *bufio.Reader) (*header, error) {
-	h := &header{}
+	// Room for an ordinary header block.
+	h := &header{all: make([]byte, 0, 1024), sent: make([]byte, 0, 1024)}
 	hidden := false
 	for {
 		start := len(h.all)
@@ -124,7 +125,8 @@ func (m *Message) open() (*header, io.ReadCloser, error) {
 		r = bufio.NewReader(p)
 		body = readCloser{r, p}
 	} else {
-		r = bufio.NewReader(bytes.NewReader(m.data))
+		// Only the header is read through the buffer: longer reads pass it by.
+		r = bufio.NewReaderSize(bytes.NewReader(m.data), int(min(int64(len(m.data))+1, 512)))
 		body = io.NopCloser(r)
 	}
 	h, err := readHeader(r)
@@ -138,6 +140,51 @@ func (m *Message) open() (*header, io.ReadCloser, error) {
 type readCloser struct {
 	io.Reader
 	io.Closer
+}
+
+// renderedMax is the largest message built as a tree that is written once into
+// memory and sent from there.
+const renderedMax = 64 << 10
+
+var errTooLarge = errors.New("smtp: too large to hold")
+
+type boundedBuffer []byte
+
+func (b *boundedBuffer) Write(p []byte) (int, error) {
+	if len(p) > renderedMax-len(*b) {
+		return 0, errTooLarge
+	}
+	*b = append(*b, p...)
+	return len(p), nil
+}
+
+// rendered returns a small tree as a message of bytes, so that it is written
+// once and not once to measure it and again to send it. It returns m itself for
+// any other message, and for a tree that is large or cannot be written, which
+// the ordinary way then reports.
+func (m *Message) rendered() *Message {
+	if m.tree == nil {
+		return m
+	}
+	// Content that was added and is known to be too large is not encoded just
+	// to find that out.
+	var added int64
+	for e := range m.tree.Root.All() {
+		if start, _ := e.Range(); start >= 0 || e.Kind() != eml.KindLeaf {
+			continue
+		}
+		if c := e.Content(); c != nil {
+			n, err := c.Size()
+			if added += n; err != nil || added > renderedMax {
+				return m
+			}
+		}
+	}
+	var b boundedBuffer
+	if _, err := m.tree.WriteTo(&b); err != nil || b == nil {
+		return m
+	}
+	return &Message{data: b}
 }
 
 // treeReader reads a message as it is written.

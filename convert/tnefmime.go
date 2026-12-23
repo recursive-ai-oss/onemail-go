@@ -30,7 +30,15 @@ func isTNEF(p part) (bool, error) {
 	if !strings.HasPrefix(p.kind, "application/") || p.e.Content() == nil {
 		return false, nil
 	}
-	r, err := p.e.Content().Open()
+	content := p.e.Content()
+	// An encoded body need not be decoded whole to see how it starts.
+	if start, ok := content.(interface{ Prefix([]byte) (int, bool) }); ok {
+		var head [4]byte
+		if n, ok := start.Prefix(head[:]); ok {
+			return n == len(head) && bytes.Equal(head[:], tnefSignature), nil
+		}
+	}
+	r, err := content.Open()
 	if err != nil {
 		return false, err
 	}

@@ -115,6 +115,10 @@ func readContent(c Content) ([]byte, error) {
 		return nil, err
 	}
 	defer r.Close()
+	// A reader that holds all of it, for itself alone, hands it over.
+	if d, ok := r.(interface{ DecodedBytes() []byte }); ok {
+		return d.DecodedBytes(), nil
+	}
 	s, ok := r.(interface{ Size() int64 })
 	if !ok {
 		return io.ReadAll(r)

@@ -52,23 +52,40 @@ var attachmentAttributes = map[AttributeID]bool{
 }
 
 // group is the attributes of a message or of one attachment: the last of each
-// ID, in the order the IDs first appear.
+// ID, in the order the IDs first appear. Only known IDs are added, so there are
+// few enough to search one by one.
 type group struct {
 	offset int64
-	order  []AttributeID
-	last   map[AttributeID]Attribute
+	attrs  []Attribute
 }
 
 func (g *group) add(a Attribute) (duplicate bool) {
-	if g.last == nil {
-		g.last = map[AttributeID]Attribute{}
+	if old := g.find(a.ID); old != nil {
+		*old = a
+		return true
 	}
-	_, duplicate = g.last[a.ID]
-	if !duplicate {
-		g.order = append(g.order, a.ID)
+	if g.attrs == nil {
+		g.attrs = make([]Attribute, 0, 8)
 	}
-	g.last[a.ID] = a
-	return duplicate
+	g.attrs = append(g.attrs, a)
+	return false
+}
+
+// find returns the attribute of the ID, or nil.
+func (g *group) find(id AttributeID) *Attribute {
+	for i := range g.attrs {
+		if g.attrs[i].ID == id {
+			return &g.attrs[i]
+		}
+	}
+	return nil
+}
+
+func (g *group) get(id AttributeID) (Attribute, bool) {
+	if a := g.find(id); a != nil {
+		return *a, true
+	}
+	return Attribute{}, false
 }
 
 // job is one stream still to be turned into a message.
@@ -171,7 +188,7 @@ func (r *reader) message(j job) error {
 	}
 
 	oem := 0
-	if a, ok := top.last[AttOemCodepage]; ok {
+	if a, ok := top.get(AttOemCodepage); ok {
 		data, err := readAll(a.Data)
 		if err != nil {
 			return err
@@ -183,7 +200,7 @@ func (r *reader) message(j job) error {
 	if oem == 0 {
 		defects.add(DefectMissingCodePage, -1)
 	} else if _, ok := charset.CodePage(oem); !ok {
-		defects.add(DefectUnsupportedCodePage, doc.base+top.last[AttOemCodepage].Offset)
+		defects.add(DefectUnsupportedCodePage, doc.base+top.offsetOf(AttOemCodepage))
 	}
 	page := oem
 	if j.depth == 0 {
@@ -205,8 +222,8 @@ func (r *reader) message(j job) error {
 		}
 	}
 	var legacy mapi.Bag
-	for _, id := range top.order {
-		if err := r.messageAttribute(doc, m, top.last[id], &legacy, encapsulated); err != nil {
+	for _, a := range top.attrs {
+		if err := r.messageAttribute(doc, m, a, &legacy, encapsulated); err != nil {
 			return err
 		}
 	}
@@ -224,7 +241,11 @@ func (r *reader) message(j job) error {
 	return nil
 }
 
-func (g *group) offsetOf(id AttributeID) int64 { return g.last[id].Offset }
+// offsetOf is the position of the attribute of the ID, 0 when there is none.
+func (g *group) offsetOf(id AttributeID) int64 {
+	a, _ := g.get(id)
+	return a.Offset
+}
 
 // cursor returns a cursor over the data of an attribute.
 func (r *reader) cursor(doc *Document, a Attribute) (*cursor, error) {
@@ -239,7 +260,7 @@ func (r *reader) properties() propertyReader {
 
 // lists decodes the property list that is the data of an attribute.
 func (r *reader) lists(doc *Document, g group, id AttributeID) (list, error) {
-	a, ok := g.last[id]
+	a, ok := g.get(id)
 	if !ok {
 		return list{}, nil
 	}
@@ -253,7 +274,7 @@ func (r *reader) lists(doc *Document, g group, id AttributeID) (list, error) {
 }
 
 func (r *reader) recipients(doc *Document, m *mapi.Message, top group, page int) error {
-	a, ok := top.last[AttRecipTable]
+	a, ok := top.get(AttRecipTable)
 	if !ok {
 		return nil
 	}
@@ -543,6 +564,10 @@ var statusBits = []struct {
 // encapsulated list does not have, followed by that list.
 func (r *reader) merge(doc *Document, o *mapi.Object, legacy *mapi.Bag, props []mapi.Property, at int64) error {
 	encapsulated := mapi.NewBag(props...)
+	if n := legacy.Len() + len(props); n > 0 && o.Props.Len() == 0 {
+		// Room for all of them, made once.
+		o.Props = mapi.NewBag(make([]mapi.Property, 0, n)...)
+	}
 	for p := range legacy.All() {
 		q, ok := encapsulated.Get(p.Key())
 		if !ok {
@@ -627,8 +652,8 @@ func (r *reader) attachment(j job, g *group, page int) error {
 	}
 	var legacy mapi.Bag
 	ole, hasData := false, false
-	for _, id := range g.order {
-		attr := g.last[id]
+	for _, attr := range g.attrs {
+		id := attr.ID
 		at := doc.base + attr.Offset
 		switch id {
 		case AttAttachment:

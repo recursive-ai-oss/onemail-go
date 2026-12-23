@@ -1,8 +1,10 @@
 package eml
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 	"unicode"
@@ -94,12 +96,21 @@ func (d *Draft) Message() (*Message, error) {
 }
 
 func (d *Draft) header() (Header, error) {
-	var h Header
+	// Room for the fields written here, those of the body and the caller's, so
+	// that the list is made once.
+	h := Header{fields: make([]Field, 0, 14+len(d.Header.fields))}
+	add := func(name, value string) error {
+		f, err := newField(name, value, "\r\n", foldWidth)
+		if err == nil {
+			h.fields = append(h.fields, f)
+		}
+		return err
+	}
 	date := d.Date
 	if date.IsZero() {
 		date = time.Now()
 	}
-	if err := h.SetDate("Date", date); err != nil {
+	if err := add("Date", FormatDate(date)); err != nil {
 		return h, err
 	}
 	var sender []Address
@@ -135,7 +146,7 @@ func (d *Draft) header() (Header, error) {
 				return h, fmt.Errorf("%w: message identifier %q", ErrInvalidHeader, id)
 			}
 		}
-		if err := h.Add(ids.name, "<"+strings.Join(ids.list, "> <")+">"); err != nil {
+		if err := add(ids.name, "<"+strings.Join(ids.list, "> <")+">"); err != nil {
 			return h, err
 		}
 	}
@@ -157,7 +168,7 @@ func (d *Draft) header() (Header, error) {
 		}
 		h.fields = append(h.fields, f)
 	}
-	if err := h.Add("MIME-Version", "1.0"); err != nil {
+	if err := add("MIME-Version", "1.0"); err != nil {
 		return h, err
 	}
 	h.fields = append(h.fields, d.Header.fields...)
@@ -257,8 +268,20 @@ func textPart(text, subtype string) (*Entity, error) {
 			break
 		}
 	}
-	return NewPart("text/"+subtype+"; charset="+charset, item.Bytes(data))
+	// As NewPart makes it, without parsing a type that is known to be good.
+	f, err := newField("Content-Type", "text/"+subtype+"; charset="+charset, "\r\n", foldWidth)
+	if err != nil {
+		return nil, err
+	}
+	return &Entity{kind: KindLeaf, content: textContent(data), Header: Header{fields: []Field{f}, changed: true}}, nil
 }
+
+// textContent is a text body held in memory, which can be looked at without
+// being opened.
+type textContent []byte
+
+func (t textContent) Open() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(t)), nil }
+func (t textContent) Size() (int64, error)         { return int64(len(t)), nil }
 
 func (d *Draft) attachment(a Attachment) (*Entity, error) {
 	contentType := a.ContentType

@@ -2,8 +2,10 @@ package eml
 
 import (
 	"encoding/base64"
+	"encoding/binary"
 	"io"
 	"slices"
+	"sync"
 )
 
 // encodedLine is the longest line the encoders write (RFC 2045 sections 6.7
@@ -71,9 +73,12 @@ func (e *encoder) Write(p []byte) (int, error) {
 		return 0, e.err
 	}
 	n := len(p)
-	if cap(e.out) == 0 && (e.encoding == EncodingBase64 || e.encoding == EncodingQuotedPrintable) {
-		// One buffer of the size the output will have, up to a flush's worth.
-		e.out = make([]byte, 0, min(len(p)+len(p)/2+128, 32<<10+256))
+	// The output buffer is borrowed for the length of the call: everything in
+	// it is handed to the destination, which may not keep it.
+	var borrowed *[]byte
+	if len(e.out) == 0 && (e.encoding == EncodingBase64 || e.encoding == EncodingQuotedPrintable) {
+		borrowed = outputs.Get().(*[]byte)
+		e.out = (*borrowed)[:0]
 	}
 	switch e.encoding {
 	case EncodingBase64:
@@ -102,8 +107,19 @@ func (e *encoder) Write(p []byte) (int, error) {
 		return m, e.err
 	}
 	e.flush()
+	if borrowed != nil {
+		*borrowed, e.out = e.out, nil
+		outputs.Put(borrowed)
+	}
 	return n, e.err
 }
+
+// outputs holds buffers for what is gathered before it is written: by the
+// encoders, and by writeEntity.
+var outputs = sync.Pool{New: func() any {
+	b := make([]byte, 0, 32<<10+256)
+	return &b
+}}
 
 func (e *encoder) flush() {
 	if e.err == nil && len(e.out) > 0 {
@@ -234,12 +250,31 @@ func printable(c byte) bool { return c > ' ' && c < 0x7F && c != '=' }
 func (e *encoder) plain(p []byte) int {
 	fit := min(len(p), encodedLine-1-e.line)
 	n := 0
+	// Eight at a time while they are all printable or lone blanks.
+	for n+8 <= fit {
+		x := binary.LittleEndian.Uint64(p[n:])
+		if !allPrintable(x) || bytesEqual(x, '=') != 0 {
+			break
+		}
+		blank := bytesEqual(x, ' ')
+		if blank&(blank>>8) != 0 || blank>>63 != 0 && (n+8 >= len(p) || !printable(p[n+8])) {
+			break
+		}
+		n += 8
+	}
 	for n < fit && (printable(p[n]) || p[n] == ' ' && n+1 < len(p) && printable(p[n+1])) {
 		n++
 	}
 	e.out = append(e.out, p[:n]...)
 	e.line += n
 	return n
+}
+
+// bytesEqual marks, with its high bit, each byte of x that is c.
+func bytesEqual(x uint64, c byte) uint64 {
+	const low = 0x7f7f7f7f7f7f7f7f
+	y := x ^ 0x0101010101010101*uint64(c)
+	return ^((y&low + low) | y | low)
 }
 
 // room starts a new line with a soft break unless n more characters fit, the

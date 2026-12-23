@@ -322,17 +322,23 @@ func (e *Entity) prepare() error {
 
 // resolve chooses the transfer encoding of new content.
 func (e *Entity) resolve() error {
-	r, err := e.content.Open()
-	if err != nil {
-		return err
+	text, inMemory := e.content.(textContent)
+	var r io.ReadCloser
+	if !inMemory {
+		var err error
+		if r, err = e.content.Open(); err != nil {
+			return err
+		}
+		defer r.Close()
 	}
-	defer r.Close()
 	mediaType := e.mediaType()
 	// Only text and embedded messages are written in a form that depends on
 	// what they hold.
 	var shape textShape
 	if strings.HasPrefix(mediaType, "text/") || strings.HasPrefix(mediaType, "message/") {
-		if _, err := io.Copy(&shape, r); err != nil {
+		if inMemory {
+			shape.Write(text)
+		} else if _, err := io.Copy(&shape, r); err != nil {
 			return err
 		}
 	}

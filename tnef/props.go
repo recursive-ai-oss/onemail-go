@@ -88,6 +88,11 @@ func (r *propertyReader) read(c *cursor) (l list, ok bool) {
 	if !ok {
 		return fail(DefectTruncatedProperties)
 	}
+	// The count is the input's word, so room is made for a few at most; each
+	// property needs eight bytes.
+	if n := min(int64(count), int64(r.cfg.limits.MaxProperties), (c.end-c.pos)/8, 32); n > 0 {
+		l.props = make([]mapi.Property, 0, n)
+	}
 	for i := uint32(0); i < count; i++ {
 		if len(l.props) >= r.cfg.limits.MaxProperties {
 			return fail(DefectLimitReached)
@@ -140,8 +145,13 @@ func (r *propertyReader) read(c *cursor) (l list, ok bool) {
 			r.defects.add(DefectValueCount, start)
 			keep = min(n, 1)
 		}
+		// A multivalued property gathers lists; another has one value, kept
+		// without them.
 		var values []item.Content
 		var raws [][]byte
+		var value item.Content
+		var raw []byte
+		multi := t.Multi()
 		var object span
 		lazy := false
 		for j := uint32(0); j < n; j++ {
@@ -183,8 +193,13 @@ func (r *propertyReader) read(c *cursor) (l list, ok bool) {
 					}
 				}
 				lazy = true
-				values = append(values, c.src.content(off, size-r.terminator(tail, unit, start)))
-				raws = append(raws, nil)
+				content := c.src.content(off, size-r.terminator(tail, unit, start))
+				if multi {
+					values = append(values, content)
+					raws = append(raws, nil)
+				} else {
+					value = content
+				}
 				c.pos += size
 			} else {
 				b := c.next(size)
@@ -200,31 +215,29 @@ func (r *propertyReader) read(c *cursor) (l list, ok bool) {
 				if c.src.mem == nil {
 					b = append([]byte(nil), b...)
 				}
-				raws = append(raws, b)
-				values = append(values, nil)
+				if multi {
+					raws = append(raws, b)
+					values = append(values, nil)
+				} else {
+					raw = b
+				}
 			}
 			c.skip(wire - size + padding(wire))
 		}
 		var p mapi.Property
 		switch {
-		case lazy:
+		case lazy && multi:
 			for j := range values {
 				if values[j] == nil {
 					values[j] = item.Bytes(raws[j])
 				}
 			}
-			if t.Multi() {
-				p = mapi.NewLazyMultiProperty(key, t, values...)
-			} else {
-				p = mapi.NewLazyProperty(key, t, values[0])
-			}
-		case t.Multi():
+			p = mapi.NewLazyMultiProperty(key, t, values...)
+		case lazy:
+			p = mapi.NewLazyProperty(key, t, value)
+		case multi:
 			p = mapi.NewMultiProperty(key, t, raws...)
 		default:
-			var raw []byte
-			if len(raws) > 0 {
-				raw = raws[0]
-			}
 			p = mapi.NewProperty(key, t, raw)
 		}
 		p.Tag = mapi.MakeTag(id, t)

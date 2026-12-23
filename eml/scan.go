@@ -119,6 +119,8 @@ func (s *scanner) start() {
 	s.stack = append(s.stack[:0], frame{kind: KindLeaf})
 	s.entities = 1
 	s.lineStart = true
+	// Room for the fields of an ordinary header block.
+	s.fields = make([]lineRange, 0, 16)
 }
 
 // fill reads more input, discarding what has been consumed. It must not be
@@ -672,6 +674,8 @@ func (s *scanner) header() {
 // block emits the header block and sets up the body after it.
 func (s *scanner) block(block []byte, envelope, separator int, stop item.Code, stopAt int) {
 	at := s.offset()
+	// One event for each field and a few around them: make room once.
+	s.queue = slices.Grow(s.queue, len(s.fields)+6)
 	if s.src != nil {
 		// The fields stay valid after the buffer has moved on.
 		block = bytes.Clone(block)

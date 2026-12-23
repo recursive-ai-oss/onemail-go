@@ -55,8 +55,9 @@ func closingQuote(b []byte, i int) int {
 	return -1
 }
 
-func tokenize(b []byte, f *found) []token {
-	var out []token
+// tokenize appends the tokens of b to out, which lets a caller lend room for
+// the few that a field usually has.
+func tokenize(out []token, b []byte, f *found) []token {
 	space := false
 	for i := 0; i < len(b); {
 		c := b[i]
@@ -88,7 +89,7 @@ func tokenize(b []byte, f *found) []token {
 		case '<', '>', ':', ';', ',', '@':
 		default:
 			t.kind = tokAtom
-			for t.end < len(b) && !isSpace(b[t.end]) && !strings.ContainsRune("()<>:;,@\"[", rune(b[t.end])) {
+			for t.end < len(b) && !isSpace(b[t.end]) && !isSpecial(b[t.end]) {
 				t.end++
 			}
 		}
@@ -97,6 +98,15 @@ func tokenize(b []byte, f *found) []token {
 		i = t.end
 	}
 	return out
+}
+
+// isSpecial reports the characters that end an atom.
+func isSpecial(c byte) bool {
+	switch c {
+	case '(', ')', '<', '>', ':', ';', ',', '@', '"', '[':
+		return true
+	}
+	return false
 }
 
 // unquote returns the content of a quoted string or comment token.
@@ -131,7 +141,8 @@ type addressParser struct {
 
 // name decodes a display name.
 func (p *addressParser) name(tokens []token) string {
-	var raw []byte
+	var lent [96]byte
+	raw := lent[:0]
 	at := -1
 	for _, t := range tokens {
 		if t.kind == tokComment {
@@ -163,7 +174,8 @@ func (p *addressParser) name(tokens []token) string {
 // addrSpec joins the tokens of an address, without comments or white space
 // around "@" and ".".
 func (p *addressParser) addrSpec(tokens []token, at int) string {
-	var out []byte
+	var lent [96]byte
+	out := lent[:0]
 	var previous token
 	ats := 0
 	for _, t := range tokens {
@@ -288,7 +300,8 @@ func (p *addressParser) mailboxes(tokens []token, out []item.Address) []item.Add
 // reports each such reading once. Offsets are into b.
 func ParseAddresses(b []byte) ([]Address, []item.Defect) {
 	p := addressParser{b: b}
-	tokens := tokenize(b, &p.f)
+	var lent [16]token
+	tokens := tokenize(lent[:0], b, &p.f)
 	var out []Address
 	var group *Address
 	add := func(element []token) {

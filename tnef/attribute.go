@@ -144,6 +144,7 @@ func readDocument(src source, base, size int64, cfg *config) (*Document, error) 
 	d := &Document{src: src, base: base, size: size, key: binary.LittleEndian.Uint16(head[4:]),
 		defects: defects{max: cfg.limits.MaxDefects}}
 	at := int64(headerLen)
+	var data contents
 	for at < size {
 		offset := base + at
 		if len(d.attributes) >= cfg.limits.MaxAttributes {
@@ -170,7 +171,10 @@ func readDocument(src source, base, size int64, cfg *config) (*Document, error) 
 		}
 		rest := size - at - attrHeader
 		available := min(int64(a.Length), rest)
-		a.Data = src.content(offset+attrHeader, available)
+		if d.attributes == nil {
+			d.attributes = make([]Attribute, 0, 16)
+		}
+		a.Data = data.of(src, offset+attrHeader, available)
 		if int64(a.Length)+2 > rest {
 			a.Truncated = true
 			d.attributes = append(d.attributes, a)

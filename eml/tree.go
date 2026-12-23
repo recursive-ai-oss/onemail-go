@@ -70,15 +70,26 @@ type decodedContent struct {
 const wholeDecode = 64 << 10
 
 // decoded reads a body decoded in one step, and tells its length.
-type decoded struct{ *bytes.Reader }
+type decoded struct {
+	*bytes.Reader
+	all []byte
+}
 
 func (decoded) Close() error { return nil }
+
+// DecodedBytes is the whole body, which belongs to this reader alone, for a
+// caller that would otherwise copy it.
+func (d decoded) DecodedBytes() []byte { return d.all }
 
 func (c *decodedContent) Open() (io.ReadCloser, error) {
 	if span, ok := c.raw.(*spanContent); ok && span.src.data != nil && span.n <= wholeDecode {
 		state := transferState{encoding: c.encoding}
-		out, _ := state.decode(make([]byte, 0, span.n), span.src.data[span.off:span.off+span.n], true)
-		return decoded{bytes.NewReader(out)}, nil
+		size := span.n
+		if c.encoding == EncodingBase64 {
+			size = span.n/4*3 + 3
+		}
+		out, _ := state.decode(make([]byte, 0, size), span.src.data[span.off:span.off+span.n], true)
+		return decoded{bytes.NewReader(out), out}, nil
 	}
 	r, err := c.raw.Open()
 	if err != nil {
@@ -95,6 +106,24 @@ func (c *decodedContent) Open() (io.ReadCloser, error) {
 }
 
 func (c *decodedContent) Size() (int64, error) { return contentSize(c, &c.size) }
+
+// Prefix copies the first bytes of the decoded body into p without decoding the
+// rest, for a caller that looks for a signature. ok is false when that takes
+// more than the start of a body held in memory.
+func (c *decodedContent) Prefix(p []byte) (n int, ok bool) {
+	span, inMemory := c.raw.(*spanContent)
+	if !inMemory || span.src.data == nil {
+		return 0, false
+	}
+	// Room for the longest form, escapes and line breaks included.
+	limit := min(span.n, int64(8*len(p)+64))
+	state := transferState{encoding: c.encoding}
+	out, _ := state.decode(make([]byte, 0, limit), span.src.data[span.off:span.off+limit], limit == span.n)
+	if len(out) < len(p) && limit < span.n {
+		return 0, false
+	}
+	return copy(p, out), true
+}
 
 // contentSize reads c once to count it, and remembers the answer in size.
 func contentSize(c item.Content, size *int64) (int64, error) {
@@ -503,11 +532,42 @@ func writeEntity(w io.Writer, e *Entity) (int64, error) {
 		return 0, err
 	}
 	var total int64
+	put := func(data []byte) error {
+		n, err := w.Write(data)
+		total += int64(n)
+		return err
+	}
+	// Header and delimiter lines are gathered, so that the destination is not
+	// written to once for each.
+	var held []byte
+	var borrowed *[]byte
+	flush := func() error {
+		if len(held) == 0 {
+			return nil
+		}
+		err := put(held)
+		held = held[:0]
+		return err
+	}
 	err := e.walk(e.lineEnding(), true, func(data []byte, rest item.Content) error {
-		if rest == nil {
-			n, err := w.Write(data)
-			total += int64(n)
+		if rest == nil && len(data) < heldSize {
+			if len(held)+len(data) > heldSize {
+				if err := flush(); err != nil {
+					return err
+				}
+			}
+			if borrowed == nil {
+				borrowed = outputs.Get().(*[]byte)
+				held = (*borrowed)[:0]
+			}
+			held = append(held, data...)
+			return nil
+		}
+		if err := flush(); err != nil {
 			return err
+		}
+		if rest == nil {
+			return put(data)
 		}
 		r, err := rest.Open()
 		if err != nil {
@@ -520,8 +580,19 @@ func writeEntity(w io.Writer, e *Entity) (int64, error) {
 		}
 		return errors.Join(err, r.Close())
 	})
+	// What came before a failure is written all the same.
+	if ferr := flush(); err == nil {
+		err = ferr
+	}
+	if borrowed != nil {
+		outputs.Put(borrowed)
+	}
 	return total, err
 }
+
+// heldSize is how much of a message's small pieces one write takes. It is less
+// than the capacity of the buffers in outputs.
+const heldSize = 4 << 10
 
 // build reads the whole of s into a tree.
 func build(s *scanner, src *source) (*Entity, error) {

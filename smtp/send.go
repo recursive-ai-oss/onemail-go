@@ -242,6 +242,7 @@ func (c *Client) prepare(msg *Message, sc *sendConfig) (p *plan, err error) {
 		if facts, err = examine(msg, nil); err != nil {
 			return nil, err
 		}
+		msg = msg.rendered()
 	}
 	h, body, err := msg.open()
 	if err != nil {

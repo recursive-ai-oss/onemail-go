@@ -1,6 +1,9 @@
 package tnef
 
-import "testing"
+import (
+	"bytes"
+	"testing"
+)
 
 // The checksum is the bytes added up modulo 65536 (MS-OXTNEF section 2.1.3.2).
 func TestSumBytes(t *testing.T) {
@@ -17,6 +20,15 @@ func TestSumBytes(t *testing.T) {
 			if got := sumBytes(b[start : start+n]); got != want {
 				t.Fatalf("%d bytes from %d: %d, want %d", n, start, got, want)
 			}
+		}
+	}
+}
+
+// Long runs of the largest byte are where a lane would overflow.
+func TestSumBytesLong(t *testing.T) {
+	for _, n := range []int{4095, 4096, 4097, 8192 + 63, 1<<20 + 5} {
+		if got, want := sumBytes(bytes.Repeat([]byte{0xff}, n)), uint16(255*n); got != want {
+			t.Errorf("%d bytes: %d, want %d", n, got, want)
 		}
 	}
 }
