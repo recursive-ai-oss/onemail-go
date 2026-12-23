@@ -95,20 +95,23 @@ type cardOptions struct {
 	maxField       int
 	maxCards       int
 	calendarOf     func(item.Item) (*calendar.Calendar, error)
-	// budget is shared by every card of one call.
+	// budget and zones are shared by every card of one call.
 	budget *calendar.ExpandBudget
+	zones  map[*calendar.Calendar]*calendar.Zones
 }
 
 // cardInstances bounds the instances one call looks at for all its cards
 // together; each card has its own bound besides.
 const cardInstances = 1_000_000
 
-// sharing gives opts one budget for all the cards made with them.
+// sharing gives opts one budget and one set of resolved zones for all the cards
+// made with them.
 func sharing(opts []CardOption) []CardOption {
 	b := calendar.NewExpandBudget(cardInstances)
+	zones := map[*calendar.Calendar]*calendar.Zones{}
 	return append(slices.Clip(opts), func(o *cardOptions) {
 		if o.budget == nil {
-			o.budget = b
+			o.budget, o.zones = b, zones
 		}
 	})
 }
@@ -177,6 +180,10 @@ func newCardOptions(opts []CardOption) cardOptions {
 // a MIME message, or of a calendar component. Other items, Outlook ones
 // included, give none unless [WithCardCalendar] says how to read them. The errors
 // are those of reading the item.
+//
+// All the cards of one call share a bound on the work of finding their next
+// times. A card that could not list what it should, or whose time zone could
+// not be followed, has [DefectExpansionLimited].
 func Cards(it item.Item, opts ...CardOption) ([]Card, error) {
 	switch x := it.(type) {
 	case *calendar.Component:
@@ -574,7 +581,19 @@ func endOf(m *calendar.Component, start cl.Time) cl.Time {
 }
 
 func (c *Card) times(m *calendar.Component, changed int, o *cardOptions) {
-	zones := m.Calendar().Zones()
+	zones := o.zones[m.Calendar()]
+	if zones == nil {
+		zones = m.Calendar().Zones(calendar.WithExpandBudget(o.budget))
+		o.zones[m.Calendar()] = zones
+	}
+	// A zone that could not be followed makes a time, and so the card, doubtful.
+	defer func() {
+		for _, d := range zones.Defects() {
+			if d.Code == calendar.DefectIterationLimit {
+				c.defect(DefectExpansionLimited)
+			}
+		}
+	}()
 	var display *calendar.Zone
 	name := c.field(o.zone, o)
 	if o.zone != "" {

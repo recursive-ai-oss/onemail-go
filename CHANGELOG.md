@@ -18,6 +18,10 @@ First release.
 - SMTP, IMAP and POP3 clients, SASL with a Kerberos client, DKIM and ARC.
 - S/MIME and OpenPGP in the `crypto` module, PDF and PNG output in the
   `render` module, and the `onemail` command.
+- Time zones defined in a file are followed to any year, however many changes
+  their rules make, and what cannot be followed is reported.
+- `calendar.ExpandBudget` bounds several expansions together; calendar cards
+  share one for each call.
 - Damaged and hostile PST and OST files: what reading, converting and
   repairing them costs stays in proportion to the file, a message cut by a
   limit is still listed, content that was lost is reported as missing or

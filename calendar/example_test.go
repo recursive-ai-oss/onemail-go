@@ -2,6 +2,7 @@ package calendar_test
 
 import (
 	"fmt"
+	"log"
 	"time"
 
 	"recursiveai.org/go/onemail/calendar"
@@ -52,4 +53,23 @@ func ExampleMessageParts() {
 	fmt.Println(parts[0].Method, cal.Method())
 	// Output:
 	// REPLY REPLY
+}
+
+func ExampleNewExpandBudget() {
+	data := []byte("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:1\r\nDTSTART:20260105T090000Z\r\n" +
+		"RRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+	cal, err := calendar.Parse(data)
+	if err != nil {
+		log.Fatal(err)
+	}
+	budget := calendar.NewExpandBudget(0)
+	for _, object := range cal.Calendars() {
+		x := object.Expand(calendar.WithExpandBudget(budget))
+		for o := range x.All() {
+			fmt.Println(o.StartUTC.Format(time.DateTime))
+		}
+	}
+	// Output:
+	// 2026-01-05 09:00:00
+	// 2026-01-06 09:00:00
 }

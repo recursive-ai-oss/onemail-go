@@ -110,7 +110,7 @@ func (w *xmlWriter) leaf(name, text string) {
 }
 
 func (w *xmlWriter) property(p *fprop, version, path string) {
-	path += "/" + p.name
+	path = join(path, p.name)
 	if w.card && p.name == "version" {
 		w.form.lose(LossVersionNotCarried, path)
 		return
@@ -317,10 +317,10 @@ func (d *Document) xml(card bool, opts []FormOption) ([]byte, item.LossReport) {
 	}
 	for _, top := range form.model(d) {
 		if (top.name == "vcard") != card || !xmlName(top.name) {
-			form.lose(LossComponentNotCarried, top.name)
+			form.lose(LossComponentNotCarried, join("", top.name))
 			continue
 		}
-		open(top, top.name)
+		open(top, join("", top.name))
 		stack := []frame{{c: top}}
 		for len(stack) > 0 {
 			f := &stack[len(stack)-1]
@@ -328,14 +328,14 @@ func (d *Document) xml(card bool, opts []FormOption) ([]byte, item.LossReport) {
 				c := f.c.comps[f.next]
 				f.next++
 				if card || !xmlName(c.name) {
-					form.lose(LossComponentNotCarried, c.name)
+					form.lose(LossComponentNotCarried, join("", c.name))
 					continue
 				}
 				if !f.wrapped {
 					f.wrapped = true
 					w.open("components")
 				}
-				open(c, c.name)
+				open(c, join("", c.name))
 				stack = append(stack, frame{c: c})
 				continue
 			}

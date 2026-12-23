@@ -110,6 +110,10 @@ and size are [limited](damaged-mail.md#limits), and the parsers have fuzz
 targets. Attachment and folder names come from the input; never use one as a
 path without making it safe.
 
+A calendar can ask for unbounded work in its recurrence rules and time zones.
+Expansion is [bounded for each call](damaged-mail.md#calendars); share a budget
+when you make one call for each event of a file you did not write.
+
 ## Files
 
 - PST edits commit all or nothing, and freed space is overwritten with zeros

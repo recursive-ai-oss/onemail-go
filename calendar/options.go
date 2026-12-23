@@ -65,28 +65,33 @@ func SkipMissingTimes() Option { return func(c *config) { c.skip = true } }
 
 // ExpandBudget bounds the work of several expansions together, such as those
 // of a caller that expands a file object by object. It is safe for concurrent
-// use. Expansions that share one depend on the order they are made in.
+// use. Expansions that share one depend on the order they are made in. The
+// zero value is a spent budget; [NewExpandBudget] makes one to spend.
 type ExpandBudget struct {
-	mu   sync.Mutex
-	left int
+	mu    sync.Mutex
+	left  int
+	zones zonePool
 }
 
 // NewExpandBudget returns a budget of that many instances looked at, as
 // [ExpandLimits.MaxInstancesScanned] counts them; 0 is the default of that
-// limit. Each expansion that shares it also has 1,000 of its own, so that a
-// plain series still comes out once the budget is spent.
+// limit and a negative number removes it. Each expansion that shares it also
+// has 1,000 of its own, so that a plain series still comes out once the budget
+// is spent. The expansions also share what their VTIMEZONEs may compute, which
+// has a fixed bound.
 func NewExpandBudget(instances int) *ExpandBudget {
-	if instances == 0 {
-		instances = DefaultExpandLimits().MaxInstancesScanned
-	}
-	return &ExpandBudget{left: max(instances, 0)}
+	b := &ExpandBudget{left: resolve(instances, DefaultExpandLimits().MaxInstancesScanned)}
+	b.zones.listed.Store(zoneListPool)
+	b.zones.sought.Store(zoneSeekPool)
+	return b
 }
 
 // ownInstances is what each expansion has beside a shared budget.
 const ownInstances = 1000
 
 // WithExpandBudget has the expansion count against b as well as against its
-// own limits. A nil b is no budget.
+// own limits. A resolver made with it, by [Calendar.Zones] or [NewZones], draws
+// on the same bound for VTIMEZONEs. A nil b is no budget.
 func WithExpandBudget(b *ExpandBudget) Option { return func(c *config) { c.shared = b } }
 
 // WithExpandLimits sets the limits of expansion.

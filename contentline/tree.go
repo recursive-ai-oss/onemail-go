@@ -707,6 +707,9 @@ func (t *texts) string(line []byte) string {
 	return t.b.String()[start:]
 }
 
+// maxCharsetName is longer than any charset label.
+const maxCharsetName = 64
+
 func (d *Document) property(p *Property, l *Line, text *texts, defects *defectList) {
 	*p = Property{raw: l.Raw, offset: l.Offset, kind: l.Kind, cut: l.Truncated}
 	if l.Kind != LineProperty {
@@ -722,8 +725,11 @@ func (d *Document) property(p *Property, l *Line, text *texts, defects *defectLi
 		})
 	}
 	if charsetName != "" {
-		if _, ok := charset.Lookup(charsetName); !ok {
+		// A name is looked up again for every part of the line, so one that no
+		// label could be is dropped here. The text is then read as without one.
+		if _, ok := charset.Lookup(charsetName); !ok || len(charsetName) > maxCharsetName {
 			defects.add(DefectUnknownCharset, int(l.Offset))
+			charsetName = ""
 		}
 	}
 	// A line that is UTF-8 throughout and names no charset is converted once,

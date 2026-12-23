@@ -58,6 +58,11 @@ func (c *Calendar) Expand(opts ...Option) *Expansion {
 
 // Expand returns the occurrences of a VCALENDAR's components, or of the series
 // one event, to-do or journal belongs to.
+//
+// [ExpandLimits] bound each call alone. A caller that expands a file series by
+// series or object by object can therefore be made to do that much work for
+// each: give the calls one budget with [WithExpandBudget], or expand the whole
+// file with [Calendar.Expand], which is one call.
 func (c *Component) Expand(opts ...Option) *Expansion {
 	x := &Expansion{source: c.Calendar(), cfg: newConfig(opts)}
 	if c.Is("VCALENDAR") {
@@ -94,15 +99,15 @@ func (x *Expansion) All() iter.Seq[Occurrence] {
 		run := &run{x: x, zones: newZones(x.source, x.cfg), budget: x.cfg.limits.MaxInstancesScanned}
 		if b := x.cfg.shared; b != nil {
 			// Each takes what it may use and returns what it does not.
+			own := min(run.budget, ownInstances)
 			b.mu.Lock()
-			allowed := min(run.budget, ownInstances+min(b.left, run.budget))
-			b.left -= max(allowed-ownInstances, 0)
+			taken := min(b.left, run.budget-own)
+			b.left -= taken
 			b.mu.Unlock()
-			run.budget = allowed
+			run.budget = own + taken
 			defer func() {
-				// What was not used goes back.
 				b.mu.Lock()
-				b.left += max(min(run.budget, allowed-ownInstances), 0)
+				b.left += min(max(run.budget, 0), taken)
 				b.mu.Unlock()
 			}()
 		}

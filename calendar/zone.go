@@ -149,9 +149,16 @@ type Zones struct {
 	cache   map[string]*Zone
 	private bool // the zones resolved here never leave one expansion
 	report  report
-	// steps is what the file zones of this resolver may still expand beyond
-	// the reserve each has of its own.
-	steps int
+	// pool is what the file zones of this resolver draw on beyond the reserve
+	// each has of its own.
+	pool *zonePool
+	// last is the TZID asked for before, and lastZone what it named, which may
+	// be no zone. The values
+	// of one date list share a TZID, however long, and this spares reading it
+	// again for each.
+	asked    bool
+	last     string
+	lastZone *Zone
 }
 
 // NewZones returns a resolver with no file zones.
@@ -171,7 +178,12 @@ func (c *Calendar) Zones(opts ...Option) *Zones {
 }
 
 func newZones(c *Calendar, cfg config) *Zones {
-	z := &Zones{cfg: cfg, cache: map[string]*Zone{}, steps: zoneSteps}
+	z := &Zones{cfg: cfg, cache: map[string]*Zone{}}
+	if b := cfg.shared; b != nil {
+		z.pool = &b.zones
+	} else {
+		z.pool = newZonePool()
+	}
 	if c != nil {
 		x := c.index()
 		z.defined, z.order = x.zones, x.order
@@ -187,6 +199,9 @@ func (z *Zones) Defects() []item.Defect { return slices.Clone(z.report.list) }
 
 // Resolve finds the zone a TZID names, and false when there is none.
 func (z *Zones) Resolve(tzid string) (*Zone, bool) {
+	if z.asked && tzid == z.last {
+		return z.lastZone, z.lastZone != nil
+	}
 	zone, seen := z.cache[tzid]
 	if !seen {
 		zone = z.find(tzid)
@@ -198,6 +213,7 @@ func (z *Zones) Resolve(tzid string) (*Zone, bool) {
 		}
 		z.cache[tzid] = zone
 	}
+	z.asked, z.last, z.lastZone = true, tzid, zone
 	return zone, zone != nil
 }
 
@@ -209,13 +225,7 @@ func utcName(s string) bool {
 
 func (z *Zones) find(tzid string) *Zone {
 	if v := z.defined[tzid]; v != nil {
-		if f := newFileZone(v); f != nil {
-			f.spare, f.shared, f.report, f.offset = zoneReserve, &z.steps, &z.report, v.Offset()
-			for _, o := range f.observances {
-				for _, r := range o.rules {
-					r.gen.budget = &z.steps
-				}
-			}
+		if f := newFileZone(v, &z.report, z.pool); f != nil {
 			return &Zone{ID: tzid, Source: ZoneVTimeZone, file: f}
 		}
 		z.report.add(DefectInvalidTimeZone, v.Offset())
@@ -326,26 +336,35 @@ func WindowsZone(iana string) (string, bool) {
 // fileZone is a VTIMEZONE: observances, each a set of onsets.
 type fileZone struct {
 	observances []*observance
-	// spare is the zone's own reserve of expansion steps, shared what the
-	// zones of its resolver draw on beyond it.
-	spare  int
-	shared *int
-	report *report
-	offset int64
+	// listed and sought are the zone's own reserves of work, taken before the
+	// pool: for listing onsets and for looking one up.
+	listed, sought int
+	pool           *zonePool
+	report         *report
+	offset         int64
 }
 
-// step spends one expansion step, or reports that none is left.
-func (f *fileZone) step() bool {
-	switch {
-	case f.spare > 0:
-		f.spare--
-	case *f.shared > 0:
-		*f.shared--
-	default:
-		f.report.add(DefectIterationLimit, f.offset)
-		return false
+// zonePool is what zones may compute beyond their reserves. It is shared by
+// the zones of one resolver, or of all that share an [ExpandBudget].
+type zonePool struct{ listed, sought atomic.Int64 }
+
+func newZonePool() *zonePool {
+	p := &zonePool{}
+	p.listed.Store(zoneListPool)
+	p.sought.Store(zoneSeekPool)
+	return p
+}
+
+// pay takes n steps from a reserve and then from the pool, and reports whether
+// there were any left to take.
+func pay(reserve *int, pool *atomic.Int64, n int) bool {
+	if *reserve >= n {
+		*reserve -= n
+		return true
 	}
-	return true
+	n -= *reserve
+	*reserve = 0
+	return pool.Add(-int64(n)) >= 0
 }
 
 type observance struct {
@@ -354,34 +373,50 @@ type observance struct {
 	rules    []*onsetRule
 }
 
+// onsetRule is the onsets of one RRULE. A monthly or yearly rule, which real
+// zones use, lists them from its start as far as asked. Past the end of that
+// list, and for finer rules, the onset in force is looked up around the time
+// asked about, so that no distance has to be walked.
 type onsetRule struct {
+	rule        cl.Rule
+	first, from int64 // DTSTART on the wall clock, TZOFFSETFROM
+	until       int64 // the last instant an onset may have
+
 	gen    ruleGen
 	onsets []int64
-	until  int64
-	count  int
-	done   bool
+	done   bool // onsets holds them all
+	full   bool // the list grows no further
+
+	// The last lookup: from lo up to hi the onset in force is at, if has.
+	lo, hi, at int64
+	has        bool
+	lost       bool // a lookup was cut off; it is not tried again
 }
 
-// Bounds on the work a VTIMEZONE can ask for: yearly changes from 1601 to
-// 9999 are fewer than maxOnsets.
+// Bounds on the work a VTIMEZONE can ask for. A real zone has tens of
+// observances and rules, and two changes a year from 1601 past 2150 fit in
+// zoneReserve. Past a bound on rules or a pool the zone is reported.
 const (
 	maxObservances = 500
 	maxZoneRules   = 100
 	maxOnsets      = 20_000
 	maxZoneEmpty   = 2000
-	// zoneReserve covers two changes a year from 1601 past 2150. zoneSteps
-	// bounds, for all the zones of one resolver together, what goes beyond:
-	// a file of many costly zones would otherwise grow without bound.
-	zoneReserve = 1200
-	zoneSteps   = 500_000
+	zoneReserve    = 1200
+	zoneListPool   = 500_000
+	seekReserve    = 200
+	zoneSeekPool   = 200_000
 )
 
-func newFileZone(v *cl.Component) *fileZone {
-	f := &fileZone{}
+func newFileZone(v *cl.Component, report *report, pool *zonePool) *fileZone {
+	f := &fileZone{listed: zoneReserve, sought: seekReserve, pool: pool, report: report, offset: v.Offset()}
 	rules := 0
 	for _, x := range v.Components("") {
-		if !x.Is("STANDARD") && !x.Is("DAYLIGHT") || len(f.observances) >= maxObservances {
+		if !x.Is("STANDARD") && !x.Is("DAYLIGHT") {
 			continue
+		}
+		if len(f.observances) >= maxObservances {
+			report.add(DefectIterationLimit, f.offset)
+			break
 		}
 		c := &Component{Component: x}
 		start := c.Start()
@@ -399,11 +434,16 @@ func newFileZone(v *cl.Component) *fileZone {
 		slices.Sort(o.fixed)
 		for _, p := range x.Properties("RRULE") {
 			r, ok := cl.ParseRule(p.Value(), "")
-			if !ok || rules >= maxZoneRules {
+			if !ok {
+				report.add(DefectInvalidTimeZone, f.offset)
 				continue
 			}
+			if rules >= maxZoneRules {
+				report.add(DefectIterationLimit, f.offset)
+				break
+			}
 			rules++
-			or := &onsetRule{gen: newRuleGen(r, first, false, maxZoneEmpty), until: maxSecond, count: r.Count}
+			or := &onsetRule{rule: r, first: first, from: o.from, until: maxSecond, gen: newRuleGen(r, first, false, maxZoneEmpty)}
 			if u := r.Until; !u.IsZero() {
 				or.until = u.Wall.Unix()
 				if u.Kind != cl.TimeUTC {
@@ -413,6 +453,7 @@ func newFileZone(v *cl.Component) *fileZone {
 					or.until += day - 1
 				}
 			}
+			or.full = r.Freq < cl.Monthly && r.Count <= 0
 			o.rules = append(o.rules, or)
 		}
 		f.observances = append(f.observances, o)
@@ -435,8 +476,8 @@ func last(list []int64, t int64) (int64, bool) {
 func (f *fileZone) offsetAt(t int64) int64 {
 	best, offset, found := int64(0), int64(0), false
 	first, firstFrom := int64(0), int64(0)
-	take := func(o *observance, list []int64) {
-		if at, ok := last(list, t); ok && (!found || at > best) {
+	take := func(o *observance, at int64, ok bool) {
+		if ok && (!found || at > best) {
 			best, offset, found = at, o.to, true
 		}
 	}
@@ -444,10 +485,11 @@ func (f *fileZone) offsetAt(t int64) int64 {
 		if i == 0 || o.fixed[0] < first {
 			first, firstFrom = o.fixed[0], o.from
 		}
-		take(o, o.fixed)
+		at, ok := last(o.fixed, t)
+		take(o, at, ok)
 		for _, r := range o.rules {
-			r.extend(f, t, o.from)
-			take(o, r.onsets)
+			at, ok := r.onsetAt(f, t)
+			take(o, at, ok)
 		}
 	}
 	if !found {
@@ -456,24 +498,100 @@ func (f *fileZone) offsetAt(t int64) int64 {
 	return offset
 }
 
-// extend generates onsets until one is later than t.
-func (r *onsetRule) extend(f *fileZone, t, from int64) {
-	for !r.done && (len(r.onsets) == 0 || r.onsets[len(r.onsets)-1] <= t) {
-		if !f.step() {
-			r.done = true
-			break
-		}
+// onsetAt returns the rule's latest onset at or before t.
+func (r *onsetRule) onsetAt(f *fileZone, t int64) (int64, bool) {
+	r.extend(f, t)
+	if r.done || len(r.onsets) > 0 && r.onsets[len(r.onsets)-1] > t {
+		return last(r.onsets, t)
+	}
+	if r.rule.Count > 0 {
+		// Counted onsets can only be found by counting them.
+		f.report.add(DefectIterationLimit, f.offset)
+		return last(r.onsets, t)
+	}
+	return r.seek(f, t)
+}
+
+// extend lists onsets until one is later than t.
+func (r *onsetRule) extend(f *fileZone, t int64) {
+	for !r.done && !r.full && (len(r.onsets) == 0 || r.onsets[len(r.onsets)-1] <= t) {
+		before := r.gen.loads
 		wall, ok := r.gen.next()
-		if r.gen.exhausted {
-			f.report.add(DefectIterationLimit, f.offset)
+		if !pay(&f.listed, &f.pool.listed, max(1, r.gen.loads-before)) {
+			r.full = true
 		}
-		if ok && wall == r.gen.start {
+		if ok && wall == r.first {
 			continue // DTSTART is an onset of its own and counts toward COUNT
 		}
-		if !ok || wall-from > r.until || len(r.onsets) >= maxOnsets || r.count > 0 && len(r.onsets)+1 >= r.count {
+		if r.gen.limited {
+			f.report.add(DefectIterationLimit, f.offset)
+		}
+		if !ok || wall-r.from > r.until || r.rule.Count > 0 && len(r.onsets)+1 >= r.rule.Count {
 			r.done = true
 			break
 		}
-		r.onsets = append(r.onsets, wall-from)
+		r.onsets = append(r.onsets, wall-r.from)
+		if len(r.onsets) >= maxOnsets {
+			r.full = true
+		}
 	}
+}
+
+// seek finds the onset in force at t from the periods around it, looking
+// further back while there is none.
+func (r *onsetRule) seek(f *fileZone, t int64) (int64, bool) {
+	if t >= r.lo && t < r.hi {
+		return r.at, r.has
+	}
+	if r.lost || f.sought <= 0 && f.pool.sought.Load() <= 0 {
+		f.report.add(DefectIterationLimit, f.offset)
+		return last(r.onsets, t)
+	}
+	limit := min(t, r.until) + r.from
+	for back := 2 * r.period(); ; back *= 8 {
+		g := newRuleGen(r.rule, r.first, false, maxZoneEmpty)
+		g.seek(limit - back)
+		prev, next, hasPrev, hasNext := g.around(limit)
+		if !pay(&f.sought, &f.pool.sought, max(1, g.loads)) {
+			f.report.add(DefectIterationLimit, f.offset)
+			return last(r.onsets, t)
+		}
+		if g.limited && !hasNext {
+			f.report.add(DefectIterationLimit, f.offset)
+			if !hasPrev {
+				r.lost = true
+				return last(r.onsets, t)
+			}
+		} else if !hasPrev && limit-back > r.first {
+			continue
+		}
+		r.lo, r.hi, r.at, r.has = math.MinInt64, math.MaxInt64, prev-r.from, hasPrev
+		if hasPrev {
+			r.lo = r.at
+		}
+		if hasNext && next-r.from <= r.until {
+			r.hi = next - r.from
+		}
+		return r.at, r.has
+	}
+}
+
+// period is about how long one period of the rule and its interval last.
+func (r *onsetRule) period() int64 {
+	unit := int64(1)
+	switch r.rule.Freq {
+	case cl.Yearly:
+		unit = 366 * day
+	case cl.Monthly:
+		unit = 31 * day
+	case cl.Weekly:
+		unit = 7 * day
+	case cl.Daily:
+		unit = day
+	case cl.Hourly:
+		unit = 3600
+	case cl.Minutely:
+		unit = 60
+	}
+	return unit * int64(min(max(r.rule.Interval, 1), 10_000))
 }

@@ -61,6 +61,24 @@ func folded(raw []byte) bool {
 	return false
 }
 
+// A loss is named by the path to its first occurrence. Every part of a path is
+// bounded, because one is made for every property and a component's name can be
+// as long as the file.
+const maxStepBytes, maxPathBytes = 64, 512
+
+func join(path, name string) string {
+	if len(path) >= maxPathBytes {
+		return path
+	}
+	if len(name) > maxStepBytes {
+		name = strings.ToValidUTF8(name[:maxStepBytes], "") + "…"
+	}
+	if path == "" {
+		return name
+	}
+	return path + "/" + name
+}
+
 // model converts the document. Top-level lines that are not components have no
 // place in the forms.
 func (w *formWriter) model(d *Document) []*fcomp {
@@ -75,10 +93,7 @@ func (w *formWriter) model(d *Document) []*fcomp {
 	var stack []frame
 	enter := func(c *Component, path string) *fcomp {
 		f := frame{c: c, out: &fcomp{name: w.name(c.Name(), path)}}
-		if path != "" {
-			path += "/"
-		}
-		f.path = path + f.out.name
+		f.path = join(path, f.out.name)
 		if f.card = f.out.name == "vcard"; f.card {
 			if v := c.Property("VERSION"); v != nil {
 				f.version = strings.TrimSpace(v.value)
@@ -135,7 +150,7 @@ func (w *formWriter) model(d *Document) []*fcomp {
 
 func (w *formWriter) property(p *Property, path string, card bool, version string) *fprop {
 	out := &fprop{group: p.group}
-	path += "/" + strings.ToLower(p.name)
+	path = join(path, strings.ToLower(p.name[:min(len(p.name), maxStepBytes+1)]))
 	out.name = w.name(p.name, path)
 
 	var valueParam string
@@ -403,7 +418,8 @@ func textValue(v fvalue, typ string, card bool, version string) string {
 		}
 		return strings.Join(fields, ";")
 	case vRecur:
-		var parts []string
+		// FREQ is written first (RFC 5545 section 3.3.10).
+		var parts, rest []string
 		for _, p := range v.parts {
 			values := strings.Join(p.values, ",")
 			if p.name == "until" {
@@ -411,12 +427,13 @@ func textValue(v fvalue, typ string, card bool, version string) string {
 			}
 			part := ascii.UpperASCII(p.name) + "=" + values
 			if p.name == "freq" {
-				parts = slices.Insert(parts, 0, part)
-			} else {
 				parts = append(parts, part)
+			} else {
+				rest = append(rest, part)
 			}
 		}
-		return strings.Join(parts, ";")
+		slices.Reverse(parts) // as when each was put before the last
+		return strings.Join(append(parts, rest...), ";")
 	case vPeriod:
 		end := v.s2
 		if !strings.ContainsAny(end, "Pp") {

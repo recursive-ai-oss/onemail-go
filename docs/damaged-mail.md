@@ -179,7 +179,36 @@ fmt.Println(len(m.Root.Parts()), m.Defects()[0].Code)
 | `olm` | XML depth 64, record 1 GiB, expansion ratio 1000 |
 | `rtf` | 256 MiB decompressed, expansion ratio 20, group depth 1000 |
 | `display` | input 8,000,000 bytes, element depth 256, output 64 MiB |
+| `calendar` | 100,000 occurrences; 5,000,000 instances examined for one expansion |
+| `contentline` | component depth 32, line 16 MiB, input 512 MiB |
 
 Lower them for input from strangers on a shared server. Where a limit is
 reached and nothing sensible can be handed back, the error matches
 `item.ErrLimit`.
+
+### Calendars
+
+A recurrence that never matches, or a file of thousands of them, ends at the
+limits of the expansion with `scan-limit` or `iteration-limit`. Those limits
+are for one call. A caller that expands a file event by event, or object by
+object, gives the calls one budget:
+
+```go
+data := []byte("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:1\r\nDTSTART:20260105T090000Z\r\n" +
+    "RRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+cal, err := calendar.Parse(data)
+if err != nil {
+    log.Fatal(err)
+}
+budget := calendar.NewExpandBudget(0)
+for _, object := range cal.Calendars() {
+    x := object.Expand(calendar.WithExpandBudget(budget))
+    for o := range x.All() {
+        fmt.Println(o.StartUTC.Format(time.DateTime))
+    }
+}
+```
+
+The calendar cards of one call share a budget by themselves, and a card that
+cannot list all it should carries `expansion-limited`, as does a card whose
+time zone could not be followed.

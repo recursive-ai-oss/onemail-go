@@ -40,6 +40,7 @@ type ruleGen struct {
 	empty, maxEmpty int
 	budget          *int // shared allowance of empty work, when not nil
 	limited         bool // ended by maxEmpty
+	loads           int  // periods looked at
 	exhausted       bool // ended by the budget
 	done            bool
 }
@@ -163,25 +164,67 @@ func (g *ruleGen) next() (int64, bool) {
 			g.empty = 0
 			return w, true
 		}
-		if g.empty >= g.maxEmpty {
-			g.limited, g.done = true, true
-			break
-		}
-		g.empty++
-		if !g.fill() {
-			g.done = true
-		} else if g.budget != nil && g.n == 0 {
-			// Looking through a year's days costs more than through one.
-			cost := 1
-			if g.r.Freq == cl.Yearly {
-				cost = 12
-			}
-			if *g.budget -= cost; *g.budget < 0 {
-				g.exhausted, g.done = true, true
-			}
-		}
+		g.load()
 	}
 	return 0, false
+}
+
+// load loads the next period, and reports whether there is one to read.
+func (g *ruleGen) load() bool {
+	if g.done {
+		return false
+	}
+	if g.empty >= g.maxEmpty {
+		g.limited, g.done = true, true
+		return false
+	}
+	g.empty++
+	g.loads++
+	if !g.fill() {
+		g.done = true
+	} else if g.budget != nil && g.n == 0 {
+		// Looking through a year's days costs more than through one.
+		cost := 1
+		if g.r.Freq == cl.Yearly {
+			cost = 12
+		}
+		if *g.budget -= cost; *g.budget < 0 {
+			g.exhausted, g.done = true, true
+		}
+	}
+	return !g.done
+}
+
+// maxAround is far more periods than lie around any time in a rule whose
+// onsets can be looked up.
+const maxAround = 4 * maxZoneEmpty
+
+// around returns the last instance at or before limit and the first after it.
+// A period's instances are searched, not walked, so a dense rule costs no more
+// than a sparse one, and no more than maxAround periods are looked at.
+func (g *ruleGen) around(limit int64) (prev, next int64, hasPrev, hasNext bool) {
+	for g.load() {
+		if g.loads > maxAround {
+			g.limited = true
+			break
+		}
+		if g.n == 0 {
+			continue
+		}
+		g.empty = 0
+		first := sort.Search(g.n, func(i int) bool { return g.nth(i) >= g.start })
+		after := sort.Search(g.n, func(i int) bool { return g.nth(i) > limit })
+		if after > first {
+			prev, hasPrev = g.nth(after-1), true
+		}
+		if i := max(first, after); i < g.n {
+			if w := g.nth(i); w <= maxSecond {
+				next, hasNext = w, true
+			}
+			return
+		}
+	}
+	return
 }
 
 // nth returns the i-th instance of the loaded period.

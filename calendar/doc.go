@@ -21,5 +21,18 @@
 // times with no instant, and is reported as a defect. A zone of the database is
 // read once and kept while the program runs.
 //
+// A VTIMEZONE's rules are followed to any year. Monthly and yearly rules are
+// listed from their start and kept; finer rules, and what is past the list, are
+// looked up around the time asked about. Work is bounded for a resolver: a
+// zone with more rules than real ones have, a counted rule too long to count
+// or a rule that stops yielding is reported as [DefectIterationLimit] in
+// [Zones.Defects] or [Expansion.Defects], and its times are then not certain.
+//
+// # Cost
+//
+// [ExpandLimits] bound one expansion. [Calendar.Expand] expands a whole file as
+// one; expanding it object by object or series by series has each call bounded
+// alone, unless they share an [ExpandBudget].
+//
 // The jCal and xCal forms are in the contentline package.
 package calendar
