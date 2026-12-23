@@ -111,6 +111,10 @@ Encryption alone says nothing about who wrote a message. Most encrypted mail
 does not detect tampering, so do not load remote content from decrypted mail,
 and do not let a sender learn whether decryption failed.
 
+An OpenPGP certificate object with a secret key that no passphrase protects
+keeps the private key in memory for as long as the object lives, even if you
+wipe or remove its secret data. Drop every reference to it when you are done.
+
 For DKIM, a pass names the signing domain only; compare it with `From` using
 `Alignment`. By default a signature also fails when it leaves part of the body
 unsigned (`l=`), leaves a `From` field unsigned, or uses `rsa-sha1`. Keys come
