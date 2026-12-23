@@ -118,7 +118,9 @@ func (x *Expansion) All() iter.Seq[Occurrence] {
 				return
 			}
 			if s.advance() {
-				heap.Fix(&q, 0)
+				if len(q) > 1 {
+					heap.Fix(&q, 0)
+				}
 			} else {
 				heap.Pop(&q)
 			}

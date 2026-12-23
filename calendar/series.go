@@ -133,14 +133,15 @@ type candidate struct {
 	state   LocalState
 	origin  Origin
 	prio    int
-	frame   frame   // how the start is written
+	frame   *frame  // how the start is written
 	local   int64   // the start on that frame's clock
 	own     *length // a period's own length
 }
 
-// source yields candidates in order of instant less gap.
+// source yields candidates in order of instant less gap. next writes the one
+// after head over it, and reports whether there was one.
 type source struct {
-	next func() (candidate, bool)
+	next func(*candidate) bool
 	head candidate
 	ok   bool
 }
@@ -153,7 +154,7 @@ type ruleSource struct {
 	left int // instances COUNT still allows
 }
 
-func (r *ruleSource) next() (candidate, bool) {
+func (r *ruleSource) next(c *candidate) bool {
 	for !r.s.run.stopped {
 		if r.rule.Count > 0 && r.left <= 0 {
 			break
@@ -171,14 +172,14 @@ func (r *ruleSource) next() (candidate, bool) {
 		if w == r.gen.start {
 			continue // DTSTART is its own instance and already counted
 		}
-		c := r.s.candidate(w, OriginRule, 2)
+		r.s.candidate(c, w, OriginRule, 2)
 		if until := r.rule.Until; !until.IsZero() {
 			u := until.Wall.Unix()
 			switch {
 			case until.Kind == cl.TimeDate && dayOf(w) > u,
 				until.Kind == cl.TimeUTC && r.s.frame.zone != nil && c.instant > u,
 				until.Kind != cl.TimeDate && (until.Kind != cl.TimeUTC || r.s.frame.zone == nil) && w > u:
-				return candidate{}, false
+				return false
 			}
 		}
 		if c.state == LocalSkipped && r.s.run.x.cfg.skip {
@@ -187,9 +188,9 @@ func (r *ruleSource) next() (candidate, bool) {
 			continue
 		}
 		r.left--
-		return c, true
+		return true
 	}
-	return candidate{}, false
+	return false
 }
 
 type override struct {
@@ -269,13 +270,12 @@ func (s *series) offset() int64 {
 	return -1
 }
 
-func (s *series) candidate(w int64, origin Origin, prio int) candidate {
-	c := candidate{wall: w, origin: origin, prio: prio, frame: s.frame, local: w}
+func (s *series) candidate(c *candidate, w int64, origin Origin, prio int) {
+	*c = candidate{wall: w, origin: origin, prio: prio, frame: &s.frame, local: w}
 	c.instant, c.state, c.gap = s.frame.resolve(w)
 	if c.state == LocalSkipped {
 		c.local = s.frame.wallAt(c.instant)
 	}
-	return c
 }
 
 // key is what an EXDATE or RECURRENCE-ID names: an instant when both sides have
@@ -403,12 +403,13 @@ func (s *series) prepare() {
 	}
 
 	done := false
-	s.addSource(func() (candidate, bool) {
+	s.addSource(func(c *candidate) bool {
 		if done {
-			return candidate{}, false
+			return false
 		}
 		done = true
-		return s.candidate(first, OriginStart, 0), true
+		s.candidate(c, first, OriginStart, 0)
+		return true
 	})
 	for _, rule := range s.rules("RRULE", true) {
 		r := &ruleSource{s: s, gen: newGen(rule), rule: rule, left: rule.Count - 1}
@@ -433,9 +434,9 @@ func (s *series) prepare() {
 	s.addDates()
 }
 
-func (s *series) addSource(next func() (candidate, bool)) {
+func (s *series) addSource(next func(*candidate) bool) {
 	src := &source{next: next}
-	src.head, src.ok = next()
+	src.ok = next(&src.head)
 	s.sources = append(s.sources, src)
 }
 
@@ -447,7 +448,7 @@ func (s *series) addDates() {
 		if s.start.Kind == cl.TimeDate || t.Kind == cl.TimeDate {
 			f = s.frame
 		}
-		c := candidate{origin: origin, prio: prio, frame: f, local: t.Wall.Unix(), own: own}
+		c := candidate{origin: origin, prio: prio, frame: &f, local: t.Wall.Unix(), own: own}
 		c.instant, c.state, c.gap = f.resolve(c.local)
 		if c.state == LocalSkipped {
 			c.local = f.wallAt(c.instant)
@@ -477,12 +478,13 @@ func (s *series) addDates() {
 	}
 	slices.SortStableFunc(list, func(a, b candidate) int { return cmp.Compare(a.instant-a.gap, b.instant-b.gap) })
 	i := 0
-	s.addSource(func() (candidate, bool) {
+	s.addSource(func(c *candidate) bool {
 		if i >= len(list) {
-			return candidate{}, false
+			return false
 		}
+		*c = list[i]
 		i++
-		return list[i-1], true
+		return true
 	})
 }
 
@@ -538,13 +540,15 @@ func (s *series) addOverride(c *Component, rid cl.Time) {
 		f = s.run.frame(start)
 		l = s.lengthOf(c, start, f)
 	}
-	s.push(c, f, start.Wall.Unix(), start.Wall.Unix(), l, OriginOverride, rid, 0)
+	w := start.Wall.Unix()
+	at, state, _ := f.resolve(w)
+	s.push(c, f, at, state, w, w, l, OriginOverride, rid, 0)
 }
 
-// push queues an instance if it falls in the window.
-func (s *series) push(c *Component, f frame, wall, local int64, l length, origin Origin, rid cl.Time, prio int) {
+// push queues an instance if it falls in the window. start and state are what
+// local resolves to in f.
+func (s *series) push(c *Component, f frame, start int64, state LocalState, wall, local int64, l length, origin Origin, rid cl.Time, prio int) {
 	cfg := &s.run.x.cfg
-	start, state, _ := f.resolve(local)
 	switch state {
 	case LocalSkipped:
 		s.run.x.report.add(DefectAmbiguousSkippedLocalTime, c.Offset())
@@ -583,15 +587,19 @@ func (s *series) push(c *Component, f frame, wall, local int64, l length, origin
 	} else {
 		p = new(pending)
 	}
-	*p = pending{instant: start, wall: wall, prio: prio, Occurrence: Occurrence{
-		Start: f.time(local), End: endFrame.time(endWall), StartUTC: f.utc(start), EndUTC: endFrame.utc(end),
-		Origin: origin, RecurrenceID: rid, Component: c,
-	}}
-	heap.Push(&s.queue, p)
+	// Written field by field, so that nothing this large is built and copied.
+	p.instant, p.wall, p.prio = start, wall, prio
+	p.Start, p.End = f.time(local), endFrame.time(endWall)
+	p.StartUTC, p.EndUTC = f.utc(start), endFrame.utc(end)
+	p.Origin, p.RecurrenceID, p.Component = origin, rid, c
+	s.queue = append(s.queue, p)
+	if len(s.queue) > 1 {
+		heap.Fix(&s.queue, len(s.queue)-1)
+	}
 }
 
 // consume applies the exclusions and overrides to a candidate.
-func (s *series) consume(c candidate) {
+func (s *series) consume(c *candidate) {
 	if s.exInst[c.instant] && s.frame.zone != nil || s.exWall[c.wall] || s.exDay[dayOf(c.wall)] {
 		s.run.scanned()
 		return
@@ -616,19 +624,21 @@ func (s *series) consume(c candidate) {
 	if i > 0 {
 		f := s.futures[i-1]
 		w := c.wall + f.shift
-		s.push(f.c, s.frame, w, w, f.length, OriginFutureOverride, rid, c.prio)
+		at, state, _ := s.frame.resolve(w)
+		s.push(f.c, s.frame, at, state, w, w, f.length, OriginFutureOverride, rid, c.prio)
 		return
 	}
 	l := s.length
 	if c.own != nil {
 		l = *c.own
 	}
-	local := c.local
+	local, at, state := c.local, c.instant, c.state
 	if c.state == LocalSkipped {
 		// Resolve again from the time as written, so that push reports it.
 		local -= c.gap
+		at, state, _ = c.frame.resolve(local)
 	}
-	s.push(s.master, c.frame, c.wall, local, l, c.origin, rid, c.prio)
+	s.push(s.master, *c.frame, at, state, c.wall, local, l, c.origin, rid, c.prio)
 }
 
 // advance finds the series' next occurrence.
@@ -651,7 +661,12 @@ func (s *series) advance() bool {
 			}
 		}
 		if len(s.queue) > 0 && (s.queue[0].instant < bound || len(s.queue) >= maxQueued) {
-			p := heap.Pop(&s.queue).(*pending)
+			var p *pending
+			if len(s.queue) == 1 {
+				p, s.queue = s.queue[0], s.queue[:0]
+			} else {
+				p = heap.Pop(&s.queue).(*pending)
+			}
 			if s.emitted && p.instant == s.lastInstant && p.wall == s.lastWall && p.Origin != OriginOverride {
 				s.free = append(s.free, p)
 				continue // the same instance from two sources
@@ -666,9 +681,11 @@ func (s *series) advance() bool {
 		if src == nil {
 			return false
 		}
+		// The source moves on before the candidate is looked at: both draw on
+		// the scan limit, and the order decides which instance is the last.
 		c := src.head
-		src.head, src.ok = src.next()
-		s.consume(c)
+		src.ok = src.next(&src.head)
+		s.consume(&c)
 	}
 	return false
 }

@@ -2,6 +2,7 @@ package calendar
 
 import (
 	"cmp"
+	"math/bits"
 	"slices"
 	"sort"
 	"time"
@@ -275,20 +276,22 @@ func (g *ruleGen) fill() bool {
 		if len(r.ByMonth) > 0 && !slices.Contains(r.ByMonth, m) {
 			return
 		}
-		first := time.Date(y, time.Month(m), 1, 0, 0, 0, 0, time.UTC)
 		// The dates of a month follow from its first, without converting each.
-		c := dateOf(first.Unix())
+		first, c := firstOf(y, m)
 		yearDay, weekday := c.yearDay, c.weekday
-		for i := range c.monthDays {
-			if named&(1<<uint(weekday)) != 0 {
-				d := first.Unix() + int64(i)*day
-				c.monthDay, c.yearDay, c.weekday = i+1, yearDay+i, weekday
+		// A single weekday is found once and then comes every seventh day.
+		from, step := 0, 1
+		if named&(named-1) == 0 {
+			from, step = (bits.TrailingZeros8(uint8(named))-int(weekday)+7)%7, 7
+		}
+		for i := from; i < c.monthDays; i += step {
+			wd := time.Weekday((int(weekday) + i) % 7)
+			if named&(1<<uint(wd)) != 0 {
+				d := first + int64(i)*day
+				c.monthDay, c.yearDay, c.weekday = i+1, yearDay+i, wd
 				if g.weekdaysOnly || g.match(d, c) {
 					g.days = append(g.days, d)
 				}
-			}
-			if weekday++; weekday > time.Saturday {
-				weekday = time.Sunday
 			}
 		}
 	}
@@ -434,6 +437,32 @@ func dateOf(d int64) date {
 	}
 	return c
 }
+
+// firstOf is what dateOf says of the first day of a month, and where that day
+// starts.
+func firstOf(y, m int) (int64, date) {
+	// Count in years that begin in March, so that a leap day comes last.
+	yy, mm := int64(y), int64(m)-3
+	if mm < 0 {
+		yy, mm = yy-1, mm+12
+	}
+	era := floorDiv(yy, 400)
+	yoe := yy - era*400
+	days := era*146097 + yoe*365 + yoe/4 - yoe/100 + (153*mm+2)/5 - 719468
+	c := date{year: y, month: m, monthDay: 1, yearDay: yearDaysBefore[m-1] + 1, weekday: weekdayOf(days * day),
+		monthDays: yearDaysBefore[m] - yearDaysBefore[m-1], yearDays: 365}
+	if y%4 == 0 && (y%100 != 0 || y%400 == 0) {
+		c.yearDays = 366
+		if m == 2 {
+			c.monthDays = 29
+		} else if m > 2 {
+			c.yearDay++
+		}
+	}
+	return days * day, c
+}
+
+var yearDaysBefore = [13]int{0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334, 365}
 
 // either reports whether a list names the n-th of count, from either end. An
 // empty list names them all.

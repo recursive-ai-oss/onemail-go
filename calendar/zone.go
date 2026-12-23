@@ -93,6 +93,11 @@ const day = 24 * 60 * 60
 // resolve maps a wall-clock time, in seconds as if UTC, to an instant. gap is
 // the length of the jump over a skipped time.
 func (z *Zone) resolve(wall int64) (instant int64, state LocalState, gap int64) {
+	// A day each side in one stretch of one offset leaves nothing to choose.
+	// No zone is a day or more from UTC, so wall-offset is in the stretch too.
+	if s := z.seen; s != nil && wall-day >= s.lo && wall+day < s.hi && s.offset > -day && s.offset < day {
+		return wall - s.offset, LocalUnique, 0
+	}
 	before, after := z.offsetAt(wall-day), z.offsetAt(wall+day)
 	var buf [3]int64
 	found := buf[:0]
