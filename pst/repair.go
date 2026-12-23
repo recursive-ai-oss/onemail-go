@@ -56,7 +56,8 @@ type RepairedItem struct {
 	Lost   []item.Range `json:"lost,omitempty"`
 	Defect []item.Code  `json:"defects,omitempty"`
 	// DroppedProperties lists the values left out because they could not be
-	// read in full.
+	// read in full, or were beyond the bytes a repair copies (see
+	// [WithMaxRepairBytes]). At most 1,000 of the latter are named.
 	DroppedProperties []string `json:"droppedProperties,omitempty"`
 	// Error says why the item could not be written, "" when it was.
 	Error string `json:"error,omitempty"`
@@ -144,11 +145,16 @@ func (r *Recovery) isSource(out ndb.Output) bool {
 
 // folderMap places the folders of the source in the new store.
 type folderMap struct {
-	r    *Recovery
-	b    *Builder
-	ipm  ndb.NID
-	made map[*Folder]*FolderWriter
-	used map[*FolderWriter]bool
+	r *Recovery
+	// copies is the bytes of values still to be copied, and spare those left
+	// for what each item keeps once copies are used up.
+	copies, spare int64
+	b             *Builder
+	ipm           ndb.NID
+	made          map[*Folder]*FolderWriter
+	used          map[*FolderWriter]bool
+	// limited is set once a value has been left out for its size.
+	limited bool
 }
 
 func (m *folderMap) child(parent *FolderWriter, name, class string) (*FolderWriter, error) {
@@ -244,7 +250,8 @@ func (m *folderMap) target(it *Recovered) (*FolderWriter, error) {
 }
 
 func (r *Recovery) repair(ctx context.Context, b *Builder) (*RepairReport, error) {
-	m := &folderMap{r: r, b: b, ipm: nidIPMSubtree, made: map[*Folder]*FolderWriter{}, used: map[*FolderWriter]bool{}}
+	m := &folderMap{r: r, b: b, ipm: nidIPMSubtree, made: map[*Folder]*FolderWriter{}, used: map[*FolderWriter]bool{},
+		copies: scaled(r.cfg.repairBytes, 64<<20, 16, r.size), spare: scaled(0, 64<<20, 16, r.size)}
 	if id, ok := r.store.Properties().Binary(pidIpmSubTreeEntryID); ok && len(id) == entryIDLength {
 		m.ipm = ndb.NID(binary.LittleEndian.Uint32(id[entryIDLength-4:]))
 	}
@@ -307,6 +314,9 @@ func (r *Recovery) repairItem(m *folderMap, it *Recovered) (RepairedItem, error)
 	if err := dropIncomplete(msg); err != nil {
 		return entry, err
 	}
+	if err := m.fit(msg, &entry); err != nil {
+		return entry, err
+	}
 	var source strings.Builder
 	fmt.Fprintf(&source, "nid=0x%x;bid=0x%x;ranges=%s;lost=%s", uint32(it.NID), uint64(it.BID),
 		rangeText(it.Ranges), rangeText(it.Lost))
@@ -340,6 +350,91 @@ func (r *Recovery) repairItem(m *folderMap, it *Recovered) (RepairedItem, error)
 		entry.Error = err.Error()
 	}
 	return entry, nil
+}
+
+const (
+	// itemAllowance is what each item keeps once a repair has copied its bytes.
+	itemAllowance = 64 << 10
+	// maxDropped is how many left-out values the report names for one item.
+	maxDropped = 1000
+)
+
+// fit counts the bytes of the values of a message and all it holds against what
+// the repair may copy, and removes those that do not fit.
+func (m *folderMap) fit(msg *mapi.Message, entry *RepairedItem) error {
+	allowance := int64(itemAllowance)
+	dropped := 0
+	fits := func(o *mapi.Object, place string) error {
+		var kept []mapi.Property
+		cut := false
+		for p := range o.Props.All() {
+			var size int64
+			for i := range p.Count() {
+				n, err := p.ValueSize(i)
+				if err != nil {
+					return err
+				}
+				size += n
+			}
+			switch {
+			case size <= m.copies:
+				m.copies -= size
+			case size <= min(allowance, m.spare):
+				allowance, m.spare = allowance-size, m.spare-size
+			default:
+				cut = true
+				if dropped++; dropped <= maxDropped {
+					entry.DroppedProperties = append(entry.DroppedProperties, fmt.Sprintf("0x%04x%s", uint16(p.ID()), place))
+				}
+				continue
+			}
+			kept = append(kept, p)
+		}
+		if cut {
+			o.Props = mapi.NewBag(kept...)
+			if !m.limited {
+				m.limited = true
+				m.r.report(DefectLimitReached, -1)
+			}
+		}
+		return nil
+	}
+	queue := []*mapi.Message{msg}
+	for len(queue) > 0 {
+		msg, queue = queue[len(queue)-1], queue[:len(queue)-1]
+		if err := fits(&msg.Object, ""); err != nil {
+			return err
+		}
+		recipients, err := msg.RecipientTable()
+		if err != nil {
+			return err
+		}
+		for i, to := range recipients {
+			if err := fits(&to.Object, fmt.Sprintf(" of recipient %d", i)); err != nil {
+				return err
+			}
+		}
+		attachments, err := msg.AttachmentTable()
+		if err != nil {
+			return err
+		}
+		for i, a := range attachments {
+			if err := fits(&a.Object, fmt.Sprintf(" of attachment %d", i)); err != nil {
+				return err
+			}
+			inner, err := a.Message()
+			if err != nil {
+				return err
+			}
+			if inner != nil {
+				queue = append(queue, inner)
+			}
+		}
+	}
+	if dropped > maxDropped {
+		entry.DroppedProperties = append(entry.DroppedProperties, fmt.Sprintf("and %d more", dropped-maxDropped))
+	}
+	return nil
 }
 
 func rangeText(list []item.Range) string {

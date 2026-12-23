@@ -37,19 +37,22 @@ type Limits struct {
 	// messages included: its heaps, the values held outside them as their
 	// data trees list them, and 512 for each recipient, attachment and
 	// embedded message. A value that does not fit is left out, so that an
-	// attachment has no data. Default 64 MiB, or 4 times the file if that is
-	// more.
+	// attachment has no data. Default 64 MiB, or 4 times the file (32 times
+	// one with compressed blocks) if that is more.
 	MaxExpandedBytes int64
 	// MaxWalkBytes is the same bound for all messages of a store together,
 	// each counted once however often it is read. A store may name the same
 	// data from any number of messages; this keeps what reading it, and
-	// converting it, costs in proportion to the file. Default 256 MiB, or 16
-	// times the file if that is more.
+	// converting it, costs in proportion to the file. A message that does not
+	// fit is listed with the cells of its table row only. Default 256 MiB, or
+	// 16 times the file (32 times one with compressed blocks) if that is more.
 	MaxWalkBytes int64
-	// MaxWalkObjects is the number of rows of folder tables, recipients,
-	// attachments and embedded messages of all messages together, each
-	// message and folder counted once. Default 65,536, or one for each 64
-	// bytes of the file if that is more.
+	// MaxWalkObjects is the number of recipients, attachments and embedded
+	// messages of all messages together, each message counted once. Default
+	// 65,536, or one for each 64 bytes of the file if that is more. The rows
+	// of folder tables, which tables sharing their data multiply, are bounded
+	// apart from it at one for each 16 bytes of the file and at least
+	// 1,048,576; a negative value removes that bound too.
 	MaxWalkObjects int
 	// MaxFolderName is the number of bytes of a folder's name; a longer one
 	// is cut. Default 1,024.

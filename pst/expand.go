@@ -15,23 +15,34 @@ import (
 // for in bytes, besides what it holds.
 const objectCost = 512
 
-// spent is what one message, or one folder table, has loaded.
-type spent struct{ bytes, objects int64 }
+// spent is what one message, or one folder table, has loaded: bytes, the
+// recipients, attachments and embedded messages, and the rows of a folder's
+// table.
+type spent struct{ bytes, objects, rows int64 }
 
 // walk is what is left for all messages of a store together. Each message and
 // folder table is counted once, however often it is read. A nil walk has no
 // end.
 type walk struct {
-	mu             sync.Mutex
-	bytes, objects int64
-	counted        map[ndb.NID]spent
+	mu                   sync.Mutex
+	bytes, objects, rows int64
+	counted              map[ndb.NID]spent
 	// elsewhere is the folder that listed a message whose node names another
 	// one as its parent.
 	elsewhere map[ndb.NID]ndb.NID
 }
 
-func newWalk(l Limits, size int64) *walk {
-	return &walk{bytes: scaled(l.MaxWalkBytes, 256<<20, 16, size), objects: int64(walkObjects(l, size)),
+func newWalk(l Limits, f int64, compressed bool) *walk {
+	// Compressed blocks may hold many times their length.
+	times := int64(16)
+	if compressed {
+		times = 32
+	}
+	rows := scaled(0, 1<<20, 1, f/16)
+	if l.MaxWalkObjects < 0 {
+		rows = unlimited
+	}
+	return &walk{bytes: scaled(l.MaxWalkBytes, 256<<20, times, f), objects: walkObjects(l, f), rows: rows,
 		counted: map[ndb.NID]spent{}, elsewhere: map[ndb.NID]ndb.NID{}}
 }
 
@@ -62,12 +73,12 @@ func (w *walk) take(id ndb.NID, total spent) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	had := w.counted[id]
-	bytes, objects := max(total.bytes-had.bytes, 0), max(total.objects-had.objects, 0)
-	if bytes > w.bytes || objects > w.objects {
+	bytes, objects, rows := max(total.bytes-had.bytes, 0), max(total.objects-had.objects, 0), max(total.rows-had.rows, 0)
+	if bytes > w.bytes || objects > w.objects || rows > w.rows {
 		return false
 	}
-	w.bytes, w.objects = w.bytes-bytes, w.objects-objects
-	w.counted[id] = spent{max(had.bytes, total.bytes), max(had.objects, total.objects)}
+	w.bytes, w.objects, w.rows = w.bytes-bytes, w.objects-objects, w.rows-rows
+	w.counted[id] = spent{max(had.bytes, total.bytes), max(had.objects, total.objects), max(had.rows, total.rows)}
 	return true
 }
 
@@ -79,6 +90,16 @@ func (w *walk) forget(id ndb.NID) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	delete(w.counted, id)
+}
+
+// rowsSpent reports whether no further row of the table at id can be read.
+func (w *walk) rowsSpent(id ndb.NID) bool {
+	if w == nil {
+		return false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.rows == 0 && w.counted[id].rows == 0
 }
 
 // spentFor reports whether nothing more can be loaded under id than was

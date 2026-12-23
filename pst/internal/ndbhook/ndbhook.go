@@ -11,4 +11,7 @@ var (
 	// Stop makes the editor refuse further use because of err, which it
 	// returns, wrapped.
 	Stop func(editor any, err error) error
+	// SubnodesWhole reports whether every entry of a subnode tree of file, an
+	// *ndb.File, can be read.
+	SubnodesWhole func(file any, id uint64) (bool, error)
 )

@@ -171,6 +171,9 @@ type Editor struct {
 	nextBlock, nextPage uint64
 	counters            [32]uint32
 	pinned              map[uint64]bool
+	// pinAll is set when not every reference of the file could be read, so
+	// that no block is known to be free of them.
+	pinAll bool
 
 	journal []undo
 	freed   []extent // blocks released since the last commit
@@ -415,6 +418,7 @@ func init() {
 	ndbhook.CountDamage = func(e any, n int) error { return e.(*Editor).countDamage(n) }
 	ndbhook.NoteNID = func(e any, id uint32) { e.(*Editor).noteNID(NID(id)) }
 	ndbhook.Stop = func(e any, err error) error { return e.(*Editor).fail(err) }
+	ndbhook.SubnodesWhole = func(f any, id uint64) (bool, error) { return f.(*File).subnodesWhole(BID(id)) }
 }
 
 // stopOnPanic is deferred around writing: if a panic of the storage unwinds
@@ -474,9 +478,21 @@ func (c *check) run() (bool, error) {
 		return ok, err
 	}
 	c.found = make([]uint32, len(c.bids))
-	name := func(id BID) {
+	// distrust stops every freeing: something may name blocks that the count
+	// of references below does not see.
+	distrust := func(offset int64) {
+		c.e.pinAll = true
+		c.e.view.report(DefectSubnodeBadHeader, offset)
+	}
+	// tree says that the name stands where an internal block belongs. Readers
+	// follow such a block whatever its identifier says, so an external one is
+	// not read here and what it names would go uncounted.
+	name := func(id BID, tree bool) {
 		if id == 0 {
 			return
+		}
+		if tree && !id.IsInternal() {
+			distrust(-1)
 		}
 		// A new block must not take an identifier something already names.
 		c.maxBlock = max(c.maxBlock, uint64(id)>>2)
@@ -487,20 +503,23 @@ func (c *check) run() (bool, error) {
 		}
 	}
 	for _, n := range c.nodes {
-		name(n.Data)
-		name(n.Sub)
+		name(n.Data, false)
+		name(n.Sub, true)
 	}
 	for _, b := range c.internal {
 		data, err := c.e.view.ReadBlock(b)
 		if err != nil {
 			return false, err
 		}
-		children, ok := blockRefs(data)
+		leaves, trees, ok := blockRefs(data)
 		if !ok {
-			c.e.view.report(DefectSubnodeBadHeader, b.Offset)
+			distrust(b.Offset)
 		}
-		for _, id := range children {
-			name(id)
+		for _, id := range leaves {
+			name(id, false)
+		}
+		for _, id := range trees {
+			name(id, true)
 		}
 	}
 	for i, n := range c.found {
@@ -513,30 +532,36 @@ func (c *check) run() (bool, error) {
 }
 
 // blockRefs lists what an internal block names: the children of a data tree
-// block, or the data, subnode and child blocks of a subnode block.
-func blockRefs(data []byte) ([]BID, bool) {
+// block, or the data, subnode and child blocks of a subnode block. trees are
+// those of them that must be internal blocks themselves.
+func blockRefs(data []byte) (leaves, trees []BID, ok bool) {
 	if len(data) < 8 {
-		return nil, false
+		return nil, nil, false
 	}
 	typ, level, n := data[0], data[1], int(le.Uint16(data[2:]))
-	var out []BID
 	switch {
 	case typ == 1 && len(data) >= 8+8*n:
 		for i := range n {
-			out = append(out, BID(le.Uint64(data[8+8*i:])))
+			id := BID(le.Uint64(data[8+8*i:]))
+			if level > 1 {
+				trees = append(trees, id)
+			} else {
+				leaves = append(leaves, id)
+			}
 		}
 	case typ == 2 && level == 0 && len(data) >= 8+24*n:
 		for i := range n {
-			out = append(out, BID(le.Uint64(data[16+24*i:])), BID(le.Uint64(data[24+24*i:])))
+			leaves = append(leaves, BID(le.Uint64(data[16+24*i:])))
+			trees = append(trees, BID(le.Uint64(data[24+24*i:])))
 		}
 	case typ == 2 && level > 0 && len(data) >= 8+16*n:
 		for i := range n {
-			out = append(out, BID(le.Uint64(data[16+16*i:])))
+			trees = append(trees, BID(le.Uint64(data[16+16*i:])))
 		}
 	default:
-		return nil, false
+		return nil, nil, false
 	}
-	return out, true
+	return leaves, trees, true
 }
 
 // maxTreeLevel is more than any B-tree of a real file has.

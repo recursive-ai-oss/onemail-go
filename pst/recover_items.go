@@ -23,6 +23,8 @@ type holes struct {
 	r    *Recovery
 	have map[ndb.BID]bool
 	list []MissingValue
+	// trees remembers what complete found, as many values may share one tree.
+	trees map[ndb.BID]bool
 	// heap reports a value of the heap itself that could not be read, as
 	// against one kept in a subnode.
 	heap bool
@@ -34,7 +36,16 @@ func (h *holes) missing(sub ndb.NID, id uint16, t mapi.PropType, partial bool) {
 }
 
 // complete reports whether every block of a data tree is there.
-func (h *holes) complete(data ndb.BID) bool {
+func (h *holes) complete(data ndb.BID) (whole bool) {
+	if whole, ok := h.trees[data]; ok {
+		return whole
+	}
+	defer func() {
+		if h.trees == nil {
+			h.trees = map[ndb.BID]bool{}
+		}
+		h.trees[data] = whole
+	}()
 	queue := []ndb.BID{data}
 	met := map[ndb.BID]bool{0: true}
 	for i := 0; i < len(queue); i++ {
@@ -171,6 +182,8 @@ func (r *Recovery) folders() error {
 		return nil
 	}
 
+	// One view over every folder node, for those the hierarchy does not reach.
+	view := r.view(nodes, blocks)
 	var lost []*Folder
 	for _, id := range ids {
 		t := id.Type()
@@ -178,8 +191,6 @@ func (r *Recovery) folders() error {
 			continue
 		}
 		f := &Folder{ID: id, store: s, Search: t == ndb.NIDTypeSearchFolder}
-		n := r.current[id]
-		view := r.view([]ndb.Node{n}, blocks)
 		rd, err := view.node(id)
 		if err != nil {
 			return err
@@ -196,6 +207,7 @@ func (r *Recovery) folders() error {
 				}
 				f.props.Props = mapi.NewBag(props...)
 				f.Name, _ = f.props.String(mapi.PidTagDisplayName)
+				f.Name = s.cutName(f.Name, f.ID)
 			}
 		}
 		lost = append(lost, f)
@@ -242,6 +254,10 @@ func (r *Recovery) folders() error {
 	return nil
 }
 
+// shortRanges is how many byte ranges an item lists once those of a listing
+// are used up.
+const shortRanges = 16
+
 // origin is how an item was found.
 type origin struct {
 	status item.RecoveryStatus
@@ -259,6 +275,10 @@ func (r *Recovery) read(n ndb.Node, o origin) (*Recovered, error) {
 	if err != nil {
 		return nil, err
 	}
+	if c.over && r.visits <= int64(len(c.blocks)) {
+		// Items after this one are not read for the same reason.
+		r.report(DefectLimitReached, -1)
+	}
 	r.visits -= int64(len(c.blocks))
 	view := r.view(nil, c.blocks)
 	view.holes = &holes{r: r, have: c.have}
@@ -273,7 +293,7 @@ func (r *Recovery) read(n ndb.Node, o origin) (*Recovered, error) {
 	if !o.node {
 		folder = nil
 	}
-	m, err := view.message(n, folder, -1)
+	m, err := view.message(n, folder, -1, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -292,6 +312,14 @@ func (r *Recovery) read(n ndb.Node, o origin) (*Recovered, error) {
 		return nil, nil
 	}
 	codes := slices.Clone(o.codes)
+	if n := int64(len(c.ranges) + len(c.lost)); n > r.rangesLeft {
+		c.ranges = slices.Clone(c.ranges[:min(len(c.ranges), shortRanges)])
+		c.lost = slices.Clone(c.lost[:min(len(c.lost), shortRanges)])
+		codes = append(codes, DefectLimitReached)
+		r.report(DefectLimitReached, -1)
+	} else {
+		r.rangesLeft -= n
+	}
 	if c.damaged {
 		codes = append(codes, DefectBlockDamaged)
 	}

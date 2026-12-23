@@ -307,6 +307,10 @@ func (w *itemWriter) convert(o *mapi.Object, skipData bool) (*fields, error) {
 		if err != nil {
 			return nil, err
 		}
+		if value != nil && item.Incomplete(value) {
+			// What there is of it is written.
+			w.report(DefectValueUnreadable)
+		}
 		// An object is written by whoever holds what it refers to.
 		if t == mapi.TypeObject || !ltp.Storable(t, size) {
 			w.report(DefectUnsupportedType)

@@ -114,6 +114,9 @@ path without making it safe.
 
 - PST edits commit all or nothing, and freed space is overwritten with zeros
   unless you ask to keep it.
+- An edit frees only blocks that nothing else names, whatever their reference
+  counts say; where not every reference can be read, it frees none. A message
+  that cannot be read whole is not replaced, only deleted.
 - An open PST is locked. The lock is enforced on Windows and advisory
   elsewhere.
 - Recovery never writes to the source.

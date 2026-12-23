@@ -26,7 +26,8 @@ var (
 	// something in a search folder.
 	ErrFolderOperation = errors.New("pst: not allowed for this folder")
 	// ErrLossy is returned by [Editor.ReplaceMessage] when something of the
-	// new message cannot be stored.
+	// new message cannot be stored, or something of the stored one cannot be
+	// read, which replacing it would free.
 	ErrLossy = errors.New("pst: the replacement cannot be stored whole")
 	// ErrMembership: a folder's tables and an item's own record of its folder
 	// disagree, so deleting or moving it could destroy or lose something that
@@ -251,7 +252,7 @@ func (e *Editor) newNID(t ndb.NIDType) ndb.NID {
 
 func (e *Editor) report(c item.Code) {
 	switch c {
-	case DefectUnsupportedType, DefectNamedPropertyLimit, DefectNamedPropertyUnmapped, DefectTooManyChildren, DefectEmbeddingTooDeep:
+	case DefectValueUnreadable, DefectUnsupportedType, DefectNamedPropertyLimit, DefectNamedPropertyUnmapped, DefectTooManyChildren, DefectEmbeddingTooDeep:
 		e.lossy = true
 	}
 	d := defect(c)
@@ -434,11 +435,71 @@ func (e *Editor) Message(id ndb.NID) (*Message, error) {
 	if err != nil {
 		return nil, err
 	}
-	m, err := e.store.message(n, nil, -1)
+	m, err := e.store.message(n, nil, -1, nil)
 	if m == nil && err == nil {
 		err = fmt.Errorf("%w: %#x cannot be read", ErrItemNotFound, uint32(id))
 	}
 	return m, err
+}
+
+// readsWhole returns an error matching [ErrLossy] unless everything the message
+// of node n holds can be read.
+func (e *Editor) readsWhole(n ndb.Node) error {
+	lossy := fmt.Errorf("%w: %#x cannot be read whole", ErrLossy, uint32(n.NID))
+	file := e.db.File()
+	type tree struct{ data, sub ndb.BID }
+	stack := []tree{{n.Data, n.Sub}}
+	met := map[tree]bool{}
+	for len(stack) > 0 {
+		at := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if met[at] {
+			continue
+		}
+		if met[at] = true; len(met) > 1<<20 {
+			return lossy
+		}
+		d, err := file.Data(at.data)
+		if err != nil {
+			return err
+		}
+		whole, err := ndbhook.SubnodesWhole(file, uint64(at.sub))
+		if err != nil {
+			return err
+		}
+		if d.Incomplete() || !whole {
+			return lossy
+		}
+		under, err := file.Subnodes(at.sub)
+		if err != nil {
+			return err
+		}
+		for _, s := range under {
+			stack = append(stack, tree{s.Data, s.Sub})
+		}
+	}
+	// Read by a view of its own, so that what earlier reads used up does not
+	// count and what is found is of this message alone.
+	view := &Store{f: file, limits: e.store.limits, log: defectLog{max: e.store.limits.MaxDefects}, names: e.store.names}
+	m, err := view.message(n, nil, -1, nil)
+	if err != nil {
+		return err
+	}
+	if m == nil {
+		return lossy
+	}
+	if err := load(m.Message); err != nil {
+		return err
+	}
+	found, _ := view.log.report()
+	for _, d := range append(found, m.Defects()...) {
+		switch d.Code {
+		case DefectLimitReached, DefectValueUnreadable, DefectNodeNotFound, DefectContextUnreadable,
+			DefectEmbeddingTooDeep, DefectLowerLayerDefect:
+			return lossy
+		}
+	}
+	return nil
 }
 
 // atomically runs an operation that leaves nothing behind when it fails, and
@@ -602,17 +663,23 @@ func (e *Editor) writeMessage(f *editFolder, id ndb.NID, m *mapi.Message) error 
 // folder. To change recipients or attachments, read the message with
 // [Editor.Message], change it and replace it; properties alone are better set
 // with [Editor.SetProperties]. It returns [ErrLossy] when something of m cannot
-// be stored, such as the data of an OLE attachment.
+// be stored, such as the data of an OLE attachment, and when the stored message
+// cannot be read whole, through damage or a limit: a message read from it
+// lacks that part, and replacing would free it. Such a message can still be
+// deleted.
 func (e *Editor) ReplaceMessage(id ndb.NID, m *mapi.Message) error {
 	if err := e.inPlace(id); err != nil {
 		return err
 	}
-	_, f, err := e.message(id)
+	n, f, err := e.message(id)
 	if err != nil {
 		return err
 	}
 	if m == nil {
 		return fmt.Errorf("%w: no message", ndb.ErrInvalid)
+	}
+	if err := e.readsWhole(n); err != nil {
+		return err
 	}
 	return e.atomically(func() error {
 		columns, err := e.columns(f, kindOf(id))
@@ -1056,6 +1123,16 @@ func (e *Editor) DeleteFolder(id ndb.NID) error {
 		if err := e.noneAstray(gone); err != nil {
 			return err
 		}
+		// A search folder and a folder with one node index have the same table
+		// nodes (MS-PST section 2.4.4): they stay while either folder does.
+		kept := map[uint32]bool{}
+		for _, list := range below {
+			for _, c := range list {
+				if !gone[c] {
+					kept[c.Index()] = true
+				}
+			}
+		}
 		for _, m := range messages {
 			if gone[m.Parent] {
 				if _, err := e.db.RemoveNode(m.NID); err != nil {
@@ -1068,6 +1145,9 @@ func (e *Editor) DeleteFolder(id ndb.NID) error {
 				return err
 			}
 			for _, t := range folderNodes {
+				if kept[d.Index()] {
+					break
+				}
 				if _, err := e.db.RemoveNode(sibling(d, t)); err != nil {
 					return err
 				}

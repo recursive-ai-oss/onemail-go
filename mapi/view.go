@@ -416,6 +416,7 @@ func (m *Message) Attachments() ([]item.Attachment, error) {
 func (a *Attachment) view() item.Attachment {
 	v := item.Attachment{FileName: a.FileName(), ContentID: a.ContentID(),
 		ContentLocation: a.text(PidTagAttachContentLocation), Content: a.Data()}
+	v.Missing = a.Missing && v.Content == nil
 	v.Inline = v.ContentID != "" && !asciiEqualFold(a.text(PidTagAttachContentDisposition), "attachment")
 	if a.HasMessage() {
 		v.Embedded = func() (item.Item, error) {

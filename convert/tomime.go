@@ -663,7 +663,7 @@ func withProperty(m *mapi.Message, p mapi.Property) (*mapi.Message, error) {
 		for q := range a.Props.All() {
 			c.Props.Add(q)
 		}
-		c.Storage = a.Storage
+		c.Storage, c.Missing = a.Storage, a.Missing
 		if a.HasMessage() {
 			inner, err := a.Message()
 			if err != nil {

@@ -119,6 +119,7 @@ type RecoveryOption func(*recoveryConfig)
 type recoveryConfig struct {
 	forensic, superseded bool
 	maxItems, maxBlocks  int
+	repairBytes          int64
 	limits               []Option
 }
 
@@ -152,6 +153,16 @@ func WithMaxBlocks(n int) RecoveryOption {
 	}
 }
 
+// WithMaxRepairBytes bounds the bytes of values a repair copies over all items.
+// A store may name the same data from any number of items, each of which gets
+// its own copy. The default is 16 times the length of the source, and at least
+// 64 MiB; zero keeps it and a negative number removes it. Past the bound each
+// item still keeps values up to 64 KiB together, and what does not fit is
+// listed in [RepairedItem.DroppedProperties].
+func WithMaxRepairBytes(n int64) RecoveryOption {
+	return func(c *recoveryConfig) { c.repairBytes = n }
+}
+
 // WithReadOptions sets the limits of reading what is found.
 func WithReadOptions(opts ...Option) RecoveryOption {
 	return func(c *recoveryConfig) { c.limits = append(c.limits, opts...) }
@@ -180,7 +191,11 @@ type Recovery struct {
 
 	store          *Store
 	hierarchyClean bool
-	listings       map[ndb.NID]listing
+	listings       map[tableData]listing
+	// rowsLeft is the rows of contents tables still to be read, and rangesLeft
+	// the byte ranges still to be listed by the items of the listing under way:
+	// many folders may share one table, and many items one tree of blocks.
+	rowsLeft, rangesLeft int64
 	// visits is the block visits left to the listing under way, of budget.
 	visits, budget int64
 	unlisted       int
@@ -244,7 +259,8 @@ func NewRecoveryContext(ctx context.Context, src io.ReaderAt, size int64, opts .
 	}
 	r := &Recovery{src: src, size: max(size, 0), cfg: cfg, limits: newLimits(cfg.limits), ctx: ctx,
 		blocks: map[ndb.BID]*blockState{}, live: map[ndb.NID]ndb.Node{}, current: map[ndb.NID]ndb.Node{},
-		older: map[ndb.NID][]ndb.Node{}, listings: map[ndb.NID]listing{}, seen: map[version]bool{}}
+		older: map[ndb.NID][]ndb.Node{}, listings: map[tableData]listing{}, seen: map[version]bool{}}
+	r.rowsLeft = r.size/16 + 1<<16
 	if err := r.index(); err != nil {
 		return nil, err
 	}
@@ -339,7 +355,8 @@ func (r *Recovery) Items() iter.Seq2[*Recovered, error] {
 	return func(yield func(*Recovered, error) bool) {
 		left := r.cfg.maxItems
 		r.visits, r.unlisted = r.budget, 0
-		r.walk = newWalk(r.limits, r.size)
+		r.walk = newWalk(r.limits, r.size, r.header.Layout == ndb.Unicode4K)
+		r.rangesLeft = r.size/16 + 1<<16
 		emit := func(it *Recovered) bool {
 			if left == 0 {
 				return false
@@ -457,6 +474,10 @@ func (r *Recovery) currentItem(n ndb.Node) (*Recovered, error) {
 	return r.read(n, o)
 }
 
+// tableData is what a table is made of; folders whose table nodes name the same
+// blocks have one listing.
+type tableData struct{ data, sub ndb.BID }
+
 type listing struct {
 	rows  map[ndb.NID]bool
 	known bool
@@ -469,11 +490,11 @@ func (r *Recovery) listing(folder ndb.NID, kind ndb.NIDType) (listing, error) {
 		t = ndb.NIDTypeAssocContentsTable
 	}
 	table := folder&^0x1f | ndb.NID(t)
-	if l, ok := r.listings[table]; ok {
-		return l, nil
-	}
 	var l listing
 	if n, ok := r.current[table]; ok {
+		if l, ok := r.listings[tableData{n.Data, n.Sub}]; ok {
+			return l, nil
+		}
 		c, err := r.closure(n.Data, n.Sub, -1, r.visits)
 		if err != nil {
 			return l, err
@@ -481,16 +502,25 @@ func (r *Recovery) listing(folder ndb.NID, kind ndb.NIDType) (listing, error) {
 		r.visits -= int64(len(c.blocks))
 		view := r.view([]ndb.Node{n}, c.blocks)
 		l.rows = map[ndb.NID]bool{}
+		cut := false
 		err = view.rows(table, func(_ *reading, tc tableContext, row tableRow) (bool, error) {
+			if r.rowsLeft <= 0 {
+				cut = true
+				return false, nil
+			}
+			r.rowsLeft--
 			l.rows[ndb.NID(row.ID())] = true
 			return true, nil
 		})
 		if err != nil {
 			return l, err
 		}
-		l.known = c.whole() && len(view.log.list) == 0 && len(view.f.Defects()) == 0
+		l.known = !cut && c.whole() && len(view.log.list) == 0 && len(view.f.Defects()) == 0
+		if cut {
+			r.report(DefectLimitReached, -1)
+		}
+		r.listings[tableData{n.Data, n.Sub}] = l
 	}
-	r.listings[table] = l
 	return l, nil
 }
 

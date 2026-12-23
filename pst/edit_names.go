@@ -58,7 +58,7 @@ func (e *Editor) writeNames() error {
 				return nil, false, err
 			}
 			b, err := p.Value.Bytes()
-			if err == nil && b == nil && p.Value.Storage() != ltp.Empty {
+			if err == nil && (b == nil && p.Value.Storage() != ltp.Empty || p.Value.Incomplete()) {
 				err = ltp.ErrRewrite
 			}
 			return b, true, err

@@ -148,6 +148,7 @@ func (t *tree) attachment(e ndb.Subnode, sub ndb.NID, cells []mapi.Property, abo
 	}
 	if !r.load(t) {
 		a := mapi.NewAttachment(cells...)
+		a.Missing = true
 		a.AddDefect(defect(DefectLimitReached))
 		return a, nil
 	}
@@ -157,6 +158,7 @@ func (t *tree) attachment(e ndb.Subnode, sub ndb.NID, cells []mapi.Property, abo
 	}
 	if pc == nil {
 		a := mapi.NewAttachment(cells...)
+		a.Missing = true
 		a.AddDefect(defect(DefectContextUnreadable))
 		return a, nil
 	}
@@ -172,7 +174,18 @@ func (t *tree) attachment(e ndb.Subnode, sub ndb.NID, cells []mapi.Property, abo
 		}
 	}
 	a := mapi.NewAttachment(props...)
-	return a, t.object(r, a, place, above)
+	if err := t.object(r, a, place, above); err != nil {
+		return a, err
+	}
+	// Data the attachment's properties name and that is not there now was
+	// left out.
+	if _, ok, err := pc.Property(uint16(idAttachDataObject)); err != nil {
+		return a, err
+	} else if ok && !a.HasMessage() && !slices.ContainsFunc(slices.Collect(a.Props.All()),
+		func(p mapi.Property) bool { return p.ID() == idAttachDataObject }) {
+		a.Missing = true
+	}
+	return a, nil
 }
 
 // object follows the object property of an attachment (MS-PST section

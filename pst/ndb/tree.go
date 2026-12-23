@@ -10,6 +10,56 @@ import (
 	"recursiveai.org/go/onemail/item"
 )
 
+// subnodesWhole reports whether [File.Subnodes] gives every entry of the tree
+// at id: every block reads, none is cut off by a limit, and no identifier is
+// there twice. A writer that rebuilds the tree from that list would otherwise
+// free what the list leaves out.
+func (f *File) subnodesWhole(id BID) (bool, error) {
+	if id == 0 {
+		return true, nil
+	}
+	read := func(id BID) (SubnodeBlock, bool, error) {
+		b, ok, err := f.Block(id)
+		if !ok || err != nil {
+			return SubnodeBlock{}, false, err
+		}
+		raw, err := f.ReadBlock(b)
+		if raw == nil || err != nil {
+			return SubnodeBlock{}, false, err
+		}
+		t, ok, defects := ParseSubnodeBlock(raw, f.header.Layout)
+		return t, ok && len(defects) == 0, nil
+	}
+	root, ok, err := read(id)
+	if !ok || err != nil {
+		return false, err
+	}
+	nids, listed := map[NID]bool{}, map[BID]bool{}
+	add := func(entries []Subnode) bool {
+		for _, e := range entries {
+			if nids[e.NID] || len(nids) >= f.limits.MaxSubnodes {
+				return false
+			}
+			nids[e.NID] = true
+		}
+		return true
+	}
+	if !add(root.Entries) {
+		return false, nil
+	}
+	for _, c := range root.Children {
+		if listed[c] {
+			return false, nil
+		}
+		listed[c] = true
+		leaf, ok, err := read(c)
+		if !ok || err != nil || leaf.Level != 0 || !add(leaf.Entries) {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 // DataTreeBlock is the content of an XBLOCK or XXBLOCK (MS-PST section
 // 2.2.2.8.3.2).
 type DataTreeBlock struct {

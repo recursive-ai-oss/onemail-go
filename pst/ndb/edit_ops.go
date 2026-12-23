@@ -313,7 +313,7 @@ func (e *Editor) Release(id BID) error {
 	for len(stack) > 0 {
 		id := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		if id == 0 || e.pinned[id.key()] {
+		if id == 0 || e.pinAll || e.pinned[id.key()] {
 			continue
 		}
 		v, ok, err := e.bbt.get(id.key())
@@ -330,7 +330,7 @@ func (e *Editor) Release(id BID) error {
 			}
 			continue
 		}
-		var children []BID
+		var leaves, trees []BID
 		if id.IsInternal() {
 			// Read past the limits of reading, which must not decide what
 			// is freed.
@@ -338,13 +338,13 @@ func (e *Editor) Release(id BID) error {
 			if err != nil {
 				return err
 			}
-			children, _ = blockRefs(data)
+			leaves, trees, _ = blockRefs(data)
 		}
 		if err := e.delete(&e.bbt, id.key()); err != nil {
 			return err
 		}
 		e.freed = append(e.freed, extent{v.block.Offset, Unicode.BlockExtent(v.block.Size)})
-		stack = append(stack, children...)
+		stack = append(append(stack, leaves...), trees...)
 	}
 	return nil
 }

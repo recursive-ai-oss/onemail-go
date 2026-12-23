@@ -22,6 +22,13 @@
 // and on the message concerned, and what can still be read is returned. Errors
 // are failures to read the underlying bytes, and [ErrFormat].
 //
+// A store may name the same blocks, messages or tables any number of times, so
+// reading is bounded in proportion to the file (see [Limits]). A message or
+// folder listed twice comes once. A message that no longer fits is still
+// listed, with the cells of its table row and a defect, and an attachment
+// whose content was left out says so ([mapi.Attachment.Missing]); one that is
+// cut short says it is incomplete ([recursiveai.org/go/onemail/item.Incomplete]).
+//
 // [Create] returns a [Builder] that writes a new store: folders, and in them
 // messages, each written as it is added, so memory does not grow with their
 // number. A property is written with its type and bytes, a named one under an

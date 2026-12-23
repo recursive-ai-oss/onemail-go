@@ -74,7 +74,7 @@ func NewFile(r io.ReaderAt, size int64, opts ...Option) (*Store, error) {
 func newStore(f *ndb.File, limits Limits) (*Store, error) {
 	s := &Store{f: f, limits: limits, log: defectLog{max: limits.MaxDefects},
 		folderBudget: budget{limits.MaxFolderBytes},
-		walk:         newWalk(limits, f.Size())}
+		walk:         newWalk(limits, f.Size(), f.Header().Layout == ndb.Unicode4K)}
 	if err := s.readNames(); err != nil {
 		return nil, err
 	}
@@ -179,12 +179,17 @@ func (s *Store) Folder(id ndb.NID) (*Folder, bool) {
 
 // Messages lists the ordinary messages of every folder, folder by folder in
 // the order of [Store.Folders]. Search folders only point at messages of other
-// folders and are passed over, and so are associated messages. An error is an
-// I/O failure and ends the sequence.
+// folders and are passed over, and so are associated messages. A message that
+// several folders of a damaged store list comes once. An error is an I/O
+// failure and ends the sequence.
 func (s *Store) Messages() iter.Seq2[*Message, error] {
 	return func(yield func(*Message, error) bool) {
+		seen := map[ndb.NID]bool{}
 		for _, f := range s.folders {
-			for m, err := range f.Messages() {
+			if f.Search {
+				continue
+			}
+			for m, err := range f.list(ndb.NIDTypeContentsTable, seen) {
 				if !yield(m, err) || err != nil {
 					return
 				}
@@ -203,7 +208,7 @@ func (s *Store) Message(id ndb.NID) (m *Message, ok bool, err error) {
 	if !ok || err != nil {
 		return nil, false, err
 	}
-	m, err = s.message(n, s.byID[n.Parent], -1)
+	m, err = s.message(n, s.byID[n.Parent], -1, nil)
 	return m, m != nil, err
 }
 

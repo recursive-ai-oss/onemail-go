@@ -96,6 +96,22 @@ An mbox, Maildir, PST, OLM or DBX with damage lists what can still be read and
 records the rest in its defects. For lost or deleted content see
 [Recover a PST](guide.md#recover-a-pst).
 
+A PST or OST can also name the same data any number of times: blocks shared by
+many messages, a message or folder listed twice, a table shared by many
+folders. What is read, listed and copied stays in proportion to the file:
+
+- a message or folder listed twice comes once, with a `duplicate-listing`
+  defect;
+- a message that no longer fits a limit is listed with the subject, sender and
+  dates of its table row, and a `limit-reached` defect;
+- an attachment whose content was left out is `Missing`, and one that lost a
+  part is incomplete (`item.Incomplete`): neither passes for the whole file;
+- recovery lists the places of the blocks of items up to one for each 16 bytes
+  of the file and 65,536 more, then 16 for each item;
+- a repair copies at most 16 times the file and at least 64 MiB of values
+  (`pst.WithMaxRepairBytes`), after which each item keeps 64 KiB, and the
+  report names what was left out.
+
 ## Attachments that are not all there
 
 Damage and partial downloads leave attachments that are missing or cut short: a

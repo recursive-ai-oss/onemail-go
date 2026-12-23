@@ -390,6 +390,10 @@ type Attachment struct {
 	Object
 	// Storage is the attached object when it is neither bytes nor a message.
 	Storage *Storage
+	// Missing reports that the source holds content for the attachment that
+	// could not be read, through damage or a limit, so that it has none here.
+	// Its item view says so ([item.Attachment.Missing]).
+	Missing bool
 
 	message *Message
 	load    func() (*Message, error)

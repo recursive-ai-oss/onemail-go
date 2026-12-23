@@ -1,11 +1,13 @@
 package pst
 
 import (
+	"errors"
 	"iter"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
+	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/mapi"
 	"recursiveai.org/go/onemail/pst/ltp"
 	"recursiveai.org/go/onemail/pst/ndb"
@@ -74,7 +76,7 @@ func (f *Folder) Messages() iter.Seq2[*Message, error] {
 	if f.Search {
 		return func(func(*Message, error) bool) {}
 	}
-	return f.list(ndb.NIDTypeContentsTable)
+	return f.list(ndb.NIDTypeContentsTable, nil)
 }
 
 // Associated lists the folder's associated messages: rules, views and other
@@ -84,7 +86,7 @@ func (f *Folder) Associated() iter.Seq2[*Message, error] {
 	if f.Search {
 		return func(func(*Message, error) bool) {}
 	}
-	return f.list(ndb.NIDTypeAssocContentsTable)
+	return f.list(ndb.NIDTypeAssocContentsTable, nil)
 }
 
 // SearchResults lists the messages a search folder points at, as last stored.
@@ -93,7 +95,7 @@ func (f *Folder) SearchResults() iter.Seq2[*Message, error] {
 	if !f.Search {
 		return func(func(*Message, error) bool) {}
 	}
-	return f.list(ndb.NIDTypeSearchContentsTable)
+	return f.list(ndb.NIDTypeSearchContentsTable, nil)
 }
 
 // table returns the node of one of the folder's tables, which shares the
@@ -135,29 +137,33 @@ func (s *Store) rows(id ndb.NID, yield func(*reading, *ltp.TableContext, ltp.Row
 	return nil
 }
 
-// list reads the messages a contents table names.
-func (f *Folder) list(table ndb.NIDType) iter.Seq2[*Message, error] {
+// list reads the messages a contents table names. seen, when not nil, holds
+// those listed by earlier folders, which are passed over.
+func (f *Folder) list(table ndb.NIDType, seen map[ndb.NID]bool) iter.Seq2[*Message, error] {
 	return func(yield func(*Message, error) bool) {
 		s := f.store
 		var index, rows int64
 		node := f.table(table)
 		// A table is not opened once the store has no rows left for it.
-		if _, spent := s.walk.spentFor(node); spent {
+		if s.walk.rowsSpent(node) {
 			s.log.add(defect(DefectLimitReached), node, 0)
 			return
 		}
-		seen := map[ndb.NID]bool{}
-		err := s.rows(node, func(r *reading, _ *ltp.TableContext, row ltp.Row) (bool, error) {
-			if rows++; !s.walk.take(node, spent{objects: rows}) {
+		here := map[ndb.NID]bool{}
+		err := s.rows(node, func(r *reading, tc *ltp.TableContext, row ltp.Row) (bool, error) {
+			if rows++; !s.walk.take(node, spent{rows: rows}) {
 				r.report(DefectLimitReached)
 				return false, nil
 			}
 			id := ndb.NID(row.ID())
-			if seen[id] {
+			if here[id] || seen[id] {
 				r.report(DefectDuplicateListing)
 				return true, nil
 			}
-			seen[id] = true
+			here[id] = true
+			if seen != nil {
+				seen[id] = true
+			}
 			n, ok, err := s.f.Node(id)
 			if err != nil {
 				return false, err
@@ -173,7 +179,7 @@ func (f *Folder) list(table ndb.NIDType) iter.Seq2[*Message, error] {
 				r.report(DefectDuplicateListing)
 				return true, nil
 			}
-			m, err := s.message(n, folder, index)
+			m, err := s.message(n, folder, index, func() ([]mapi.Property, error) { return r.listedRow(tc, row) })
 			if m == nil || err != nil {
 				return err == nil, err
 			}
@@ -184,6 +190,51 @@ func (f *Folder) list(table ndb.NIDType) iter.Seq2[*Message, error] {
 			yield(nil, err)
 		}
 	}
+}
+
+// rowColumns are the columns of a contents table that a message is listed by
+// when a limit keeps it from being read: class, subject, sender, times, flags,
+// size and the recipients shown.
+var rowColumns = []uint16{0x001a, 0x0017, 0x0037, 0x0039, 0x0042, 0x0c1a, 0x0e03, 0x0e04, 0x0e06, 0x0e07, 0x0e08}
+
+// maxRowText is the most of one cell kept of such a row. Rows may share their
+// values, so what each takes is bounded.
+const maxRowText = 1024
+
+// listedRow reads those cells of a row that the table holds itself.
+func (r *reading) listedRow(tc *ltp.TableContext, row ltp.Row) ([]mapi.Property, error) {
+	var props []mapi.Property
+	for _, id := range rowColumns {
+		c, ok := tc.Column(id)
+		if !ok {
+			continue
+		}
+		v, ok := row.Cell(c)
+		if !ok || v.Storage() == ltp.InSubnode {
+			continue
+		}
+		raw, err := v.Bytes()
+		if err != nil {
+			if errors.Is(err, item.ErrLimit) {
+				continue
+			}
+			return nil, err
+		}
+		if raw == nil {
+			continue
+		}
+		if len(raw) > maxRowText {
+			raw = slices.Clone(raw[:maxRowText])
+		}
+		p, ok, err := r.made(c.ID, c.Type, raw)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			props = append(props, p)
+		}
+	}
+	return props, nil
 }
 
 // readFolders walks the hierarchy tables from the root folder.
@@ -200,7 +251,16 @@ func (s *Store) readFolders() error {
 		next := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		if s.byID[next.id] != nil {
-			s.log.add(defect(DefectFolderLoop), next.id, 0)
+			// A folder listed under itself is a loop; one listed again
+			// elsewhere is only listed twice.
+			c := DefectDuplicateListing
+			for p := next.parent; p != nil; p = p.parent {
+				if p.ID == next.id {
+					c = DefectFolderLoop
+					break
+				}
+			}
+			s.log.add(defect(c), next.id, 0)
 			continue
 		}
 		if len(s.folders) >= s.limits.MaxFolders {

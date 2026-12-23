@@ -8,6 +8,7 @@ import (
 
 	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/mapi"
+	"recursiveai.org/go/onemail/pst/internal/ndbhook"
 	"recursiveai.org/go/onemail/pst/ndb"
 )
 
@@ -24,6 +25,19 @@ type Rewritten struct {
 	// those this package does not know included. Their blocks gain a reference
 	// from the new subnode tree.
 	Kept []ndb.Subnode
+}
+
+// wholeSubnodes lists the subnodes of a heap that is to be written again. What
+// the list lacked would be freed with the old tree, so it must lack nothing.
+func wholeSubnodes(h *Heap) (ndb.Subnodes, error) {
+	whole, err := ndbhook.SubnodesWhole(h.f, uint64(h.sub))
+	if err != nil {
+		return nil, err
+	}
+	if !whole {
+		return nil, fmt.Errorf("%w: not every subnode can be read", ErrRewrite)
+	}
+	return h.Subnodes()
 }
 
 // PropertyEditor changes a property context. Properties not touched keep their
@@ -50,7 +64,7 @@ func EditProperties(h *Heap, b *ndb.BlockBuilder) (*PropertyEditor, error) {
 	if pc == nil {
 		return nil, ErrRewrite
 	}
-	subs, err := h.Subnodes()
+	subs, err := wholeSubnodes(h)
 	if err != nil {
 		return nil, err
 	}
@@ -352,8 +366,9 @@ func (e *TableEditor) cells(row Row, used map[ndb.NID]bool) ([]Cell, error) {
 		// A long value stays where it is until it is copied.
 		var value item.Content = v
 		if v.Storage() == InSubnode {
-			if _, err := v.Size(); err != nil {
-				return nil, err
+			// A copy of what is partly missing would take its place.
+			if v.Incomplete() {
+				return nil, ErrRewrite
 			}
 		} else {
 			b, err := v.Bytes()
@@ -373,7 +388,7 @@ func (e *TableEditor) cells(row Row, used map[ndb.NID]bool) ([]Cell, error) {
 // Finish writes the table with the changes. next gives identifiers for new
 // subnodes; those of the old node are passed over.
 func (e *TableEditor) Finish(next func() ndb.NID) (Rewritten, error) {
-	subs, err := e.tc.h.Subnodes()
+	subs, err := wholeSubnodes(e.tc.h)
 	if err != nil {
 		return Rewritten{}, err
 	}
@@ -412,6 +427,9 @@ func (e *TableEditor) Finish(next func() ndb.NID) (Rewritten, error) {
 		}
 		return nil
 	}
+	// Rows of a damaged table may all name one long value, which each would
+	// get a copy of. Sound ones have each their own, within the file's size.
+	var copied int64
 	used := map[ndb.NID]bool{}
 	if e.tc.matrixID != 0 && !e.tc.matrixID.IsHID() {
 		used[ndb.NID(e.tc.matrixID)] = true
@@ -432,6 +450,17 @@ func (e *TableEditor) Finish(next func() ndb.NID) (Rewritten, error) {
 		cells, err := e.cells(row, used)
 		if err != nil {
 			return Rewritten{}, err
+		}
+		for _, c := range cells {
+			if v, ok := c.Value.(Value); ok {
+				size, err := v.Size()
+				if err != nil {
+					return Rewritten{}, err
+				}
+				if copied += size; copied > e.tc.h.f.Size() {
+					return Rewritten{}, fmt.Errorf("%w: its rows share their values", ErrRewrite)
+				}
+			}
 		}
 		if err := addChanged(uint64(p.ID)); err != nil {
 			return Rewritten{}, err
