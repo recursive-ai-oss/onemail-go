@@ -284,7 +284,7 @@ func (t *tree) object(r *reading, a *mapi.Attachment, place ndb.NID, above []ndb
 			a.Missing = true
 			if inner.cut {
 				a.AddDefect(defect(DefectLimitReached))
-				own.limit()
+				own.say(DefectLimitReached)
 			}
 		}
 		return m, err

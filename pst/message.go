@@ -196,24 +196,39 @@ func (r heldReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// part is one message of a tree, which says itself when a limit left part of
-// it out, so that whatever is made from it reports the loss.
+// part is one message of a tree, which says itself what was found wrong in
+// reading it, so that whatever is made from it reports the loss.
 type part struct {
 	m   *mapi.Message
 	cut bool
+	// said holds each code once; those found before there was a message to
+	// say them wait here.
+	said []item.Code
 }
 
-func (p *part) limit() {
-	if !p.cut && p.m != nil {
-		p.m.AddDefect(defect(DefectLimitReached))
+func (p *part) say(c item.Code) {
+	p.cut = p.cut || c == DefectLimitReached
+	if slices.Contains(p.said, c) {
+		return
 	}
-	p.cut = true
+	p.said = append(p.said, c)
+	if p.m != nil {
+		p.m.AddDefect(defect(c))
+	}
+}
+
+// built gives the part its message.
+func (p *part) built(m *mapi.Message) {
+	p.m = m
+	for _, c := range p.said {
+		m.AddDefect(defect(c))
+	}
 }
 
 // limit records that something of the message p, found at sub, was left out.
 func (t *tree) limit(p *part, sub ndb.NID) {
 	t.s.log.add(defect(DefectLimitReached), t.node, sub)
-	p.limit()
+	p.say(DefectLimitReached)
 }
 
 // load counts bytes and objects about to be loaded. It is false, and nothing
@@ -273,13 +288,9 @@ func (t *tree) message(data, subnodes ndb.BID, sub ndb.NID, p item.Provenance, a
 			return t.attachments(entries, sub, above, own)
 		}),
 	)
-	// What was cut before there was a message to say so.
-	if own.m = m; own.cut {
-		m.AddDefect(defect(DefectLimitReached))
-	}
+	own.built(m)
 	if _, ok := entries.Find(nidAttachmentTable); !ok && slices.ContainsFunc(entries, isAttachment) {
 		r.report(DefectAmbiguousAttachmentTableMissing)
-		m.AddDefect(defect(DefectAmbiguousAttachmentTableMissing))
 	}
 	r.done()
 	return m, nil

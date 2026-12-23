@@ -60,8 +60,8 @@ func (r *reading) keep(n int64) bool {
 
 func (r *reading) report(c item.Code) {
 	r.s.log.add(defect(c), r.node, r.sub)
-	if c == DefectLimitReached && r.part != nil {
-		r.part.limit()
+	if r.part != nil {
+		r.part.say(c)
 	}
 }
 

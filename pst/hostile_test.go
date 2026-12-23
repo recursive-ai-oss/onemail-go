@@ -599,3 +599,24 @@ func TestLargeSoundStore(t *testing.T) {
 		}
 	}
 }
+
+// What is found wrong in reading a message is said by that message, not only
+// by the store, and by no other.
+func TestMessageSaysItsOwnDamage(t *testing.T) {
+	data, _ := storeOf(t, attached("whole"), attached("cut", 40_000))
+	s := open(t, loseBlock(t, data))
+	n := 0
+	for m, err := range s.Messages() {
+		must(t, err)
+		n++
+		_, err = m.Attachments()
+		must(t, err)
+		subject, _ := m.Subject()
+		if said := m.Defects(); (len(said) > 0) != (subject == "cut") {
+			t.Errorf("%s says %v", subject, said)
+		}
+	}
+	if n != 2 {
+		t.Fatal(n, "messages")
+	}
+}
