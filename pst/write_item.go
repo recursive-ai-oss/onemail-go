@@ -256,7 +256,7 @@ type itemWriter struct {
 	// it, and embedded counts those attached to the outermost at any depth.
 	open     map[*mapi.Message]bool
 	embedded int
-	report    func(item.Code)
+	report   func(item.Code)
 }
 
 // subnodes counts the subnodes made within one node.

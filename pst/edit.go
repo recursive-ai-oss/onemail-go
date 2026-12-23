@@ -114,8 +114,8 @@ type Editor struct {
 	// store is the store as last committed, with the names added since.
 	store   *Store
 	folders map[ndb.NID]*editFolder
-	// wastebasket is Deleted Items.
-	wastebasket ndb.NID
+	// wastebasket is Deleted Items, and ipm the top of the mail folders.
+	wastebasket, ipm ndb.NID
 	// nameBase is the number of name indexes the file's map has used.
 	nameBase int
 	pending  int
@@ -219,6 +219,10 @@ func (e *Editor) load() error {
 	if id, ok := s.props.Binary(mapi.ID(0x35e3)); ok && len(id) == 24 {
 		e.wastebasket = ndb.NID(le.Uint32(id[20:]))
 	}
+	e.ipm = nidIPMSubtree
+	if id, ok := s.props.Binary(mapi.ID(0x35e0)); ok && len(id) == 24 {
+		e.ipm = ndb.NID(le.Uint32(id[20:]))
+	}
 	names, err := e.readNameIDs()
 	if err != nil {
 		return err
@@ -304,6 +308,43 @@ func (e *Editor) Folder(id ndb.NID) (FolderInfo, error) {
 	out.Name = e.text(p, pidDisplayName)
 	out.Class = e.text(p, 0x3613)
 	return out, nil
+}
+
+// IPMSubtree returns the top of the mail folders, the folder a mail program
+// shows the user's folders under: the one the store names, else the one it has
+// in a store made by [NewBuilder] or by Outlook (NID 0x8022). See
+// [Builder.IPMSubtree].
+func (e *Editor) IPMSubtree() ndb.NID { return e.ipm }
+
+// FindFolder follows names down from the folder parent and returns the folder
+// they lead to, as the folders are with the changes; with no names that is
+// parent itself. A name matches the whole stored name exactly, case included,
+// and of several folders with one name the first listed is taken. Names are
+// not split at "/", which a name may itself hold: give each on its own, as
+// [Folder.Path] does. [ndb.NIDRootFolder] is the folder above all others.
+// The error matches [ErrFolderNotFound] when parent or a name is not there.
+func (e *Editor) FindFolder(parent ndb.NID, names ...string) (ndb.NID, error) {
+	at, err := e.folder(parent)
+	if err != nil {
+		return 0, err
+	}
+names:
+	for _, name := range names {
+		for _, id := range at.children {
+			info, err := e.Folder(id)
+			if err != nil {
+				return 0, err
+			}
+			if info.Name == name {
+				if at, err = e.folder(id); err != nil {
+					return 0, err
+				}
+				continue names
+			}
+		}
+		return 0, fmt.Errorf("%w: %q in %#x", ErrFolderNotFound, name, uint32(at.id))
+	}
+	return at.id, nil
 }
 
 func (e *Editor) text(f *fields, id uint16) string {
