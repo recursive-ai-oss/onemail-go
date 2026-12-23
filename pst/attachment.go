@@ -28,12 +28,16 @@ func (t *tree) attachments(entries ndb.Subnodes, sub ndb.NID, above []ndb.BID) (
 		list []attached
 		lost []int // rows that name no attachment
 	)
+	if _, spent := t.s.walk.spentFor(t.node); spent && slices.ContainsFunc(entries, isAttachment) {
+		t.s.log.add(defect(DefectLimitReached), t.node, sub<<16^nidAttachmentTable)
+		return nil, nil
+	}
 	if e, ok := entries.Find(nidAttachmentTable); ok {
 		var err error
 		if r, err = t.s.open(e.Data, e.Sub, t.node, sub<<16^e.NID); err != nil {
 			return nil, err
 		}
-		if r.charge(&t.budget) {
+		if r.load(t) {
 			if tc, err = r.table(); err != nil {
 				return nil, err
 			}
@@ -57,8 +61,19 @@ func (t *tree) attachments(entries ndb.Subnodes, sub ndb.NID, above []ndb.BID) (
 				continue
 			}
 			id := ndb.NID(row.ID())
+			if used[id] {
+				// A second row for the same attachment adds none.
+				t.s.log.add(defect(DefectDuplicateListing), t.node, sub<<16^id)
+				// Each row read counts, or a table repeating one costs
+				// its rows for every message that names it.
+				if !t.load(0, 1) {
+					over = true
+					break
+				}
+				continue
+			}
 			e, ok := entries.Find(id)
-			if ok && isAttachment(e) && !used[id] {
+			if ok && isAttachment(e) {
 				used[id] = true
 				list = append(list, attached{e: e, row: i, found: true})
 			} else {
@@ -90,7 +105,7 @@ func (t *tree) attachments(entries ndb.Subnodes, sub ndb.NID, above []ndb.BID) (
 
 	var out []*mapi.Attachment
 	for _, a := range list {
-		if !t.budget.take(propertyCost) {
+		if !t.budget.take(propertyCost) || !t.load(0, 1) {
 			t.s.log.add(defect(DefectLimitReached), t.node, sub<<16^nidAttachmentTable)
 			break
 		}
@@ -131,7 +146,7 @@ func (t *tree) attachment(e ndb.Subnode, sub ndb.NID, cells []mapi.Property, abo
 	if err != nil {
 		return nil, err
 	}
-	if !r.charge(&t.budget) {
+	if !r.load(t) {
 		a := mapi.NewAttachment(cells...)
 		a.AddDefect(defect(DefectLimitReached))
 		return a, nil
@@ -198,6 +213,11 @@ func (t *tree) object(r *reading, a *mapi.Attachment, place ndb.NID, above []ndb
 		if err != nil {
 			return err
 		}
+		if !t.load(d.Len(), 0) {
+			fail(DefectLimitReached)
+			a.Props.Delete(p.Key())
+			return nil
+		}
 		var content item.Content = d
 		if h := t.s.holes; h != nil && !h.complete(e.Data) {
 			h.missing(place, uint16(idAttachDataObject), mapi.TypeObject, true)
@@ -212,7 +232,7 @@ func (t *tree) object(r *reading, a *mapi.Attachment, place ndb.NID, above []ndb
 	case len(above) > t.s.limits.MaxEmbeddingDepth, slices.Contains(above, e.Data):
 		fail(DefectEmbeddingTooDeep)
 		return nil
-	case t.left <= 0:
+	case t.left <= 0 || !t.load(0, 1):
 		fail(DefectLimitReached)
 		return nil
 	}
@@ -222,6 +242,7 @@ func (t *tree) object(r *reading, a *mapi.Attachment, place ndb.NID, above []ndb
 	if err != nil {
 		return err
 	}
+	// What the inner message loads is counted when it is read.
 	if pc, err := inner.context(); pc == nil || err != nil {
 		if err == nil {
 			a.AddDefect(defect(DefectContextUnreadable))

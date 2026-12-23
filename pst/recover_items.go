@@ -67,6 +67,8 @@ func (h *holes) complete(data ndb.BID) bool {
 // incompleteContent is what could be read of a value that has holes.
 type incompleteContent struct{ item.Content }
 
+func (incompleteContent) Incomplete() bool { return true }
+
 // Incomplete reports that a property of a recovered item holds only the pieces
 // that could be read of its value.
 func Incomplete(p mapi.Property) bool {
@@ -92,6 +94,12 @@ func (r *reading) subnodeValue(id uint16, t mapi.PropType, v ltp.Value) (p mapi.
 		return p, false, err
 	}
 	if !ok {
+		return drop()
+	}
+	if fits, err := r.loads(v); !fits || err != nil {
+		if err != nil {
+			return p, false, err
+		}
 		return drop()
 	}
 	whole := h.complete(e.Data)
@@ -254,6 +262,9 @@ func (r *Recovery) read(n ndb.Node, o origin) (*Recovered, error) {
 	r.visits -= int64(len(c.blocks))
 	view := r.view(nil, c.blocks)
 	view.holes = &holes{r: r, have: c.have}
+	// Each version of a node is an item of its own, and is counted as one.
+	view.walk = r.walk
+	r.walk.forget(n.NID)
 	// The message's provenance points here; it is filled in once the item has
 	// been read and what is missing of it is known.
 	rec := &item.Recovery{}

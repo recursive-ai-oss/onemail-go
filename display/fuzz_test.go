@@ -72,6 +72,10 @@ func checkOutput(t testing.TB, html string, allowRemote bool) {
 				fail("<%s>", name)
 			case !inBox && !wrapper:
 				fail("<%s> outside the box", name)
+			case (name == "rt" || name == "rp") && !within(n, "ruby"):
+				fail("<%s> outside ruby", name)
+			case itemElement(name) && !walledIn(n):
+				fail("<%s> with nothing around it that stops a host's", name)
 			}
 			for a := range n.Attrs() {
 				attr, v := a.Name(), a.Value()
@@ -129,7 +133,7 @@ func checkOutput(t testing.TB, html string, allowRemote bool) {
 func checkDeclaration(t testing.TB, d css.Node, loads func(string)) {
 	t.Helper()
 	property := d.Name()
-	if d.Kind() != css.NodeDeclaration || !properties[property] && !faceProperties[property] {
+	if d.Kind() != css.NodeDeclaration || !properties[property] {
 		t.Fatalf("declaration %q", d.Raw())
 	}
 	stack := slices.Collect(d.Value().All())
@@ -147,7 +151,7 @@ func checkDeclaration(t testing.TB, d css.Node, loads func(string)) {
 				}
 			}
 			continue
-		case v.Kind() == css.ValueFunction && !functions[token.Value] && token.Value != "format":
+		case v.Kind() == css.ValueFunction && !functions[token.Value]:
 			t.Fatalf("function %q in %q", token.Value, d.Raw())
 		case token.Kind == css.TokenBadURL || token.Kind == css.TokenBadString || token.Kind == css.TokenAtKeyword:
 			t.Fatalf("token in %q", d.Raw())
@@ -180,10 +184,6 @@ func checkSheet(t testing.TB, text string, loads func(string)) {
 		switch {
 		case r.Kind() == css.NodeAtRule && r.Name() == "media":
 			stack = append(stack, slices.Collect(r.Children())...)
-		case r.Kind() == css.NodeAtRule && r.Name() == "font-face":
-			for d := range r.Children() {
-				checkDeclaration(t, d, loads)
-			}
 		case r.Kind() == css.NodeQualifiedRule:
 			for _, sel := range r.Prelude().Split() {
 				s := sel.Trim().String()
@@ -275,4 +275,22 @@ func FuzzSanitize(f *testing.F) {
 			t.Fatalf("not deterministic")
 		}
 	})
+}
+
+func within(n onehtml.Node, name string) bool {
+	for p := n.Parent(); p.Valid(); p = p.Parent() {
+		if p.Is(name) {
+			return true
+		}
+	}
+	return false
+}
+
+func walledIn(n onehtml.Node) bool {
+	for p := n.Parent(); p.Valid(); p = p.Parent() {
+		if wallElements[p.Name()] {
+			return true
+		}
+	}
+	return false
 }

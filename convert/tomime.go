@@ -12,6 +12,7 @@ import (
 
 	"recursiveai.org/go/onemail/charset"
 	"recursiveai.org/go/onemail/eml"
+	"recursiveai.org/go/onemail/internal/mapisize"
 	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/mapi"
 	"recursiveai.org/go/onemail/rtf"
@@ -36,7 +37,8 @@ import (
 // [WithTNEFMessage]. An error means that a table or content of the item could
 // not be read.
 func ToMIME(m *mapi.Message, opts ...Option) (*eml.Message, item.LossReport, error) {
-	ex := &exporter{c: newConfig(opts), open: map[*mapi.Message]bool{}}
+	ex := &exporter{c: newConfig(opts), open: map[*mapi.Message]bool{}, seen: map[*mapi.Message]bool{}}
+	ex.repeated = int64(ex.c.limits.MaxRepeatedBytes)
 	root, err := ex.message(m, "", 0)
 	if err != nil {
 		return nil, nil, err
@@ -54,6 +56,10 @@ type exporter struct {
 	// open holds the messages being converted, each attached to the one
 	// before it, so that one attached to itself is met only once.
 	open map[*mapi.Message]bool
+	// seen holds the attached messages converted so far; repeated is what is
+	// left of Limits.MaxRepeatedBytes for writing one of them again.
+	seen     map[*mapi.Message]bool
+	repeated int64
 }
 
 // boundaries replaces the random boundaries of the multiparts that were made
@@ -471,6 +477,16 @@ func (ex *exporter) attachment(a *mapi.Attachment, path string, depth int) (*exp
 			drop(CodeEmbeddedMessageTooDeep, "too many attached messages")
 			return nil, nil
 		}
+		if ex.seen[inner] {
+			// One message object attached many times is written each time.
+			if size := mapisize.Of(inner); size <= ex.repeated {
+				ex.repeated -= size
+			} else {
+				drop(CodeLimitExceeded, "the same message is attached too many times")
+				return nil, nil
+			}
+		}
+		ex.seen[inner] = true
 		root, err := ex.message(inner, at(path, "message"), depth+1)
 		if err != nil {
 			return nil, err
@@ -482,6 +498,10 @@ func (ex *exporter) attachment(a *mapi.Attachment, path string, depth int) (*exp
 		data := a.Data()
 		if data == nil {
 			drop(CodeAttachmentWithoutData, "the attachment has no data")
+			return nil, nil
+		}
+		if ex.c.wholeAttachments && !whole(data) {
+			drop(CodeAttachmentWithoutData, "the attachment's data cannot be read whole")
 			return nil, nil
 		}
 		used.add(mapi.PidTagAttachDataBinary)
@@ -647,4 +667,22 @@ func withProperty(m *mapi.Message, p mapi.Property) (*mapi.Message, error) {
 		out.AddAttachment(c)
 	}
 	return out, nil
+}
+
+// whole reports whether all of c can be read.
+func whole(c item.Content) bool {
+	if item.Incomplete(c) {
+		return false
+	}
+	size, err := c.Size()
+	if err != nil {
+		return false
+	}
+	r, err := c.Open()
+	if err != nil {
+		return false
+	}
+	defer r.Close()
+	n, err := io.Copy(io.Discard, r)
+	return err == nil && n >= size
 }

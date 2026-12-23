@@ -42,6 +42,8 @@ type reading struct {
 	// node and sub place the object, for defects.
 	node, sub ndb.NID
 	budget    *budget
+	// tree counts what the message being read loads; nil outside messages.
+	tree *tree
 }
 
 // keep charges the budget for something that will be kept, reporting when it
@@ -81,6 +83,40 @@ func (s *Store) open(data, sub ndb.BID, node, subnode ndb.NID) (*reading, error)
 func (r *reading) charge(b *budget) bool {
 	r.budget = b
 	return r.keep(min(r.h.Len(), maxHeapCost))
+}
+
+// load counts the heap, and then the values read from it, against what the
+// message of t may load. It is false when the heap does not fit.
+func (r *reading) load(t *tree) bool {
+	r.tree = t
+	if r.charge(&t.budget) && t.load(r.h.Len(), 0) {
+		return true
+	}
+	r.report(DefectLimitReached)
+	return false
+}
+
+// loads counts a value held outside the heap. It is false, with a defect, when
+// it does not fit; the value is then left out.
+func (r *reading) loads(v interface{ Size() (int64, error) }) (bool, error) {
+	if r.tree == nil {
+		return true, nil
+	}
+	// Listing a value's blocks costs too, so none is listed once the
+	// store has nothing left.
+	if spent, _ := r.s.walk.spentFor(r.tree.node); spent {
+		r.report(DefectLimitReached)
+		return false, nil
+	}
+	size, err := v.Size()
+	if err != nil {
+		return false, err
+	}
+	if !r.tree.load(size, 0) {
+		r.report(DefectLimitReached)
+		return false, nil
+	}
+	return true, nil
 }
 
 // context opens the property context. It returns nil, with a defect, when
@@ -194,6 +230,9 @@ func (r *reading) property(id uint16, t mapi.PropType, v ltp.Value) (p mapi.Prop
 		}
 		if r.s.holes != nil {
 			return r.subnodeValue(id, t, v)
+		}
+		if fits, err := r.loads(v); !fits || err != nil {
+			return p, false, err
 		}
 		return r.storedProperty(id, t, v)
 	}

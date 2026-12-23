@@ -24,7 +24,9 @@ type Limits struct {
 	MaxInstanceDates int
 	MaxExceptions    int
 	// MaxRepeatedBytes bounds the text and attendees of a series that are
-	// written again in its changed instances. Default 16 MiB.
+	// written again in its changed instances, and the values of an attached
+	// message that [ToMIME] writes again because one message object is
+	// attached more than once. Default 16 MiB.
 	MaxRepeatedBytes int
 	// MaxEmbeddedDepth is how deeply attached messages are converted, the
 	// outermost being depth 0. Default 16.
@@ -56,9 +58,11 @@ func DefaultLimits() Limits {
 type Option func(*config)
 
 type config struct {
-	limits       Limits
-	productID    string
-	noExtensions bool
+	// wholeAttachments leaves out attachments that cannot be read whole.
+	wholeAttachments bool
+	limits           Limits
+	productID        string
+	noExtensions     bool
 
 	keepTNEF    bool
 	tnefOptions []tnef.Option
@@ -102,6 +106,14 @@ func WithoutMicrosoftExtensions() Option { return func(c *config) { c.noExtensio
 // WithTNEFKept makes [FromMIME] leave a TNEF part as an ordinary attachment
 // instead of unpacking it.
 func WithTNEFKept() Option { return func(c *config) { c.keepTNEF = true } }
+
+// WithoutIncompleteAttachments makes [ToMIME] leave out an attachment that
+// cannot be read whole, as damage leaves some (see [item.Incomplete]), and
+// report it with [CodeAttachmentWithoutData]. By default what can be read of
+// it is written.
+func WithoutIncompleteAttachments() Option {
+	return func(c *config) { c.wholeAttachments = true }
+}
 
 // WithTNEFOptions gives the TNEF reader of [FromMIME] and the TNEF writer of
 // [ToMIME] their options, such as limits.

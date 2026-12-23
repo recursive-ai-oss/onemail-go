@@ -154,10 +154,23 @@ func NewMessagePart(m *Message) (*Entity, error) {
 
 // holds reports that x is e or lies inside it.
 func (e *Entity) holds(x *Entity) bool {
-	for y := range e.All() {
+	// Each entity is looked at once: one that is held in several places would
+	// otherwise be walked as many times as there are ways to it.
+	seen := map[*Entity]bool{}
+	for stack := []*Entity{e}; len(stack) > 0; {
+		y := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
 		if y == x {
 			return true
 		}
+		if seen[y] {
+			continue
+		}
+		seen[y] = true
+		if y.embedded != nil {
+			stack = append(stack, y.embedded)
+		}
+		stack = append(stack, y.parts...)
 	}
 	return false
 }

@@ -347,6 +347,13 @@ func (m *Message) attachments() []item.Attachment {
 func (m *Message) attachment(e *Entity, disposition string) item.Attachment {
 	a := item.Attachment{FileName: e.FileName(), ContentID: e.ContentID(), Content: e.Content()}
 	a.ContentType = e.mediaType()
+	// Apple Mail keeps the content of some attachments of a partly
+	// downloaded message elsewhere, and leaves the part empty with its length.
+	if _, away := e.Header.Lookup("X-Apple-Content-Length"); away && e.kind == KindLeaf {
+		if size, err := e.Body().Size(); err == nil && size == 0 {
+			a.Missing = true
+		}
+	}
 	a.Inline = disposition != "attachment" && a.ContentID != ""
 	if f, ok := e.Header.Lookup("Content-Location"); ok {
 		a.ContentLocation = f.Text()

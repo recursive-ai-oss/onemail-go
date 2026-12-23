@@ -27,6 +27,8 @@ type Store struct {
 	byID    map[ndb.NID]*Folder
 	// folderBudget is the memory left for the properties of folders.
 	folderBudget budget
+	// walk is what is left for all messages together.
+	walk *walk
 	// holes, when not nil, watches the values of an item being recovered.
 	holes *holes
 	// recovery, when not nil, goes into the provenance of the messages read.
@@ -71,7 +73,8 @@ func NewFile(r io.ReaderAt, size int64, opts ...Option) (*Store, error) {
 // newStore reads a store from its node database.
 func newStore(f *ndb.File, limits Limits) (*Store, error) {
 	s := &Store{f: f, limits: limits, log: defectLog{max: limits.MaxDefects},
-		folderBudget: budget{limits.MaxFolderBytes}}
+		folderBudget: budget{limits.MaxFolderBytes},
+		walk:         newWalk(limits, f.Size())}
 	if err := s.readNames(); err != nil {
 		return nil, err
 	}

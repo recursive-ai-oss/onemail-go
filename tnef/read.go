@@ -749,12 +749,21 @@ func (r *reader) binary(id mapi.ID, a Attribute) (mapi.Property, error) {
 	if err != nil {
 		return mapi.Property{}, err
 	}
+	if a.Truncated {
+		return mapi.NewLazyProperty(id, mapi.TypeBinary, cutShort{a.Data}), nil
+	}
 	if _, ok := a.Data.(section); ok && n > r.cfg.limits.MaxEagerBytes {
 		return mapi.NewLazyProperty(id, mapi.TypeBinary, a.Data), nil
 	}
 	data, err := readAll(a.Data)
 	return mapi.Binary(id, data), err
 }
+
+// cutShort is the data of an attribute the stream ends inside.
+type cutShort struct{ item.Content }
+
+// Incomplete reports that the rest of the data is not there.
+func (cutShort) Incomplete() bool { return true }
 
 // embedded queues the message an attachment holds, if it holds one.
 func (r *reader) embedded(j job, a *mapi.Attachment, l list) error {

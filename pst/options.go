@@ -33,6 +33,27 @@ type Limits struct {
 	// a folder, all levels together. It stops a small file whose messages hold
 	// each other from expanding without bound. Default 10,000.
 	MaxEmbeddedMessages int
+	// MaxExpandedBytes is the number of bytes one message may load, embedded
+	// messages included: its heaps, the values held outside them as their
+	// data trees list them, and 512 for each recipient, attachment and
+	// embedded message. A value that does not fit is left out, so that an
+	// attachment has no data. Default 64 MiB, or 4 times the file if that is
+	// more.
+	MaxExpandedBytes int64
+	// MaxWalkBytes is the same bound for all messages of a store together,
+	// each counted once however often it is read. A store may name the same
+	// data from any number of messages; this keeps what reading it, and
+	// converting it, costs in proportion to the file. Default 256 MiB, or 16
+	// times the file if that is more.
+	MaxWalkBytes int64
+	// MaxWalkObjects is the number of rows of folder tables, recipients,
+	// attachments and embedded messages of all messages together, each
+	// message and folder counted once. Default 65,536, or one for each 64
+	// bytes of the file if that is more.
+	MaxWalkObjects int
+	// MaxFolderName is the number of bytes of a folder's name; a longer one
+	// is cut. Default 1,024.
+	MaxFolderName int
 	// MaxNamedProperties is the number of entries read from the name-to-ID map.
 	// Default 32,768.
 	MaxNamedProperties int
@@ -69,6 +90,7 @@ func DefaultLimits() Limits {
 		MaxAttachments:      1 << 16,
 		MaxEmbeddingDepth:   32,
 		MaxEmbeddedMessages: 10_000,
+		MaxFolderName:       1024,
 		MaxNamedProperties:  1 << 15,
 		MaxDefects:          10_000,
 		MaxMessageBytes:     256 << 20,
@@ -98,7 +120,7 @@ func newLimits(opts []Option) Limits {
 		{&l.MaxProperties, d.MaxProperties}, {&l.MaxRecipients, d.MaxRecipients},
 		{&l.MaxAttachments, d.MaxAttachments}, {&l.MaxEmbeddingDepth, d.MaxEmbeddingDepth},
 		{&l.MaxEmbeddedMessages, d.MaxEmbeddedMessages}, {&l.MaxNamedProperties, d.MaxNamedProperties},
-		{&l.MaxDefects, d.MaxDefects},
+		{&l.MaxDefects, d.MaxDefects}, {&l.MaxFolderName, d.MaxFolderName},
 	} {
 		switch {
 		case *f.v == 0:

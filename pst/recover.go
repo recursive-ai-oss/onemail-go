@@ -184,6 +184,8 @@ type Recovery struct {
 	// visits is the block visits left to the listing under way, of budget.
 	visits, budget int64
 	unlisted       int
+	// walk is what is left for the items of the listing under way together.
+	walk *walk
 
 	stats      RecoveryStats
 	log        []item.Defect
@@ -337,6 +339,7 @@ func (r *Recovery) Items() iter.Seq2[*Recovered, error] {
 	return func(yield func(*Recovered, error) bool) {
 		left := r.cfg.maxItems
 		r.visits, r.unlisted = r.budget, 0
+		r.walk = newWalk(r.limits, r.size)
 		emit := func(it *Recovered) bool {
 			if left == 0 {
 				return false

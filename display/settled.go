@@ -124,13 +124,14 @@ type openElement struct {
 	inA     bool
 	inLi    bool // an li would close an open li
 	inDD    bool // a dd or dt would close an open one
+	walled  bool // no search for an open item goes past here
 }
 
 // child reports whether an element of this name is inserted as a child of p and
 // nothing else happens, and returns it as an open element; the name of a void
 // element is empty.
 func (p openElement) child(name string) (openElement, bool) {
-	c := openElement{inP: p.inP, inA: p.inA, inLi: p.inLi, inDD: p.inDD}
+	c := openElement{inP: p.inP, inA: p.inA, inLi: p.inLi, inDD: p.inDD, walled: p.walled || wallElements[name]}
 	var in uint8 = flow // what the parent has to hold
 	block, void, ok := false, false, true
 	switch name {
@@ -180,7 +181,7 @@ func (p openElement) child(name string) (openElement, bool) {
 	if !void {
 		c.name = elementNames[name]
 	}
-	return c, ok && in == p.holds && !(block && p.inP)
+	return c, ok && in == p.holds && !(block && p.inP) && (p.walled || !itemElement(name))
 }
 
 // elementNames gives a kept element's name as a string that does not share

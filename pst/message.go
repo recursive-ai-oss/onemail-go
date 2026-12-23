@@ -36,7 +36,8 @@ func (s *Store) message(n ndb.Node, folder *Folder, index int64) (*Message, erro
 	}
 	p.Recovery = s.recovery
 	shared := &tree{s: s, node: n.NID, format: p, left: s.limits.MaxEmbeddedMessages,
-		budget: budget{s.limits.MaxMessageBytes}}
+		budget: budget{s.limits.MaxMessageBytes},
+		most:   scaled(s.limits.MaxExpandedBytes, 64<<20, 4, s.f.Size())}
 	m, err := shared.message(n.Data, n.Sub, n.NID, p, nil)
 	if m == nil || err != nil {
 		return nil, err
@@ -53,6 +54,20 @@ type tree struct {
 	left int
 	// budget is the memory left for properties.
 	budget budget
+	// loaded is what has been loaded so far, most the bound on its bytes.
+	loaded spent
+	most   int64
+}
+
+// load counts bytes and objects about to be loaded. It is false, and nothing
+// is counted, when the message or the store has no room for them.
+func (t *tree) load(bytes, objects int64) bool {
+	total := spent{t.loaded.bytes + bytes + objects*objectCost, t.loaded.objects + objects}
+	if total.bytes > t.most || !t.s.walk.take(t.node, total) {
+		return false
+	}
+	t.loaded = total
+	return true
 }
 
 // message reads one message. sub is the subnode it is found under, for
@@ -65,7 +80,7 @@ func (t *tree) message(data, subnodes ndb.BID, sub ndb.NID, p item.Provenance, a
 	if err != nil {
 		return nil, err
 	}
-	if !r.charge(&t.budget) {
+	if !r.load(t) {
 		return nil, nil
 	}
 	pc, err := r.context()
@@ -104,11 +119,15 @@ func (t *tree) recipients(entries ndb.Subnodes, sub ndb.NID) ([]*mapi.Recipient,
 	if !ok {
 		return nil, nil
 	}
+	if _, spent := t.s.walk.spentFor(t.node); spent {
+		t.s.log.add(defect(DefectLimitReached), t.node, sub<<16^nidRecipientTable)
+		return nil, nil
+	}
 	r, err := t.s.open(e.Data, e.Sub, t.node, sub<<16^e.NID)
 	if err != nil {
 		return nil, err
 	}
-	if !r.charge(&t.budget) {
+	if !r.load(t) {
 		return nil, nil
 	}
 	tc, err := r.table()
@@ -128,6 +147,10 @@ func (t *tree) recipients(entries ndb.Subnodes, sub ndb.NID) ([]*mapi.Recipient,
 		}
 		if !ok {
 			continue
+		}
+		if !t.load(0, 1) {
+			r.report(DefectLimitReached)
+			break
 		}
 		props, err := r.row(tc, row)
 		if err != nil {

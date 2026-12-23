@@ -149,6 +149,9 @@ type Zones struct {
 	cache   map[string]*Zone
 	private bool // the zones resolved here never leave one expansion
 	report  report
+	// steps is what the file zones of this resolver may still expand beyond
+	// the reserve each has of its own.
+	steps int
 }
 
 // NewZones returns a resolver with no file zones.
@@ -168,7 +171,7 @@ func (c *Calendar) Zones(opts ...Option) *Zones {
 }
 
 func newZones(c *Calendar, cfg config) *Zones {
-	z := &Zones{cfg: cfg, cache: map[string]*Zone{}}
+	z := &Zones{cfg: cfg, cache: map[string]*Zone{}, steps: zoneSteps}
 	if c != nil {
 		x := c.index()
 		z.defined, z.order = x.zones, x.order
@@ -207,6 +210,12 @@ func utcName(s string) bool {
 func (z *Zones) find(tzid string) *Zone {
 	if v := z.defined[tzid]; v != nil {
 		if f := newFileZone(v); f != nil {
+			f.spare, f.shared, f.report, f.offset = zoneReserve, &z.steps, &z.report, v.Offset()
+			for _, o := range f.observances {
+				for _, r := range o.rules {
+					r.gen.budget = &z.steps
+				}
+			}
 			return &Zone{ID: tzid, Source: ZoneVTimeZone, file: f}
 		}
 		z.report.add(DefectInvalidTimeZone, v.Offset())
@@ -315,7 +324,29 @@ func WindowsZone(iana string) (string, bool) {
 }
 
 // fileZone is a VTIMEZONE: observances, each a set of onsets.
-type fileZone struct{ observances []*observance }
+type fileZone struct {
+	observances []*observance
+	// spare is the zone's own reserve of expansion steps, shared what the
+	// zones of its resolver draw on beyond it.
+	spare  int
+	shared *int
+	report *report
+	offset int64
+}
+
+// step spends one expansion step, or reports that none is left.
+func (f *fileZone) step() bool {
+	switch {
+	case f.spare > 0:
+		f.spare--
+	case *f.shared > 0:
+		*f.shared--
+	default:
+		f.report.add(DefectIterationLimit, f.offset)
+		return false
+	}
+	return true
+}
 
 type observance struct {
 	from, to int64
@@ -338,6 +369,11 @@ const (
 	maxZoneRules   = 100
 	maxOnsets      = 20_000
 	maxZoneEmpty   = 2000
+	// zoneReserve covers two changes a year from 1601 past 2150. zoneSteps
+	// bounds, for all the zones of one resolver together, what goes beyond:
+	// a file of many costly zones would otherwise grow without bound.
+	zoneReserve = 1200
+	zoneSteps   = 500_000
 )
 
 func newFileZone(v *cl.Component) *fileZone {
@@ -410,7 +446,7 @@ func (f *fileZone) offsetAt(t int64) int64 {
 		}
 		take(o, o.fixed)
 		for _, r := range o.rules {
-			r.extend(t, o.from)
+			r.extend(f, t, o.from)
 			take(o, r.onsets)
 		}
 	}
@@ -421,9 +457,16 @@ func (f *fileZone) offsetAt(t int64) int64 {
 }
 
 // extend generates onsets until one is later than t.
-func (r *onsetRule) extend(t, from int64) {
+func (r *onsetRule) extend(f *fileZone, t, from int64) {
 	for !r.done && (len(r.onsets) == 0 || r.onsets[len(r.onsets)-1] <= t) {
+		if !f.step() {
+			r.done = true
+			break
+		}
 		wall, ok := r.gen.next()
+		if r.gen.exhausted {
+			f.report.add(DefectIterationLimit, f.offset)
+		}
 		if ok && wall == r.gen.start {
 			continue // DTSTART is an onset of its own and counts toward COUNT
 		}

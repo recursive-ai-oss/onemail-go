@@ -40,12 +40,16 @@ type sanitizer struct {
 	css  []byte // the rules kept from style elements
 	body []attr // attributes of the inner div
 
-	faces  map[string]bool // lower-case family names declared by @font-face
-	cssIn  int             // CSS bytes read
-	attrIn int             // attribute bytes read
-	nodes  int
-	inline int // image bytes inlined
-	stop   bool
+	// rubies and walls count the open ruby elements and the open elements that
+	// no list item or term reaches past; bare records an item or term outside
+	// them all.
+	rubies, walls int
+	bare          bool
+	cssIn         int // CSS bytes read
+	attrIn        int // attribute bytes read
+	nodes         int
+	inline        int // image bytes inlined
+	stop          bool
 }
 
 type attr struct{ name, value string }
@@ -79,8 +83,10 @@ func (s *sanitizer) run(html string) {
 	if doc != nil {
 		// The body is seldom longer than what it was made from.
 		s.out = make([]byte, 0, min(len(html), s.o.limits.MaxOutput)+64)
-		s.collectFaces(doc.Root())
 		s.walk(doc.Root())
+		if s.bare {
+			s.out = walled(s.out)
+		}
 	}
 	s.res.HTML = s.assemble()
 	if settled(s.css, s.out) {
@@ -189,6 +195,12 @@ func (s *sanitizer) walk(root onehtml.Node) {
 		if f.end != "" {
 			s.out = append(append(append(s.out, "</"...), f.end...), '>')
 			preOpen = false
+			if f.end == "ruby" {
+				s.rubies--
+			}
+			if wallElements[f.end] {
+				s.walls--
+			}
 			continue
 		}
 		if s.stop {
@@ -232,7 +244,7 @@ func (s *sanitizer) walk(root onehtml.Node) {
 					s.limit("depth")
 					continue
 				}
-				if !keptElements[name] {
+				if !keptElements[name] || strayAnnotation(name, s.rubies) {
 					s.change(ElementUnwrapped, name)
 					stack = children(stack, n, f.depth+1)
 					continue
@@ -246,7 +258,14 @@ func (s *sanitizer) walk(root onehtml.Node) {
 					continue
 				}
 				preOpen = name == "pre"
+				s.bare = s.bare || s.walls == 0 && itemElement(name)
 				if !voidElements[name] {
+					if name == "ruby" {
+						s.rubies++
+					}
+					if wallElements[name] {
+						s.walls++
+					}
 					stack = append(stack, frame{end: name})
 					stack = children(stack, n, f.depth+1)
 				}
@@ -492,6 +511,7 @@ func reserialize(doctype, html string) (out string, inside, ok bool) {
 	b := make([]byte, 0, len(html))
 	stack := children(make([]frame, 0, 64), doc.Root(), atTop)
 	preOpen, boxes, scopes := false, 0, 0
+	rubies, walls, bare := 0, 0, false
 	inside = true
 	for len(stack) > 0 {
 		f := stack[len(stack)-1]
@@ -499,6 +519,12 @@ func reserialize(doctype, html string) (out string, inside, ok bool) {
 		if f.end != "" {
 			b = append(append(append(b, "</"...), f.end...), '>')
 			preOpen = false
+			if f.end == "ruby" {
+				rubies--
+			}
+			if wallElements[f.end] {
+				walls--
+			}
 			continue
 		}
 		n := f.node
@@ -545,6 +571,8 @@ func reserialize(doctype, html string) (out string, inside, ok bool) {
 					}
 				}
 				stack = children(stack, n, inMessage)
+			case strayAnnotation(name, rubies):
+				stack = children(stack, n, f.depth)
 			case keptElements[name]:
 				inside = inside && f.depth == inMessage
 				b = append(append(b, '<'), name...)
@@ -555,7 +583,14 @@ func reserialize(doctype, html string) (out string, inside, ok bool) {
 				}
 				b = append(b, '>')
 				preOpen = name == "pre"
+				bare = bare || walls == 0 && itemElement(name)
 				if !voidElements[name] {
+					if name == "ruby" {
+						rubies++
+					}
+					if wallElements[name] {
+						walls++
+					}
 					stack = append(stack, frame{end: name})
 					stack = children(stack, n, inMessage)
 				}
@@ -563,6 +598,9 @@ func reserialize(doctype, html string) (out string, inside, ok bool) {
 				return "", false, false
 			}
 		}
+	}
+	if bare {
+		b = walled(b)
 	}
 	if scope == nil {
 		scope = appendAttr(nil, "class", scopeClass)
@@ -578,6 +616,27 @@ func reserialize(doctype, html string) (out string, inside, ok bool) {
 		out = string(boxed)
 	}
 	return out, inside && boxes == 1 && scopes == 1, true
+}
+
+// An rt or rp start tag inside a ruby element of the host page closes open
+// list items and paragraphs, so that their end tags, then stray, can close the
+// host's own and take what follows out of the box. With a ruby element of the
+// message around it, it is read the same with or without the host's.
+func strayAnnotation(name string, rubies int) bool {
+	return rubies == 0 && (name == "rt" || name == "rp")
+}
+
+// A start tag of li, dd or dt closes an open one of its kind, looking past div,
+// p and address for it: past the box, to one of the host page. Any other of
+// these elements, around it, ends the search.
+func itemElement(name string) bool { return name == "li" || name == "dd" || name == "dt" }
+
+// walled puts the message inside an element that ends that search and is not
+// laid out.
+func walled(body []byte) []byte {
+	out := make([]byte, 0, len(body)+48)
+	out = append(out, `<section style="display:contents">`...)
+	return append(append(out, body...), "</section>"...)
 }
 
 func set(words string) map[string]bool {
@@ -597,6 +656,9 @@ var (
 		xmp plaintext textarea select datalist audio video track canvas dialog meta link base basefont param bgsound
 		keygen map area input svg math listing isindex portal fencedframe slot`)
 	voidElements = set(`br col hr img source wbr`)
+	// wallElements are the kept elements no search for an open item goes past.
+	wallElements = set(`article aside blockquote caption center colgroup dd details dl dt figcaption figure
+		footer h1 h2 h3 h4 h5 h6 header li main nav ol pre section summary table tbody td tfoot th thead tr ul`)
 )
 
 func asciiLower(s string) string {

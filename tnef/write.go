@@ -14,6 +14,7 @@ import (
 	"unicode/utf16"
 
 	"recursiveai.org/go/onemail/charset"
+	"recursiveai.org/go/onemail/internal/mapisize"
 	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/mapi"
 )
@@ -24,7 +25,7 @@ const CodeWriterLimit item.Code = "tnef-writer-limit"
 
 // maxMessages bounds the messages of one stream: several attached at each
 // level would otherwise grow with the power of the depth.
-const maxMessages = 100_000
+const maxMessages = 10_000
 
 // Write writes m as a TNEF stream and returns what the format could not carry.
 //
@@ -230,6 +231,10 @@ func (e *encoder) encode(m *mapi.Message) (*blob, error) {
 	}
 	// Collect the messages outermost first, then write them innermost first.
 	nodes := []*node{{m: m, parent: -1}}
+	// Every node is written and held, also when it is one message object
+	// attached again.
+	seen := map[*mapi.Message]bool{m: true}
+	repeated := e.cfg.limits.MaxRepeatedBytes
 	for i := 0; i < len(nodes); i++ {
 		n := nodes[i]
 		attachments, err := n.m.AttachmentTable()
@@ -258,6 +263,15 @@ func (e *encoder) encode(m *mapi.Message) (*blob, error) {
 				e.lose(path, mapi.PidTagAttachDataObject, item.LossDropped, "embedded message left out: it is attached to itself")
 				continue
 			}
+			if seen[child] {
+				size := mapisize.Of(child)
+				if size > repeated {
+					e.lose(path, mapi.PidTagAttachDataObject, item.LossDropped, "embedded message left out: it is attached too many times")
+					continue
+				}
+				repeated -= size
+			}
+			seen[child] = true
 			n.children[k] = len(nodes)
 			nodes = append(nodes, &node{m: child, path: path, parent: i, depth: n.depth + 1})
 		}

@@ -583,8 +583,9 @@ func (c *composer) carry(a item.Attachment, inline bool, depth int) (*eml.Entity
 	var part *eml.Entity
 	var err error
 	switch {
-	case a.Missing:
-		// The bytes are not there: an empty part would pass for the file.
+	case a.Missing, a.Content != nil && item.Incomplete(a.Content):
+		// The bytes are not all there: an empty or cut part would pass for
+		// the file.
 		c.defect(DefectAttachmentSkipped)
 		return nil, nil
 	case a.Content != nil && mediaType == "message/rfc822":
@@ -604,7 +605,17 @@ func (c *composer) carry(a item.Attachment, inline bool, depth int) (*eml.Entity
 			c.defect(DefectAttachmentSkipped)
 			return nil, nil
 		}
-		c.carried += size
+		// It is read now, so that one that cannot be read whole is left out
+		// here rather than failing, or being cut, when the message is written.
+		data, ok := c.take(a.Content)
+		if !ok {
+			return nil, nil
+		}
+		if int64(len(data)) < size {
+			c.defect(DefectAttachmentSkipped)
+			return nil, nil
+		}
+		a.Content = item.Bytes(data)
 		return leafPart(a, inline, c.utf8)
 	case a.Embedded != nil && depth < maxRebuilt:
 		it, eerr := a.Embedded()
@@ -680,6 +691,14 @@ func (c *composer) attachedMessage(orig item.Item) (*eml.Entity, error) {
 	if err != nil || m == nil {
 		return nil, err
 	}
+	// A MIME original goes as its own bytes; what it lacks is still said.
+	for e := range m.Root.All() {
+		if _, away := e.Header.Lookup("X-Apple-Content-Length"); away && e.Kind() == eml.KindLeaf {
+			if size, err := e.Body().Size(); err == nil && size == 0 {
+				c.defect(DefectAttachmentSkipped)
+			}
+		}
+	}
 	part, err := eml.NewMessagePart(m)
 	if err != nil {
 		return nil, err
@@ -751,7 +770,13 @@ func (c *composer) exported(it item.Item) (*eml.Message, item.LossReport, error)
 		if all, err := holdsAtMost(m, maxRebuiltInAll); err != nil || !all {
 			return nil, nil, err
 		}
-		return convert.ToMIME(m)
+		out, losses, err := convert.ToMIME(m, convert.WithoutIncompleteAttachments())
+		for _, l := range losses {
+			if l.Code == convert.CodeAttachmentWithoutData {
+				c.defect(DefectAttachmentSkipped)
+			}
+		}
+		return out, losses, err
 	}
 	return nil, nil, nil
 }

@@ -92,6 +92,20 @@ func (x *Expansion) All() iter.Seq[Occurrence] {
 	return func(yield func(Occurrence) bool) {
 		x.report = report{}
 		run := &run{x: x, zones: newZones(x.source, x.cfg), budget: x.cfg.limits.MaxInstancesScanned}
+		if b := x.cfg.shared; b != nil {
+			// Each takes what it may use and returns what it does not.
+			b.mu.Lock()
+			allowed := min(run.budget, ownInstances+min(b.left, run.budget))
+			b.left -= max(allowed-ownInstances, 0)
+			b.mu.Unlock()
+			run.budget = allowed
+			defer func() {
+				// What was not used goes back.
+				b.mu.Lock()
+				b.left += max(min(run.budget, allowed-ownInstances), 0)
+				b.mu.Unlock()
+			}()
+		}
 		run.zones.private = true
 		defer func() {
 			for _, d := range run.zones.report.list {

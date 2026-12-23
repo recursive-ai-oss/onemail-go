@@ -3,6 +3,8 @@ package pst
 import (
 	"iter"
 	"slices"
+	"strings"
+	"unicode/utf8"
 
 	"recursiveai.org/go/onemail/mapi"
 	"recursiveai.org/go/onemail/pst/ltp"
@@ -137,9 +139,25 @@ func (s *Store) rows(id ndb.NID, yield func(*reading, *ltp.TableContext, ltp.Row
 func (f *Folder) list(table ndb.NIDType) iter.Seq2[*Message, error] {
 	return func(yield func(*Message, error) bool) {
 		s := f.store
-		var index int64
-		err := s.rows(f.table(table), func(_ *reading, _ *ltp.TableContext, row ltp.Row) (bool, error) {
+		var index, rows int64
+		node := f.table(table)
+		// A table is not opened once the store has no rows left for it.
+		if _, spent := s.walk.spentFor(node); spent {
+			s.log.add(defect(DefectLimitReached), node, 0)
+			return
+		}
+		seen := map[ndb.NID]bool{}
+		err := s.rows(node, func(r *reading, _ *ltp.TableContext, row ltp.Row) (bool, error) {
+			if rows++; !s.walk.take(node, spent{objects: rows}) {
+				r.report(DefectLimitReached)
+				return false, nil
+			}
 			id := ndb.NID(row.ID())
+			if seen[id] {
+				r.report(DefectDuplicateListing)
+				return true, nil
+			}
+			seen[id] = true
 			n, ok, err := s.f.Node(id)
 			if err != nil {
 				return false, err
@@ -151,6 +169,9 @@ func (f *Folder) list(table ndb.NIDType) iter.Seq2[*Message, error] {
 			folder := f
 			if f.Search {
 				folder = s.byID[n.Parent]
+			} else if n.Parent != f.ID && !s.walk.lists(id, f.ID) {
+				r.report(DefectDuplicateListing)
+				return true, nil
 			}
 			m, err := s.message(n, folder, index)
 			if m == nil || err != nil {
@@ -217,6 +238,7 @@ func (s *Store) readFolders() error {
 				f.Name = name
 			}
 		}
+		f.Name = s.cutName(f.Name, f.ID)
 		s.byID[f.ID] = f
 		s.folders = append(s.folders, f)
 		if p := f.parent; p != nil {
@@ -258,4 +280,18 @@ func (s *Store) readFolders() error {
 		slices.Reverse(stack[first:])
 	}
 	return nil
+}
+
+// cutName bounds a folder's name, which a path repeats for every folder under
+// it.
+func (s *Store) cutName(name string, id ndb.NID) string {
+	most := s.limits.MaxFolderName
+	if len(name) <= most {
+		return name
+	}
+	for most > 0 && !utf8.RuneStart(name[most]) {
+		most--
+	}
+	s.log.add(defect(DefectLimitReached), id, 0)
+	return strings.Clone(name[:most])
 }

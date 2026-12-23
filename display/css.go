@@ -38,8 +38,6 @@ var properties = set(`color opacity background background-attachment background-
 	justify-self align-content align-items align-self gap row-gap column-gap grid-gap grid-template-columns
 	grid-template-rows grid-column grid-row column-count column-width columns`)
 
-var faceProperties = set(`font-family src font-style font-weight font-stretch font-display unicode-range`)
-
 var functions = set(`rgb rgba hsl hsla hwb lab lch oklab oklch color calc min max clamp linear-gradient
 	radial-gradient conic-gradient repeating-linear-gradient repeating-radial-gradient repeating-conic-gradient`)
 
@@ -89,42 +87,6 @@ func styleSheet(n onehtml.Node) (string, bool) {
 		}
 	}
 	return n.TextContent(), true
-}
-
-// collectFaces notes the font families the message declares, so that they and
-// the references to them can be renamed: a font face applies to the whole page
-// and must not replace one of the host's.
-func (s *sanitizer) collectFaces(root onehtml.Node) {
-	budget := s.o.limits.MaxCSS
-	for n := range root.Descendants() {
-		if !n.Is("style") {
-			continue
-		}
-		text, ok := styleSheet(n)
-		if !ok || len(text) > budget || !strings.ContainsAny(text, "@\\") {
-			continue
-		}
-		budget -= len(text)
-		tree, err := css.ParseStylesheet(text, cssOptions()...)
-		if err != nil {
-			continue
-		}
-		for rule := range tree.Nodes() {
-			if rule.Kind() != css.NodeAtRule || asciiLower(rule.Name()) != "font-face" {
-				continue
-			}
-			for d := range rule.Children() {
-				if d.Kind() == css.NodeDeclaration && asciiLower(d.Name()) == "font-family" {
-					if name, ok := familyName(values(d.Value())); ok {
-						if s.faces == nil {
-							s.faces = map[string]bool{}
-						}
-						s.faces[asciiLower(name)] = true
-					}
-				}
-			}
-		}
-	}
 }
 
 func (s *sanitizer) styleElement(n onehtml.Node) {
@@ -181,34 +143,15 @@ func (s *sanitizer) rule(b []byte, rule css.Node) []byte {
 		}
 		return append(append(append(append(b, "@media "...), query...), '{'), append(inner, '}')...)
 	case "font-face":
-		var decls []byte
-		var family, src bool
+		// A family a font face declares applies to the whole document, not to
+		// the box alone, so another message or the host page could be drawn in
+		// this one's font. The rule is dropped, and what it would have loaded is
+		// reported.
 		for d := range rule.Children() {
-			if d.Kind() != css.NodeDeclaration {
-				continue
+			if d.Kind() == css.NodeDeclaration && asciiLower(d.Name()) == "src" {
+				s.fontSources(values(d.Value()))
 			}
-			property := asciiLower(d.Name())
-			value, ok := "", false
-			switch {
-			case property == "font-family":
-				var n string
-				if n, ok = familyName(values(d.Value())); ok {
-					value, family = cssString(namePrefix+n), true
-				}
-			case faceProperties[property]:
-				value, ok = s.value(values(d.Value()), KindFont, "@font-face", 0)
-				src = src || ok && property == "src" && strings.Contains(value, "url(")
-			}
-			if !ok {
-				s.change(CSSDeclarationRemoved, property)
-				continue
-			}
-			decls = append(append(append(append(decls, property...), ':'), value...), ';')
 		}
-		if !family || !src {
-			break
-		}
-		return append(append(append(b, "@font-face{"...), decls...), '}')
 	case "import":
 		for _, v := range values(rule.Prelude()) {
 			t := v.Token()
@@ -233,6 +176,28 @@ func (s *sanitizer) rule(b []byte, rule css.Node) []byte {
 	return b
 }
 
+// fontSources reports the remote URLs of the src of a font face.
+func (s *sanitizer) fontSources(vs []css.ComponentValue) {
+	for _, v := range vs {
+		t := v.Token()
+		target := ""
+		switch {
+		case t.Kind == css.TokenURL:
+			target = t.Value
+		case v.Kind() == css.ValueFunction && asciiLower(t.Value) == "url":
+			for _, a := range values(v.Children()) {
+				if a.Token().Kind == css.TokenString {
+					target = a.Token().Value
+				}
+			}
+		}
+		if u, form := classify(target); form == urlRemote {
+			s.reference(u, KindFont, Removed, "@font-face")
+		}
+	}
+}
+
+// styleRule writes a rule with its selectors confined to the message.
 func (s *sanitizer) styleRule(b []byte, rule css.Node) []byte {
 	var selectors []string
 	parts := rule.Prelude().Split()
@@ -308,11 +273,7 @@ func (s *sanitizer) declaration(b []byte, d css.Node) []byte {
 	}
 	var value string
 	var ok bool
-	if s.faces != nil && (property == "font-family" || property == "font") {
-		value, ok = s.familyValue(vs, property == "font")
-	} else {
-		value, ok = s.value(vs, kind, "css url()", 0)
-	}
+	value, ok = s.value(vs, kind, "css url()", 0)
 	if !ok || value == "" {
 		s.change(CSSDeclarationRemoved, property)
 		return b
@@ -367,11 +328,6 @@ func (s *sanitizer) value(vs []css.ComponentValue, kind ResourceKind, where stri
 					return "", false
 				}
 				text = cssString(t.Value)
-			case css.TokenUnicodeRange:
-				if kind != KindFont {
-					return "", false
-				}
-				text = v.String()
 			case css.TokenComma:
 				text = ","
 			case css.TokenDelim:
@@ -393,7 +349,7 @@ func (s *sanitizer) value(vs []css.ComponentValue, kind ResourceKind, where stri
 		case css.ValueFunction:
 			name := asciiLower(t.Value)
 			switch {
-			case name == "url" || name == "format" && kind == KindFont:
+			case name == "url":
 				var arg []css.ComponentValue
 				for _, a := range values(v.Children()) {
 					if a.Token().Kind != css.TokenWhitespace {
@@ -404,11 +360,9 @@ func (s *sanitizer) value(vs []css.ComponentValue, kind ResourceKind, where stri
 					return "", false
 				}
 				u := arg[0].Token().Value
-				if name == "url" {
-					var ok bool
-					if u, ok = s.load(u, kind, where); !ok {
-						return "", false
-					}
+				u, ok := s.load(u, kind, where)
+				if !ok {
+					return "", false
 				}
 				text = name + "(" + cssString(u) + ")"
 			case functions[name] && depth < maxFunctions:
@@ -443,69 +397,6 @@ func (s *sanitizer) value(vs []css.ComponentValue, kind ResourceKind, where stri
 		prev, spaced = t.Kind, false
 	}
 	return b.String(), true
-}
-
-// familyName reads one font family name: a string or a run of identifiers.
-func familyName(vs []css.ComponentValue) (string, bool) {
-	var words []string
-	for _, v := range vs {
-		switch t := v.Token(); {
-		case v.Kind() != css.ValueToken:
-			return "", false
-		case t.Kind == css.TokenWhitespace:
-		case t.Kind == css.TokenIdent:
-			words = append(words, t.Value)
-		case t.Kind == css.TokenString && len(words) == 0 && len(vs) <= 3:
-			return t.Value, true
-		default:
-			return "", false
-		}
-	}
-	return strings.Join(words, " "), len(words) > 0
-}
-
-// familyValue writes a font-family list, or a font shorthand, with the names of
-// the message's own faces prefixed.
-func (s *sanitizer) familyValue(vs []css.ComponentValue, shorthand bool) (string, bool) {
-	var out []string
-	start := 0
-	for i := 0; i <= len(vs); i++ {
-		if i < len(vs) && vs[i].Token().Kind != css.TokenComma {
-			continue
-		}
-		part := vs[start:i]
-		start = i + 1
-		// The shorthand's first item starts with style and size, which stay.
-		from := 0
-		if shorthand && len(out) == 0 {
-			for j, v := range part {
-				switch t := v.Token(); t.Kind {
-				case css.TokenDimension, css.TokenPercentage, css.TokenNumber:
-					from = j + 1
-				case css.TokenDelim:
-					if t.Value == "/" {
-						from = j + 2
-						for from <= len(part) && from > 0 && part[from-1].Token().Kind == css.TokenWhitespace {
-							from++
-						}
-					}
-				}
-			}
-		}
-		from = min(from, len(part))
-		head, ok := s.value(part[:from], KindFont, "font", 0)
-		if !ok {
-			return "", false
-		}
-		var tail string
-		if name, is := familyName(part[from:]); is && s.faces[asciiLower(name)] {
-			tail = cssString(namePrefix + name)
-		} else if tail, ok = s.value(part[from:], KindFont, "font", 0); !ok {
-			return "", false
-		}
-		out = append(out, strings.TrimSpace(head+" "+tail))
-	}
-	return strings.Join(out, ","), true
 }
 
 // mediaQuery writes a plain media query list.

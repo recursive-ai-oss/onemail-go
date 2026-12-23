@@ -29,6 +29,9 @@ const (
 	// DefectRowIDMismatch: an attachment table's rows and the message's
 	// attachments do not have the same identifiers. The attachments are kept.
 	DefectRowIDMismatch item.Code = "row-id-mismatch"
+	// DefectDuplicateListing: a table names a message or an attachment that
+	// it or another folder has listed already. It is read once.
+	DefectDuplicateListing item.Code = "duplicate-listing"
 	// DefectLimitReached: something beyond a limit was left out.
 	DefectLimitReached item.Code = "limit-reached"
 	// DefectEmbeddingTooDeep: an embedded message is beyond the depth limit, or

@@ -110,6 +110,15 @@ func (v Value) Size() (int64, error) {
 	return int64(len(b)), err
 }
 
+// Incomplete reports that part of the value is not there, or all of it.
+func (v Value) Incomplete() bool {
+	_, d, ok, err := v.resolve()
+	if !ok || err != nil {
+		return true
+	}
+	return d != nil && d.Incomplete()
+}
+
 // memory reads a value held in memory, and tells its length.
 type memory struct{ *bytes.Reader }
 

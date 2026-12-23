@@ -1,6 +1,7 @@
 package display
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -94,6 +95,22 @@ type cardOptions struct {
 	maxField       int
 	maxCards       int
 	calendarOf     func(item.Item) (*calendar.Calendar, error)
+	// budget is shared by every card of one call.
+	budget *calendar.ExpandBudget
+}
+
+// cardInstances bounds the instances one call looks at for all its cards
+// together; each card has its own bound besides.
+const cardInstances = 1_000_000
+
+// sharing gives opts one budget for all the cards made with them.
+func sharing(opts []CardOption) []CardOption {
+	b := calendar.NewExpandBudget(cardInstances)
+	return append(slices.Clip(opts), func(o *cardOptions) {
+		if o.budget == nil {
+			o.budget = b
+		}
+	})
 }
 
 // CardOption sets how cards are made.
@@ -165,6 +182,7 @@ func Cards(it item.Item, opts ...CardOption) ([]Card, error) {
 	case *calendar.Component:
 		return ComponentCards(x, opts...), nil
 	case *eml.Message:
+		opts = sharing(opts)
 		parts, err := calendar.MessageParts(x)
 		if err != nil {
 			return nil, err
@@ -209,7 +227,7 @@ func CalendarCards(c *calendar.Calendar, opts ...CardOption) []Card {
 	for _, v := range c.Calendars() {
 		members = append(members, v.Children()...)
 	}
-	return cards(members, newCardOptions(opts))
+	return cards(members, newCardOptions(sharing(opts)))
 }
 
 // ComponentCards returns the cards of a VCALENDAR, or the card of one event or
@@ -219,7 +237,7 @@ func ComponentCards(c *calendar.Component, opts ...CardOption) []Card {
 	if c.Is("VCALENDAR") {
 		members = c.Children()
 	}
-	return cards(members, newCardOptions(opts))
+	return cards(members, newCardOptions(sharing(opts)))
 }
 
 func cards(members []*calendar.Component, o cardOptions) []Card {
@@ -611,7 +629,8 @@ func (c *Card) times(m *calendar.Component, changed int, o *cardOptions) {
 		return
 	}
 	opts := []calendar.Option{calendar.WithExpandLimits(calendar.ExpandLimits{
-		MaxIterationsWithoutHit: 100_000, MaxInstancesScanned: 200_000})}
+		MaxIterationsWithoutHit: 100_000, MaxInstancesScanned: 200_000}),
+		calendar.WithExpandBudget(o.budget)}
 	if !o.after.IsZero() {
 		opts = append(opts, calendar.Between(o.after, time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)), calendar.StartingIn())
 	}

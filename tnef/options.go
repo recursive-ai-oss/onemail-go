@@ -36,6 +36,10 @@ type Limits struct {
 	MaxEagerBytes int64
 	// MaxDefects is the number of defects kept. Default 10,000.
 	MaxDefects int
+	// MaxRepeatedBytes is the number of bytes of values that writing may
+	// write again because one message object is attached more than once.
+	// Default 16 MiB.
+	MaxRepeatedBytes int64
 }
 
 // DefaultLimits returns the limits used when none are given.
@@ -51,6 +55,7 @@ func DefaultLimits() Limits {
 		MaxRTFBytes:       256 << 20,
 		MaxEagerBytes:     64 << 10,
 		MaxDefects:        10_000,
+		MaxRepeatedBytes:  16 << 20,
 	}
 }
 
@@ -103,6 +108,7 @@ func newConfig(opts []Option) config {
 	l.MaxRTFBytes = bound(l.MaxRTFBytes, d.MaxRTFBytes, math.MaxInt64)
 	l.MaxEagerBytes = bound(l.MaxEagerBytes, d.MaxEagerBytes, math.MaxInt64)
 	l.MaxDefects = bound(l.MaxDefects, d.MaxDefects, math.MaxInt)
+	l.MaxRepeatedBytes = bound(l.MaxRepeatedBytes, d.MaxRepeatedBytes, math.MaxInt64)
 	return c
 }
 

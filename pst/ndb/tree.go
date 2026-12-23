@@ -60,6 +60,8 @@ type Data struct {
 	f      *File
 	blocks []dataBlock
 	size   int64
+	// short reports that part of the data the tree stands for is not there.
+	short bool
 
 	mu     sync.Mutex
 	cached int // index of the block in cache
@@ -87,15 +89,20 @@ func (f *File) Data(id BID) (*Data, error) {
 			return nil, err
 		}
 		if !ok {
+			d.short = true
 			return d, nil
 		}
-		return d, d.add(b)
+		err = d.add(b)
+		d.short = d.size == 0 && b.Size != 0
+		return d, err
 	}
 	root, ok, err := f.dataTreeBlock(id, DefectBlockNotFound)
 	if !ok || err != nil {
+		d.short = true
 		return d, err
 	}
 	full := false
+	listed := map[BID]bool{}
 	leaves := func(ids []BID) error {
 		for _, c := range ids {
 			if len(d.blocks) >= f.limits.MaxDataTreeBlocks {
@@ -111,6 +118,20 @@ func (f *File) Data(id BID) (*Data, error) {
 			if err != nil {
 				return err
 			}
+			if listed[c] {
+				n := 0
+				if ok {
+					if n, err = f.dataLength(b); err != nil {
+						return err
+					}
+				}
+				if n == 0 || d.size+int64(n) > f.repeatable() {
+					f.report(DefectDataTreeTooLarge, -1)
+					full = true
+					return nil
+				}
+			}
+			listed[c] = true
 			if !ok {
 				f.report(DefectDataTreeChildMissing, -1)
 				d.blocks = append(d.blocks, dataBlock{0, d.size})
@@ -126,11 +147,15 @@ func (f *File) Data(id BID) (*Data, error) {
 		err = leaves(root.Children)
 	} else {
 		for _, c := range root.Children {
+			if full {
+				break
+			}
 			x, ok, err := f.dataTreeBlock(c, DefectDataTreeChildMissing)
 			if err != nil {
 				return nil, err
 			}
 			if !ok {
+				d.short = true
 				if f.index != nil {
 					break
 				}
@@ -153,7 +178,14 @@ func (f *File) Data(id BID) (*Data, error) {
 	}
 	if !full && int64(root.Total) != d.size {
 		f.report(DefectDataTreeSizeMismatch, -1)
+		d.short = d.short || int64(root.Total) > d.size
 	}
+	previous := int64(0)
+	for _, b := range d.blocks {
+		d.short = d.short || b.end == previous
+		previous = b.end
+	}
+	d.short = d.short || full
 	return d, nil
 }
 
@@ -195,6 +227,20 @@ func (d *Data) add(b Block) error {
 
 // Size returns the number of bytes of the data. The error is always nil.
 func (d *Data) Size() (int64, error) { return d.size, nil }
+
+// Incomplete reports that part of the data is not there: a block is missing or
+// unreadable, the tree states another length, or what it lists was cut.
+func (d *Data) Incomplete() bool { return d.short }
+
+// repeatable is how far a data tree that lists a block again is followed: as
+// far as the file holds, or, where blocks are compressed, can expand to. A
+// small file would otherwise describe any length.
+func (f *File) repeatable() int64 {
+	if f.header.Layout == Unicode4K {
+		return max(min(f.size, 1<<55)*32, 64<<20)
+	}
+	return f.size
+}
 
 // Len returns the number of bytes of the data.
 func (d *Data) Len() int64 { return d.size }
@@ -375,10 +421,17 @@ func (f *File) Subnodes(id BID) (Subnodes, error) {
 		all = append(all, entries...)
 	}
 	add(root.Entries)
+	listed := map[BID]bool{}
 	for _, c := range root.Children {
 		if full {
 			break
 		}
+		if listed[c] {
+			// Its entries are in the list already.
+			f.report(DefectSubnodeTooLarge, -1)
+			continue
+		}
+		listed[c] = true
 		leaf, ok, err := read(c, DefectSubnodeChildMissing)
 		if err != nil {
 			return nil, err

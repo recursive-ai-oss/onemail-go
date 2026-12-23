@@ -73,6 +73,16 @@ func (b *Body) Text() (string, error) {
 	return b.Decode(data), nil
 }
 
+// Incomplete reports whether c is known to hold less than what it stands for,
+// part of it having been lost to damage: a truncated stream, or missing blocks
+// of a store. A Content says so by having a method Incomplete() bool; one
+// without that method is taken to be whole. Bytes that are all there but wrong,
+// as a failed checksum shows, are not incomplete.
+func Incomplete(c Content) bool {
+	cut, ok := c.(interface{ Incomplete() bool })
+	return ok && cut.Incomplete()
+}
+
 // Attachment is one thing attached to an item. It is either bytes (Content), or
 // another item (Embedded), or both when the embedded item also has a byte form,
 // as a message attached to a MIME message does.

@@ -70,7 +70,7 @@ func Render(it item.Item, opts ...Option) (View, error) {
 		}
 		var u string
 		if o.attachmentURL != nil {
-			if u, ok = s.returned(o.attachmentURL(attachments[i])); !ok {
+			if u, ok = s.asked(parts, i, attachments[i]); !ok {
 				return "", false
 			}
 		} else {
@@ -344,6 +344,19 @@ func (p *partIndex) find(r Reference) (int, bool) {
 // dataURL gives an image attachment as a data URL, when its bytes are a raster
 // image and it fits the limits. The type comes from the bytes, never from what
 // the message says.
+// asked is the URL the caller's function gives for part i, which it is asked
+// for once however often the part is referenced.
+func (s *sanitizer) asked(p *partIndex, i int, a item.Attachment) (string, bool) {
+	u, seen := p.urls[i]
+	if !seen {
+		if v, ok := s.returned(s.o.attachmentURL(a)); ok {
+			u = v
+		}
+		p.urls[i] = u
+	}
+	return u, u != ""
+}
+
 func (s *sanitizer) dataURL(p *partIndex, i int) (string, bool, error) {
 	u, seen := p.urls[i]
 	if !seen {

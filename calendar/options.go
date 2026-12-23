@@ -1,6 +1,9 @@
 package calendar
 
-import "time"
+import (
+	"sync"
+	"time"
+)
 
 // ExpandLimits bound an expansion. A zero field keeps the default; a negative
 // one removes the limit.
@@ -32,6 +35,7 @@ func resolve(v, def int) int {
 
 type config struct {
 	limits       ExpandLimits
+	shared       *ExpandBudget
 	window       bool
 	from, to     time.Time
 	startingIn   bool
@@ -58,6 +62,32 @@ func StartingIn() Option { return func(c *config) { c.startingIn = true } }
 // because clocks jump over it, without counting it against COUNT. By default
 // it is read with the offset from before the jump (RFC 5545 section 3.3.5).
 func SkipMissingTimes() Option { return func(c *config) { c.skip = true } }
+
+// ExpandBudget bounds the work of several expansions together, such as those
+// of a caller that expands a file object by object. It is safe for concurrent
+// use. Expansions that share one depend on the order they are made in.
+type ExpandBudget struct {
+	mu   sync.Mutex
+	left int
+}
+
+// NewExpandBudget returns a budget of that many instances looked at, as
+// [ExpandLimits.MaxInstancesScanned] counts them; 0 is the default of that
+// limit. Each expansion that shares it also has 1,000 of its own, so that a
+// plain series still comes out once the budget is spent.
+func NewExpandBudget(instances int) *ExpandBudget {
+	if instances == 0 {
+		instances = DefaultExpandLimits().MaxInstancesScanned
+	}
+	return &ExpandBudget{left: max(instances, 0)}
+}
+
+// ownInstances is what each expansion has beside a shared budget.
+const ownInstances = 1000
+
+// WithExpandBudget has the expansion count against b as well as against its
+// own limits. A nil b is no budget.
+func WithExpandBudget(b *ExpandBudget) Option { return func(c *config) { c.shared = b } }
 
 // WithExpandLimits sets the limits of expansion.
 func WithExpandLimits(l ExpandLimits) Option { return func(c *config) { c.limits = l } }
