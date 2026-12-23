@@ -12,6 +12,9 @@ First release.
 - Convert between formats with loss reports; reply and forward.
 - An attachment that is missing or cut short is never forwarded as if it were
   whole; a conversion carries what is there and says so.
+- A message read short of a limit says so itself, so that converting,
+  forwarding or replacing it reports the loss. A conversion of one PST message
+  also reports content that fails its checksum.
 - Messages built to repeat or contain themselves cost time, memory and output
   in proportion to what was put in them.
 - Safe display HTML and calendar cards.

@@ -5,6 +5,7 @@ import (
 
 	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/mapi"
+	"recursiveai.org/go/onemail/pst/internal/ndbhook"
 	"recursiveai.org/go/onemail/pst/ndb"
 )
 
@@ -18,6 +19,21 @@ type Message struct {
 	Associated bool
 	// Folder is the folder the message is in, nil when that is not known.
 	Folder *Folder
+
+	// failed reports whether a block of the message fails its checksum.
+	failed func() (bool, error)
+}
+
+// ChecksumFailed reports whether a block that holds the message, its
+// recipients, attachments or attached messages fails its checksum (MS-PST
+// section 5.3). Such content is read as stored: nothing is missing, but it may
+// be wrong. All blocks of the message are read for the answer. It is false for
+// a Message that no store handed out.
+func (m *Message) ChecksumFailed() (bool, error) {
+	if m.failed == nil {
+		return false, nil
+	}
+	return m.failed()
 }
 
 // The subnodes of a message that hold its tables (MS-PST section 2.4.5).
@@ -33,15 +49,22 @@ const (
 // A message that no longer fits a limit is still there to be listed: it has the
 // cells of its row, when the caller read it from a table, and the defect.
 func (s *Store) message(n ndb.Node, folder *Folder, index int64, row func() ([]mapi.Property, error)) (*Message, error) {
+	return s.messageWithin(s.walk, n, folder, index, row)
+}
+
+// messageWithin reads a message that counts towards w, which is nil when only
+// the limits of one message are to apply.
+func (s *Store) messageWithin(w *walk, n ndb.Node, folder *Folder, index int64, row func() ([]mapi.Property, error)) (*Message, error) {
 	p := item.Provenance{Format: s.Format(), Offset: -1, Length: -1, Index: index}
 	if folder != nil {
 		p.Folder = folder.Path()
 	}
 	p.Recovery = s.recovery
-	shared := &tree{s: s, node: n.NID, format: p, left: s.limits.MaxEmbeddedMessages,
+	shared := &tree{s: s, walk: w, node: n.NID, format: p, left: s.limits.MaxEmbeddedMessages,
 		budget: budget{s.limits.MaxMessageBytes},
 		most:   scaled(s.limits.MaxExpandedBytes, 64<<20, s.times(), s.f.Size())}
-	m, err := shared.message(n.Data, n.Sub, n.NID, p, nil)
+	own := &part{}
+	m, err := shared.message(n.Data, n.Sub, n.NID, p, nil, own)
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +82,9 @@ func (s *Store) message(n ndb.Node, folder *Folder, index int64, row func() ([]m
 			mapi.WithProvenance(p))
 		m.AddDefect(defect(DefectLimitReached))
 	}
-	return &Message{Message: m, ID: n.NID, Associated: n.NID.Type() == ndb.NIDTypeAssocMessage, Folder: folder}, nil
+	file := s.f
+	return &Message{Message: m, ID: n.NID, Associated: n.NID.Type() == ndb.NIDTypeAssocMessage, Folder: folder,
+		failed: func() (bool, error) { return ndbhook.ChecksumFailed(file, uint64(n.Data), uint64(n.Sub)) }}, nil
 }
 
 // times is how many times its length a store's content is taken to be at most,
@@ -73,7 +98,9 @@ func (s *Store) times() int64 {
 
 // tree is what a message of a folder and the messages embedded in it share.
 type tree struct {
-	s      *Store
+	s *Store
+	// walk is what the message counts towards besides its own limits.
+	walk   *walk
 	node   ndb.NID
 	format item.Provenance
 	// left is the number of embedded messages that may still be read.
@@ -87,11 +114,31 @@ type tree struct {
 	over bool
 }
 
+// part is one message of a tree, which says itself when a limit left part of
+// it out, so that whatever is made from it reports the loss.
+type part struct {
+	m   *mapi.Message
+	cut bool
+}
+
+func (p *part) limit() {
+	if !p.cut && p.m != nil {
+		p.m.AddDefect(defect(DefectLimitReached))
+	}
+	p.cut = true
+}
+
+// limit records that something of the message p, found at sub, was left out.
+func (t *tree) limit(p *part, sub ndb.NID) {
+	t.s.log.add(defect(DefectLimitReached), t.node, sub)
+	p.limit()
+}
+
 // load counts bytes and objects about to be loaded. It is false, and nothing
 // is counted, when the message or the store has no room for them.
 func (t *tree) load(bytes, objects int64) bool {
 	total := spent{bytes: t.loaded.bytes + bytes + objects*objectCost, objects: t.loaded.objects + objects}
-	if total.bytes > t.most || !t.s.walk.take(t.node, total) {
+	if total.bytes > t.most || !t.walk.take(t.node, total) {
 		return false
 	}
 	t.loaded = total
@@ -100,7 +147,7 @@ func (t *tree) load(bytes, objects int64) bool {
 
 // message reads one message. sub is the subnode it is found under, for
 // defects, and above the data of the messages that hold it.
-func (t *tree) message(data, subnodes ndb.BID, sub ndb.NID, p item.Provenance, above []ndb.BID) (*mapi.Message, error) {
+func (t *tree) message(data, subnodes ndb.BID, sub ndb.NID, p item.Provenance, above []ndb.BID, own *part) (*mapi.Message, error) {
 	if sub == t.node {
 		sub = 0
 	}
@@ -108,6 +155,7 @@ func (t *tree) message(data, subnodes ndb.BID, sub ndb.NID, p item.Provenance, a
 	if err != nil {
 		return nil, err
 	}
+	r.part = own
 	if !r.load(t) {
 		t.over = t.over || sub == 0
 		return nil, nil
@@ -129,9 +177,13 @@ func (t *tree) message(data, subnodes ndb.BID, sub ndb.NID, p item.Provenance, a
 		mapi.WithMaxDefects(t.s.limits.MaxDefects),
 		mapi.WithProperties(mapi.NewBag(props...)),
 		mapi.WithProvenance(p),
-		mapi.WithRecipients(func() ([]*mapi.Recipient, error) { return t.recipients(entries, sub) }),
-		mapi.WithAttachments(func() ([]*mapi.Attachment, error) { return t.attachments(entries, sub, above) }),
+		mapi.WithRecipients(func() ([]*mapi.Recipient, error) { return t.recipients(entries, sub, own) }),
+		mapi.WithAttachments(func() ([]*mapi.Attachment, error) { return t.attachments(entries, sub, above, own) }),
 	)
+	// What was cut before there was a message to say so.
+	if own.m = m; own.cut {
+		m.AddDefect(defect(DefectLimitReached))
+	}
 	if _, ok := entries.Find(nidAttachmentTable); !ok && slices.ContainsFunc(entries, isAttachment) {
 		r.report(DefectAmbiguousAttachmentTableMissing)
 		m.AddDefect(defect(DefectAmbiguousAttachmentTableMissing))
@@ -143,19 +195,20 @@ func (t *tree) message(data, subnodes ndb.BID, sub ndb.NID, p item.Provenance, a
 func isAttachment(e ndb.Subnode) bool { return e.NID.Type() == ndb.NIDTypeAttachment }
 
 // recipients reads the recipient table. A message without one has none.
-func (t *tree) recipients(entries ndb.Subnodes, sub ndb.NID) ([]*mapi.Recipient, error) {
+func (t *tree) recipients(entries ndb.Subnodes, sub ndb.NID, own *part) ([]*mapi.Recipient, error) {
 	e, ok := entries.Find(nidRecipientTable)
 	if !ok {
 		return nil, nil
 	}
-	if _, spent := t.s.walk.spentFor(t.node); spent {
-		t.s.log.add(defect(DefectLimitReached), t.node, sub<<16^nidRecipientTable)
+	if _, spent := t.walk.spentFor(t.node); spent {
+		t.limit(own, sub<<16^nidRecipientTable)
 		return nil, nil
 	}
 	r, err := t.s.open(e.Data, e.Sub, t.node, sub<<16^e.NID)
 	if err != nil {
 		return nil, err
 	}
+	r.part = own
 	if !r.load(t) {
 		return nil, nil
 	}

@@ -108,6 +108,10 @@ func newComposer(opts []Option) *composer {
 	return c
 }
 
+// limitReached is the code of a defect by which a reader of any format says a
+// limit left part of an item out.
+const limitReached item.Code = "limit-reached"
+
 func compose(orig item.Item, v verb, opts []Option) (*Result, error) {
 	if orig == nil {
 		return nil, errNilOriginal
@@ -149,6 +153,11 @@ func compose(orig item.Item, v verb, opts []Option) (*Result, error) {
 	}
 	if c.res.Message, err = c.message(h, root); err != nil {
 		return nil, err
+	}
+	// Looked at last: reading the original's parts may be what finds that a
+	// limit left something of it out.
+	if slices.ContainsFunc(orig.Defects(), func(d item.Defect) bool { return d.Code == limitReached }) {
+		c.defect(DefectOriginalIncomplete)
 	}
 	c.res.Report = c.losses.Report()
 	return &c.res, nil
@@ -790,6 +799,9 @@ func (c *composer) exported(it item.Item) (*eml.Message, item.LossReport, error)
 		for _, l := range losses {
 			if l.Code == convert.CodeAttachmentWithoutData || l.Code == convert.CodeAttachmentIncomplete {
 				c.defect(DefectAttachmentSkipped)
+			}
+			if l.Code == convert.CodeLimitExceeded {
+				c.defect(DefectOriginalIncomplete)
 			}
 		}
 		return out, losses, err

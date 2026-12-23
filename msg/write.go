@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 
 	"recursiveai.org/go/onearchive/cfb"
@@ -108,7 +109,11 @@ func (p *planner) find(code item.Code, location, property string) {
 	if refuses(code) && p.refusal == nil {
 		p.refusal = &f
 	}
-	if len(p.findings) < maxFindings || refuses(code) && len(p.findings) < 2*maxFindings {
+	p.note(f)
+}
+
+func (p *planner) note(f item.Loss) {
+	if len(p.findings) < maxFindings || refuses(f.Code) && len(p.findings) < 2*maxFindings {
 		p.findings = append(p.findings, f)
 	}
 }
@@ -338,7 +343,12 @@ func (p *planner) message(at pending) (inner []pending, err error) {
 		if err := p.write(t, &a.Object, attachmentKind, i, make([]byte, objectHeader), holds, where); err != nil {
 			return nil, err
 		}
-		if d := a.Data(); d != nil && item.Incomplete(d) {
+		switch d := a.Data(); {
+		case a.Missing:
+			f := loss(CodeAttachmentIncomplete, where, "PidTagAttachDataBinary")
+			f.Kind = item.LossDropped
+			p.note(f)
+		case d != nil && item.Incomplete(d):
 			p.find(CodeAttachmentIncomplete, where, "PidTagAttachDataBinary")
 		}
 		switch {
@@ -357,6 +367,11 @@ func (p *planner) message(at pending) (inner []pending, err error) {
 				return nil, err
 			}
 		}
+	}
+	// A limit left part of the message out when it was read; reading its
+	// parts may be what found that.
+	if slices.ContainsFunc(at.m.Defects(), func(d item.Defect) bool { return d.Code == DefectLimitReached }) {
+		p.find(DefectLimitReached, at.location, "")
 	}
 	return inner, nil
 }

@@ -511,6 +511,11 @@ func (w *itemWriter) message(m *mapi.Message, nid ndb.NID, depth int) (written, 
 	}
 	out.data, out.fields = n.Data, f
 	out.sub, err = w.blocks.Subnodes(append(subs, n.Subnodes...))
+	// A limit left part of the message out when it was read. Reading its
+	// parts may be what found that, so this comes after them.
+	if slices.ContainsFunc(m.Defects(), func(d item.Defect) bool { return d.Code == DefectLimitReached }) {
+		w.report(DefectLimitReached)
+	}
 	return out, err
 }
 
@@ -728,6 +733,10 @@ func (w *itemWriter) attachments(list []*mapi.Attachment, depth int) ([]ndb.Subn
 
 func (w *itemWriter) attachment(a *mapi.Attachment, depth int) (written, error) {
 	var out written
+	// Its content was lost on reading: what is written is not the whole file.
+	if a.Missing {
+		w.report(DefectValueUnreadable)
+	}
 	embedded := a.HasMessage()
 	f, err := w.convert(&a.Object, embedded)
 	if err != nil {

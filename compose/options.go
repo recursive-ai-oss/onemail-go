@@ -40,6 +40,9 @@ const (
 	// An attachment or attached message was left out: it is missing, cut
 	// short, unreadable, or over what may be carried.
 	DefectAttachmentSkipped item.Code = "attachment-skipped"
+	// The original, or a message attached to it, was read short of a limit:
+	// recipients, text or attachments of it may be missing from the result.
+	DefectOriginalIncomplete item.Code = "original-incomplete"
 	// A message was rebuilt from the shared view and may have lost detail.
 	DefectParentSynthesized item.Code = "parent-synthesized"
 )

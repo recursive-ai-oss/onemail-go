@@ -127,6 +127,9 @@ const (
 	CodeMessageClassNotCarried item.Code = "message-class-not-carried"
 	// CodeMethodNotMapped: a METHOD with no message class.
 	CodeMethodNotMapped item.Code = "method-not-mapped"
+	// CodeChecksumMismatch: part of the source fails its checksum. It is all
+	// there and is carried as stored, so it may be wrong.
+	CodeChecksumMismatch item.Code = "checksum-mismatch"
 	// CodeMissingTime: a time the target requires is absent.
 	CodeMissingTime item.Code = "missing-time"
 	// CodeMultipleRRules: more than one RRULE.

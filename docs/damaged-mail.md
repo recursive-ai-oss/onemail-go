@@ -103,7 +103,9 @@ folders. What is read, listed and copied stays in proportion to the file:
 - a message or folder listed twice comes once, with a `duplicate-listing`
   defect;
 - a message that no longer fits a limit is listed with the subject, sender and
-  dates of its table row, and a `limit-reached` defect;
+  dates of its table row, and a `limit-reached` defect. Any message a limit
+  left something out of says `limit-reached` in its own defects once that part
+  has been read, and converting or forwarding it reports the loss;
 - an attachment whose content was left out is `Missing`, and one that lost a
   part is incomplete (`item.Incomplete`): neither passes for the whole file;
 - recovery lists the places of the blocks of items up to one for each 16 bytes
@@ -126,11 +128,14 @@ a part whose content Apple Mail keeps in a separate file
   so that nothing salvaged is thrown away. `convert.WithoutIncompleteAttachments`
   leaves it out instead. One with nothing to carry is reported
   `attachment-without-data`. The MSG and TNEF writers report
-  `attachment-incomplete` too.
+  `attachment-incomplete` too, and for an attachment marked `Missing`. The PST
+  writer reports it as a defect, and refuses to replace a stored message with
+  one that has such an attachment.
 - `item.Incomplete` answers for one attachment's content.
 
 Bytes that are all there but fail their checksum are not missing: they are
-carried, and the file or store they came from reports the defect. An archive
+carried, and the file or store they came from reports the defect. `convert.To`
+on a PST message also says `checksum-mismatch` in its loss report. An archive
 entry that fails its checksum can be read only with `olm.WithRecovery`; without
 it the entry counts as unreadable.
 

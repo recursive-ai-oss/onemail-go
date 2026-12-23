@@ -89,10 +89,16 @@ func WithAutoCommit(rows int) EditOption {
 // them.
 //
 // An operation that returns an error has changed nothing, unless it was the
-// automatic commit after it that failed: [Editor.AddMessage],
-// [Editor.AddAssociatedMessage] and [Editor.CreateFolder] then return the new
-// identifier with the error. An error matching [ErrCommitted] says the changes
-// are in the file. A panic from a caller's [item.Content] leaves nothing of the
+// automatic commit after it that failed. The change is then made in the editor:
+// [Editor.AddMessage], [Editor.AddAssociatedMessage] and [Editor.CreateFolder]
+// return the new identifier with the error. The other operations return the
+// error alone, and what they did shows in the editor: a deleted message is no
+// longer found, a moved one is listed in its new folder. An error matching
+// [ErrCommitted] says the changes are in the file. Otherwise they are still
+// pending, unless the editor has stopped: a later Commit tries them again, and
+// [Editor.Rollback] drops them with every other change since the last commit.
+// An editor that never commits by itself (see [WithAutoCommit]) returns no such
+// error from an operation. A panic from a caller's [item.Content] leaves nothing of the
 // operation behind.
 //
 // A message or folder is placed both by its own node and by the tables of the
@@ -252,7 +258,7 @@ func (e *Editor) newNID(t ndb.NIDType) ndb.NID {
 
 func (e *Editor) report(c item.Code) {
 	switch c {
-	case DefectValueUnreadable, DefectUnsupportedType, DefectNamedPropertyLimit, DefectNamedPropertyUnmapped, DefectTooManyChildren, DefectEmbeddingTooDeep:
+	case DefectValueUnreadable, DefectUnsupportedType, DefectNamedPropertyLimit, DefectNamedPropertyUnmapped, DefectTooManyChildren, DefectEmbeddingTooDeep, DefectLimitReached:
 		e.lossy = true
 	}
 	d := defect(c)
@@ -430,12 +436,18 @@ func (e *Editor) Messages(folder ndb.NID, associated bool) ([]ndb.NID, error) {
 // Message reads a message as it is with the changes, to be looked at or to be
 // changed and given to [Editor.ReplaceMessage]. What it has not yet read is
 // readable until the message is replaced or deleted and that is committed.
+//
+// The limits of one message apply, not those on reading a whole store (see
+// [Limits.MaxWalkBytes]). What a limit still leaves out, the message says in
+// its defects with [DefectLimitReached], once the part concerned has been read.
 func (e *Editor) Message(id ndb.NID) (*Message, error) {
 	n, _, err := e.message(id)
 	if err != nil {
 		return nil, err
 	}
-	m, err := e.store.message(n, nil, -1, nil)
+	// What one caller reads must not shorten what the next one gets, which
+	// may be written back over the stored message.
+	m, err := e.store.messageWithin(nil, n, nil, -1, nil)
 	if m == nil && err == nil {
 		err = fmt.Errorf("%w: %#x cannot be read", ErrItemNotFound, uint32(id))
 	}
@@ -708,7 +720,9 @@ func (e *Editor) ReplaceMessage(id ndb.NID, m *mapi.Message) error {
 	})
 }
 
-// DeleteMessage removes a message and frees what it holds.
+// DeleteMessage removes a message and frees what it holds. An error from the
+// automatic commit leaves the message deleted and the change pending, unless it
+// matches [ErrCommitted] (see [Editor]).
 func (e *Editor) DeleteMessage(id ndb.NID) error {
 	if err := e.inPlace(id); err != nil {
 		return err
@@ -730,7 +744,8 @@ func (e *Editor) DeleteMessage(id ndb.NID) error {
 }
 
 // MoveMessage moves a message to another folder. The message itself is not
-// written again.
+// written again. An error from the automatic commit leaves it moved and the
+// change pending, unless it matches [ErrCommitted] (see [Editor]).
 func (e *Editor) MoveMessage(id, to ndb.NID) error {
 	if err := e.inPlace(id); err != nil {
 		return err

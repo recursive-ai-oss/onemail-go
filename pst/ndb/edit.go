@@ -418,6 +418,9 @@ func init() {
 	ndbhook.CountDamage = func(e any, n int) error { return e.(*Editor).countDamage(n) }
 	ndbhook.NoteNID = func(e any, id uint32) { e.(*Editor).noteNID(NID(id)) }
 	ndbhook.Stop = func(e any, err error) error { return e.(*Editor).fail(err) }
+	ndbhook.ChecksumFailed = func(f any, data, sub uint64) (bool, error) {
+		return f.(*File).checksumFailed(BID(data), BID(sub))
+	}
 	ndbhook.SubnodesWhole = func(f any, id uint64) (bool, error) { return f.(*File).subnodesWhole(BID(id)) }
 }
 

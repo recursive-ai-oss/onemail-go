@@ -569,6 +569,11 @@ func (r *run) finish() StoreReport {
 // reads: *eml.Message, *mapi.Message and what wraps one, *olm.Item,
 // *contact.Card and *calendar.Component. [item.FormatPST] is not a form of one
 // item, and it or a format that is not written gives a *item.FormatError.
+//
+// An item that can tell that part of its source fails a checksum, as a
+// message of a PST can, is read once more to ask it, and the report says
+// [CodeChecksumMismatch]. [ToMIME] takes the Outlook properties alone and
+// cannot.
 func To(it item.Item, to item.Format, opts ...Option) ([]byte, item.LossReport, error) {
 	template := to == item.FormatOFT
 	if template {
@@ -589,6 +594,16 @@ func To(it item.Item, to item.Format, opts ...Option) ([]byte, item.LossReport, 
 	content, err := readContent(e.Content)
 	if err != nil {
 		return nil, nil, err
+	}
+	if v, ok := it.(interface{ ChecksumFailed() (bool, error) }); ok {
+		failed, err := v.ChecksumFailed()
+		if err != nil {
+			return nil, nil, err
+		}
+		if failed {
+			e.Losses = append(e.Losses, item.Loss{Family: item.FamilyMAPI, Name: "message", Kind: item.LossApproximated,
+				Code: CodeChecksumMismatch, Reason: "part of the source fails its checksum and is carried as stored"})
+		}
 	}
 	return content, e.Losses, nil
 }

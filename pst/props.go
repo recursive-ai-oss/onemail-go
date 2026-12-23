@@ -44,6 +44,8 @@ type reading struct {
 	budget    *budget
 	// tree counts what the message being read loads; nil outside messages.
 	tree *tree
+	// part is the message the object belongs to; nil outside messages.
+	part *part
 }
 
 // keep charges the budget for something that will be kept, reporting when it
@@ -56,7 +58,12 @@ func (r *reading) keep(n int64) bool {
 	return false
 }
 
-func (r *reading) report(c item.Code) { r.s.log.add(defect(c), r.node, r.sub) }
+func (r *reading) report(c item.Code) {
+	r.s.log.add(defect(c), r.node, r.sub)
+	if c == DefectLimitReached && r.part != nil {
+		r.part.limit()
+	}
+}
 
 // done takes over what the heap found wrong.
 func (r *reading) done() {
@@ -104,7 +111,7 @@ func (r *reading) loads(v interface{ Size() (int64, error) }) (bool, error) {
 	}
 	// Listing a value's blocks costs too, so none is listed once the
 	// store has nothing left.
-	if spent, _ := r.s.walk.spentFor(r.tree.node); spent {
+	if spent, _ := r.tree.walk.spentFor(r.tree.node); spent {
 		r.report(DefectLimitReached)
 		return false, nil
 	}

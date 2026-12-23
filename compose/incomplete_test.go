@@ -61,6 +61,10 @@ func attached(t *testing.T, m item.Item) map[string]string {
 			}
 			continue
 		}
+		if a.Content == nil {
+			out[a.FileName] = ""
+			continue
+		}
 		r, err := a.Content.Open()
 		if err != nil {
 			t.Fatal(err)

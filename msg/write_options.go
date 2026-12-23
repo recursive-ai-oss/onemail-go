@@ -135,7 +135,8 @@ const (
 
 	// CodeDuplicateProperty: a property is there twice; the later is written.
 	// CodeAttachmentIncomplete: part of an attachment's data was lost to
-	// damage (see [item.Incomplete]). What is left of it is written.
+	// damage (see [item.Incomplete]) and what is left of it is written, or the
+	// attachment is marked [mapi.Attachment.Missing].
 	CodeAttachmentIncomplete item.Code = "attachment-incomplete"
 	CodeDuplicateProperty    item.Code = "duplicate-property"
 	// CodeEmptyStringDropped: an empty string is left out.

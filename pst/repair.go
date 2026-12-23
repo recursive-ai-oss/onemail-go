@@ -92,6 +92,9 @@ type RepairReport struct {
 // under "Recovered", then their status, then the folder they were in. A value
 // that could not be read in full is left out and listed in the report. Each
 // item carries the named properties of [RecoveryPropertySet].
+//
+// Creating a store fails when name exists. Where the recovery does not read a
+// file (see [Recovery.Repair]), it cannot say that name is its source.
 func (r *Recovery) RepairTo(name string, opts ...WriteOption) (*RepairReport, error) {
 	return r.RepairToContext(context.Background(), name, opts...)
 }
@@ -112,7 +115,11 @@ func (r *Recovery) RepairToContext(ctx context.Context, name string, opts ...Wri
 	return r.repair(ctx, b)
 }
 
-// Repair is [Recovery.RepairTo] on out, which it cuts to nothing.
+// Repair is [Recovery.RepairTo] on out, which it cuts to nothing. It returns
+// [ErrRepairSource] when out is the source, which it can tell when both are the
+// same value or the recovery reads a file and out is one. A source read through
+// another kind of reader, such as a section of a file, is not recognised: the
+// caller must see that out is something else.
 func (r *Recovery) Repair(out ndb.Output, opts ...WriteOption) (*RepairReport, error) {
 	return r.RepairContext(context.Background(), out, opts...)
 }

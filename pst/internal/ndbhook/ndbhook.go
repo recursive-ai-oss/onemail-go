@@ -14,4 +14,7 @@ var (
 	// SubnodesWhole reports whether every entry of a subnode tree of file, an
 	// *ndb.File, can be read.
 	SubnodesWhole func(file any, id uint64) (bool, error)
+	// ChecksumFailed reports whether a block of the node with the data and
+	// subnode tree given fails its checksum.
+	ChecksumFailed func(file any, data, sub uint64) (bool, error)
 )

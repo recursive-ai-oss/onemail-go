@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -15,6 +16,7 @@ import (
 	"recursiveai.org/go/onemail/internal/mapisize"
 	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/mapi"
+	"recursiveai.org/go/onemail/pst"
 	"recursiveai.org/go/onemail/rtf"
 	"recursiveai.org/go/onemail/tnef"
 )
@@ -221,6 +223,12 @@ func (ex *exporter) message(m *mapi.Message, path string, depth int) (*eml.Entit
 	}
 	if !asTNEF {
 		ex.r.sweep(&m.Object, path, used, exportDerived, CodeNoInternetMapping)
+	}
+	// A limit left part of the message out when it was read; reading its
+	// parts may be what found that.
+	if slices.ContainsFunc(m.Defects(), func(d item.Defect) bool { return d.Code == pst.DefectLimitReached }) {
+		ex.r.Add(item.Loss{Family: item.FamilyMAPI, Name: "message", Path: path, Kind: item.LossDropped,
+			Code: CodeLimitExceeded, Reason: "the message was read short of a limit"})
 	}
 	return root, nil
 }

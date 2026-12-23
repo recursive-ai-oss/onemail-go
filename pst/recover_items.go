@@ -327,8 +327,13 @@ func (r *Recovery) read(n ndb.Node, o origin) (*Recovered, error) {
 		codes = append(codes, DefectBlockMissing)
 	}
 	damaged := !c.whole()
+	list, _ := view.log.report()
+	// Something of this item is past a limit, and raising it gets that back.
+	if slices.ContainsFunc(list, func(d item.Defect) bool { return d.Code == DefectLimitReached }) {
+		codes, damaged = append(codes, DefectLimitReached), true
+		r.report(DefectLimitReached, -1)
+	}
 	if o.node {
-		list, _ := view.log.report()
 		if !ambiguousOnly(list, view.f.Defects(), m.Defects()) {
 			codes, damaged = append(codes, DefectMessageDamaged), true
 		}

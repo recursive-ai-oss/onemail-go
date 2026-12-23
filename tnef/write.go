@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -24,7 +25,8 @@ import (
 const CodeWriterLimit item.Code = "tnef-writer-limit"
 
 // CodeAttachmentIncomplete is reported by [Write] for an attachment whose data
-// is only partly there (see [item.Incomplete]): what is left of it is written.
+// is only partly there (see [item.Incomplete]), where what is left of it is
+// written, and for one marked [mapi.Attachment.Missing].
 const CodeAttachmentIncomplete item.Code = "attachment-incomplete"
 
 // Write writes m as a TNEF stream and returns what the format could not carry.
@@ -369,6 +371,12 @@ func (e *encoder) stream(nodes []*node, n *node) error {
 			*child = blob{}
 		}
 	}
+	// A limit left part of the message out when it was read; reading its
+	// parts may be what found that.
+	if slices.ContainsFunc(m.Defects(), func(d item.Defect) bool { return d.Code == DefectLimitReached }) {
+		e.losses = append(e.losses, item.Loss{Family: item.FamilyMAPI, Name: "message", Path: lossPath(n.path),
+			Kind: item.LossDropped, Code: DefectLimitReached, Reason: "the message was read short of a limit"})
+	}
 	return nil
 }
 
@@ -499,7 +507,11 @@ func (e *encoder) attachment(s *blob, a *mapi.Attachment, child *blob, page stre
 	// OLE objects in the property list (MS-OXTNEF section 2.2.3.8).
 	skip := map[mapi.ID]bool{}
 	p, ok := o.Props.Get(mapi.PidTagAttachDataBinary)
-	if ok && p.Type() == mapi.TypeBinary && p.Count() > 0 && item.Incomplete(p.Value(0)) {
+	switch {
+	case a.Missing:
+		e.losses = append(e.losses, item.Loss{Family: item.FamilyMAPI, Name: lossName(mapi.PidTagAttachDataBinary), Path: lossPath(path),
+			Kind: item.LossDropped, Code: CodeAttachmentIncomplete, Reason: "the data is not there"})
+	case ok && p.Type() == mapi.TypeBinary && p.Count() > 0 && item.Incomplete(p.Value(0)):
 		e.losses = append(e.losses, item.Loss{Family: item.FamilyMAPI, Name: lossName(mapi.PidTagAttachDataBinary), Path: lossPath(path),
 			Kind: item.LossApproximated, Code: CodeAttachmentIncomplete, Reason: "part of the data is not there"})
 	}

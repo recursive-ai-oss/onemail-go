@@ -21,15 +21,15 @@ type attached struct {
 // attachments reads the attachments of a message, in the order of its
 // attachment table. The subnodes decide which there are: a row whose
 // identifier names none is paired with one that no row names.
-func (t *tree) attachments(entries ndb.Subnodes, sub ndb.NID, above []ndb.BID) ([]*mapi.Attachment, error) {
+func (t *tree) attachments(entries ndb.Subnodes, sub ndb.NID, above []ndb.BID, own *part) ([]*mapi.Attachment, error) {
 	var (
 		r    *reading
 		tc   *ltp.TableContext
 		list []attached
 		lost []int // rows that name no attachment
 	)
-	if _, spent := t.s.walk.spentFor(t.node); spent && slices.ContainsFunc(entries, isAttachment) {
-		t.s.log.add(defect(DefectLimitReached), t.node, sub<<16^nidAttachmentTable)
+	if _, spent := t.walk.spentFor(t.node); spent && slices.ContainsFunc(entries, isAttachment) {
+		t.limit(own, sub<<16^nidAttachmentTable)
 		return nil, nil
 	}
 	if e, ok := entries.Find(nidAttachmentTable); ok {
@@ -37,6 +37,7 @@ func (t *tree) attachments(entries ndb.Subnodes, sub ndb.NID, above []ndb.BID) (
 		if r, err = t.s.open(e.Data, e.Sub, t.node, sub<<16^e.NID); err != nil {
 			return nil, err
 		}
+		r.part = own
 		if r.load(t) {
 			if tc, err = r.table(); err != nil {
 				return nil, err
@@ -100,13 +101,13 @@ func (t *tree) attachments(entries ndb.Subnodes, sub ndb.NID, above []ndb.BID) (
 		list = append(list, attached{e: e, row: -1, found: true, mismatched: tc != nil})
 	}
 	if over {
-		t.s.log.add(defect(DefectLimitReached), t.node, sub<<16^nidAttachmentTable)
+		t.limit(own, sub<<16^nidAttachmentTable)
 	}
 
 	var out []*mapi.Attachment
 	for _, a := range list {
 		if !t.budget.take(propertyCost) || !t.load(0, 1) {
-			t.s.log.add(defect(DefectLimitReached), t.node, sub<<16^nidAttachmentTable)
+			t.limit(own, sub<<16^nidAttachmentTable)
 			break
 		}
 		if !a.found {
@@ -125,7 +126,7 @@ func (t *tree) attachments(entries ndb.Subnodes, sub ndb.NID, above []ndb.BID) (
 				}
 			}
 		}
-		one, err := t.attachment(a.e, sub, cells, above)
+		one, err := t.attachment(a.e, sub, cells, above, own)
 		if err != nil {
 			return out, err
 		}
@@ -140,12 +141,13 @@ func (t *tree) attachments(entries ndb.Subnodes, sub ndb.NID, above []ndb.BID) (
 
 // attachment reads one attachment: the properties of its subnode, with those
 // only its table row has.
-func (t *tree) attachment(e ndb.Subnode, sub ndb.NID, cells []mapi.Property, above []ndb.BID) (*mapi.Attachment, error) {
+func (t *tree) attachment(e ndb.Subnode, sub ndb.NID, cells []mapi.Property, above []ndb.BID, own *part) (*mapi.Attachment, error) {
 	place := sub<<16 ^ e.NID
 	r, err := t.s.open(e.Data, e.Sub, t.node, place)
 	if err != nil {
 		return nil, err
 	}
+	r.part = own
 	if !r.load(t) {
 		a := mapi.NewAttachment(cells...)
 		a.Missing = true
@@ -167,14 +169,14 @@ func (t *tree) attachment(e ndb.Subnode, sub ndb.NID, cells []mapi.Property, abo
 	if err != nil {
 		return nil, err
 	}
-	own := len(props)
+	stored := len(props)
 	for _, c := range cells {
-		if !slices.ContainsFunc(props[:own], func(p mapi.Property) bool { return p.ID() == c.ID() }) {
+		if !slices.ContainsFunc(props[:stored], func(p mapi.Property) bool { return p.ID() == c.ID() }) {
 			props = append(props, c)
 		}
 	}
 	a := mapi.NewAttachment(props...)
-	if err := t.object(r, a, place, above); err != nil {
+	if err := t.object(r, a, place, above, own); err != nil {
 		return a, err
 	}
 	// Data the attachment's properties name and that is not there now was
@@ -191,7 +193,7 @@ func (t *tree) attachment(e ndb.Subnode, sub ndb.NID, cells []mapi.Property, abo
 // object follows the object property of an attachment (MS-PST section
 // 2.4.6.2): to an embedded message, or to the data of an OLE object, which
 // becomes the property's value.
-func (t *tree) object(r *reading, a *mapi.Attachment, place ndb.NID, above []ndb.BID) error {
+func (t *tree) object(r *reading, a *mapi.Attachment, place ndb.NID, above []ndb.BID, own *part) error {
 	p, ok := a.Props.Find(idAttachDataObject, mapi.TypeObject)
 	if !ok {
 		return nil
@@ -219,6 +221,7 @@ func (t *tree) object(r *reading, a *mapi.Attachment, place ndb.NID, above []ndb
 	}
 	if !ok {
 		fail(DefectNodeNotFound)
+		a.Missing = true
 		return nil
 	}
 	if a.Method() != mapi.AttachEmbeddedMessage {
@@ -244,9 +247,11 @@ func (t *tree) object(r *reading, a *mapi.Attachment, place ndb.NID, above []ndb
 	switch {
 	case len(above) > t.s.limits.MaxEmbeddingDepth, slices.Contains(above, e.Data):
 		fail(DefectEmbeddingTooDeep)
+		a.Missing = true
 		return nil
 	case t.left <= 0 || !t.load(0, 1):
 		fail(DefectLimitReached)
+		a.Missing = true
 		return nil
 	}
 	// Only that the message is there is checked now; it is read when asked
@@ -255,9 +260,11 @@ func (t *tree) object(r *reading, a *mapi.Attachment, place ndb.NID, above []ndb
 	if err != nil {
 		return err
 	}
+	inner.part = own
 	// What the inner message loads is counted when it is read.
 	if pc, err := inner.context(); pc == nil || err != nil {
 		if err == nil {
+			a.Missing = true
 			a.AddDefect(defect(DefectContextUnreadable))
 		}
 		return err
@@ -266,7 +273,18 @@ func (t *tree) object(r *reading, a *mapi.Attachment, place ndb.NID, above []ndb
 	format := t.format
 	format.Index = -1
 	a.SetMessageLoader(func() (*mapi.Message, error) {
-		return t.message(e.Data, e.Sub, place<<16^e.NID, format, above)
+		inner := &part{}
+		m, err := t.message(e.Data, e.Sub, place<<16^e.NID, format, above, inner)
+		if m == nil && err == nil {
+			// There is no message to hand out: the attachment says so, and
+			// when a limit is why, so does the message that holds it.
+			a.Missing = true
+			if inner.cut {
+				a.AddDefect(defect(DefectLimitReached))
+				own.limit()
+			}
+		}
+		return m, err
 	})
 	return nil
 }
