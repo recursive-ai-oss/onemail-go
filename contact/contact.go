@@ -2,6 +2,7 @@ package contact
 
 import (
 	"io"
+	"slices"
 
 	cl "recursiveai.org/go/onemail/contentline"
 	"recursiveai.org/go/onemail/item"
@@ -64,9 +65,10 @@ func (f *File) Cards() []*Card {
 		if c.Is("VCARD") {
 			out = append(out, &Card{c, f})
 		}
-		children := c.Components("")
-		for i := len(children) - 1; i >= 0; i-- {
-			stack = append(stack, children[i])
+		for _, n := range slices.Backward(c.Nodes()) {
+			if x, ok := n.(*cl.Component); ok {
+				stack = append(stack, x)
+			}
 		}
 	}
 	return out

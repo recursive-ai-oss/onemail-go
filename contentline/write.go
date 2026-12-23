@@ -201,6 +201,39 @@ func fold(out, text []byte, enc charset.Encoding, recode, qp bool, cfg *writeCon
 	return append(out, cfg.newline...)
 }
 
+// sizeHint is roughly what write gives: stored lines by their length, others
+// by their parts, parameters and folds left out.
+func (d *Document) sizeHint() int {
+	n := 0
+	line := func(p *Property) {
+		if p == nil {
+			return
+		}
+		if p.raw != nil {
+			n += len(p.raw)
+		} else {
+			n += len(p.group) + len(p.name) + len(p.value) + 8
+		}
+	}
+	var buf [8]*Component
+	stack := append(buf[:0], d.Root)
+	for len(stack) > 0 {
+		c := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		line(c.begin)
+		line(c.end)
+		for _, it := range c.items {
+			switch x := it.(type) {
+			case *Property:
+				line(x)
+			case *Component:
+				stack = append(stack, x)
+			}
+		}
+	}
+	return n + n/16
+}
+
 // WriteTo writes the document. An unchanged document is written byte for byte
 // as read.
 func (d *Document) WriteTo(dst io.Writer) (int64, error) { return d.write(dst, nil) }
@@ -217,6 +250,10 @@ func (d *Document) write(dst io.Writer, opts []WriteOption) (int64, error) {
 	w := &writer{w: dst, ended: true, cfg: writeConfig{width: 75, newline: d.newline}}
 	for _, o := range opts {
 		o(&w.cfg)
+	}
+	// A buffer grown once to about the right size is not copied as it fills.
+	if b, ok := dst.(*bytes.Buffer); ok {
+		b.Grow(d.sizeHint())
 	}
 	if d.bom {
 		w.write(bom)

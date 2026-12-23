@@ -1,6 +1,7 @@
 package contact
 
 import (
+	"iter"
 	"slices"
 	"strconv"
 	"strings"
@@ -56,13 +57,16 @@ func (c *Card) derived() *derived {
 			return d
 		}
 	}
-	d := &derived{groups: map[string][]*cl.Property{}}
+	d := &derived{}
 	if p := c.Property("VERSION"); p != nil {
 		d.version = p.Value()
 	}
-	for _, p := range c.Properties("") {
-		if g := p.Group(); g != "" {
-			g = ascii.UpperASCII(g)
+	for _, n := range c.Nodes() {
+		if p, ok := n.(*cl.Property); ok && p.Kind() == cl.LineProperty && p.Group() != "" {
+			if d.groups == nil {
+				d.groups = map[string][]*cl.Property{}
+			}
+			g := ascii.UpperASCII(p.Group())
 			d.groups[g] = append(d.groups[g], p)
 		}
 	}
@@ -72,13 +76,14 @@ func (c *Card) derived() *derived {
 }
 
 func (c *Card) unescape(s string) string {
+	// Without a backslash there is nothing to resolve in any version.
+	if strings.IndexByte(s, '\\') < 0 {
+		return s
+	}
 	if c.Version() == Version21 {
 		return cl.UnescapeText21(s)
 	}
 	// A backslash before any other character is dropped, as most readers do.
-	if strings.IndexByte(s, '\\') < 0 {
-		return s
-	}
 	var b strings.Builder
 	b.Grow(len(s))
 	for {
@@ -161,9 +166,20 @@ func (c *Card) SetText(name, value string) error {
 // and the escapes of the card's version removed.
 func (c *Card) Text(p *cl.Property) string { return c.unescape(p.Decoded()) }
 
+// each is the properties of this name in order, without a slice to hold them.
+func (c *Card) each(name string) iter.Seq[*cl.Property] {
+	return func(yield func(*cl.Property) bool) {
+		for _, n := range c.Nodes() {
+			if p, ok := n.(*cl.Property); ok && p.Is(name) && !yield(p) {
+				return
+			}
+		}
+	}
+}
+
 func (c *Card) texts(name string) []string {
 	var out []string
-	for _, p := range c.Properties(name) {
+	for p := range c.each(name) {
 		out = append(out, c.Text(p))
 	}
 	return out
@@ -178,6 +194,13 @@ func (c *Card) first(name string) string {
 
 // split returns the unescaped, non-empty items of a list.
 func (c *Card) split(s string, sep byte) []string {
+	// An empty part, or a list of one, is the usual case.
+	switch {
+	case s == "":
+		return nil
+	case strings.IndexByte(s, sep) < 0:
+		return []string{c.unescape(s)}
+	}
 	var out []string
 	for _, v := range cl.SplitEscaped(s, sep) {
 		if v != "" {
@@ -204,7 +227,7 @@ type Name struct {
 // Names returns every N.
 func (c *Card) Names() []Name {
 	var out []Name
-	for _, p := range c.Properties("N") {
+	for p := range c.each("N") {
 		var n Name
 		dst := []*[]string{&n.Family, &n.Given, &n.Additional, &n.Prefixes, &n.Suffixes}
 		for i, f := range fields(p) {
@@ -249,7 +272,7 @@ func types(p *cl.Property) []string {
 			}
 		case strings.EqualFold(q.Name, "TYPE"):
 			for _, v := range q.Values {
-				for _, t := range strings.Split(v, ",") {
+				for t := range strings.SplitSeq(v, ",") {
 					if t != "" {
 						out = append(out, strings.ToLower(t))
 					}
@@ -269,13 +292,23 @@ func (c *Card) value(p *cl.Property) Value {
 	}
 	v := Value{
 		Value: c.Text(p), Types: types(p), AltID: param("ALTID"), Language: param("LANGUAGE"),
-		ValueType: param("VALUE"), Label: labelBreaks.Replace(param("LABEL")), Property: p,
+		ValueType: param("VALUE"), Label: param("LABEL"), Property: p,
+	}
+	if strings.IndexByte(v.Label, '\\') >= 0 {
+		v.Label = labelBreaks.Replace(v.Label)
 	}
 	for _, s := range p.ParamValues("PID") {
 		v.PID = append(v.PID, strings.Split(s, ",")...)
 	}
-	if n, err := strconv.Atoi(param("PREF")); err == nil && n >= 1 && n <= 100 {
-		v.Pref = n
+	// Most values state no preference, and Atoi would allocate to say so.
+	pref := 0
+	if s := param("PREF"); s != "" {
+		if n, err := strconv.Atoi(s); err == nil && n >= 1 && n <= 100 {
+			pref = n
+		}
+	}
+	if pref != 0 {
+		v.Pref = pref
 	} else if v.HasType("pref") {
 		v.Pref = 1
 	}
@@ -284,7 +317,7 @@ func (c *Card) value(p *cl.Property) Value {
 
 func (c *Card) values(name string) []Value {
 	var out []Value
-	for _, p := range c.Properties(name) {
+	for p := range c.each(name) {
 		out = append(out, c.value(p))
 	}
 	return out
@@ -323,7 +356,7 @@ type Address struct {
 // Addresses returns the ADR values.
 func (c *Card) Addresses() []Address {
 	var out []Address
-	for _, p := range c.Properties("ADR") {
+	for p := range c.each("ADR") {
 		a := Address{Types: types(p), Property: p}
 		dst := []*[]string{&a.POBox, &a.Extended, &a.Street, &a.Locality, &a.Region, &a.PostalCode, &a.Country}
 		for i, f := range fields(p) {
@@ -339,9 +372,10 @@ func (c *Card) Addresses() []Address {
 // Organizations returns every ORG as its name followed by its units.
 func (c *Card) Organizations() [][]string {
 	var out [][]string
-	for _, p := range c.Properties("ORG") {
-		var org []string
-		for _, f := range fields(p) {
+	for p := range c.each("ORG") {
+		parts := fields(p)
+		org := make([]string, 0, len(parts))
+		for _, f := range parts {
 			org = append(org, c.unescape(f))
 		}
 		for len(org) > 0 && org[len(org)-1] == "" {
@@ -363,7 +397,7 @@ func (c *Card) Notes() []string { return c.texts("NOTE") }
 
 func (c *Card) lists(name string) []string {
 	var out []string
-	for _, p := range c.Properties(name) {
+	for p := range c.each(name) {
 		out = append(out, c.split(p.Decoded(), ',')...)
 	}
 	return out
@@ -407,7 +441,7 @@ func (c *Card) RevisionTime() (time.Time, bool) {
 }
 
 func (c *Card) dates(name string) (dates []cl.PartialDate, text string) {
-	for _, p := range c.Properties(name) {
+	for p := range c.each(name) {
 		if kind, _ := p.Param("VALUE"); !strings.EqualFold(kind, "text") {
 			if d, ok := cl.ParsePartialDate(p.Value()); ok {
 				dates = append(dates, d)

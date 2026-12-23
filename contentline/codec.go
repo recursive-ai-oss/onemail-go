@@ -8,13 +8,18 @@ import (
 // section 3.4 do: backslash, semicolon, comma and line breaks. Carriage
 // returns that are not part of a line break are written as line breaks too.
 func EscapeText(s string) string {
-	if !strings.ContainsAny(s, "\\;,\r\n") {
+	// Most text needs no escape and is returned as it is.
+	first := 0
+	for first < len(s) && !escapedBytes[s[first]] {
+		first++
+	}
+	if first == len(s) {
 		return s
 	}
 	var b strings.Builder
 	b.Grow(len(s) + len(s)/8 + 8)
 	copied := 0 // s before this is in b
-	for i := 0; i < len(s); i++ {
+	for i := first; i < len(s); i++ {
 		var escaped string
 		from := i
 		switch s[i] {
@@ -41,6 +46,9 @@ func EscapeText(s string) string {
 	b.WriteString(s[copied:])
 	return b.String()
 }
+
+// escapedBytes marks the bytes that EscapeText does not copy as they are.
+var escapedBytes = [256]bool{'\\': true, ';': true, ',': true, '\r': true, '\n': true}
 
 // EscapeText21 escapes a text value as vCard 2.1 does, which escapes only the
 // semicolon and the backslash. Line breaks need quoted-printable there.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"unicode/utf8"
 
@@ -44,14 +45,10 @@ func (p *Property) setOwner(c *Component) { p.parent = c }
 // NewProperty returns a property with a raw value: text must already be
 // escaped, as [EscapeText] does.
 func NewProperty(name, value string) (*Property, error) {
-	p := &Property{kind: LineProperty, offset: -1}
-	if err := p.SetName(name); err != nil {
-		return nil, err
+	if !validPropertyName(name) || !validValue(value) {
+		return nil, ErrInvalid
 	}
-	if err := p.SetValue(value); err != nil {
-		return nil, err
-	}
-	return p, nil
+	return &Property{kind: LineProperty, offset: -1, name: name, value: value}, nil
 }
 
 // Kind says whether this is a property, a blank line or a malformed one.
@@ -202,7 +199,7 @@ func (p *Property) change() {
 
 // SetName renames the property.
 func (p *Property) SetName(name string) error {
-	if name == "" || !checkToken(name, ". \"=,") {
+	if !validPropertyName(name) {
 		return ErrInvalid
 	}
 	p.change()
@@ -222,15 +219,20 @@ func (p *Property) SetGroup(group string) error {
 
 // SetValue sets the raw value. It may not hold a line break or NUL.
 func (p *Property) SetValue(value string) error {
-	for i := 0; i < len(value); i++ {
-		if c := value[i]; c == '\r' || c == '\n' || c == 0 {
-			return ErrInvalid
-		}
+	if !validValue(value) {
+		return ErrInvalid
 	}
 	p.change()
 	p.value = value
 	p.cut = false
 	return nil
+}
+
+func validPropertyName(name string) bool { return name != "" && checkToken(name, ". \"=,") }
+
+// validValue reports that a value holds no line break and no NUL.
+func validValue(value string) bool {
+	return strings.IndexByte(value, '\r') < 0 && strings.IndexByte(value, '\n') < 0 && strings.IndexByte(value, 0) < 0
 }
 
 func checkParam(q Param) error {
@@ -283,6 +285,9 @@ func (p *Property) SetParam(name string, values ...string) error {
 
 // RemoveParam removes every parameter of this name.
 func (p *Property) RemoveParam(name string) {
+	if len(p.params) == 0 {
+		return
+	}
 	out := slices.DeleteFunc(slices.Clone(p.params), func(q Param) bool { return equalFold(q.Name, name) })
 	if len(out) != len(p.params) {
 		p.change()
@@ -315,18 +320,25 @@ func (c *Component) forget() {
 	}
 }
 
+// A component's name is its BEGIN line's value; checkToken lets no line break
+// or NUL through.
+func validComponentName(name string) bool { return name != "" && checkToken(name, " \"=,") }
+
 // NewComponent returns an empty component.
 func NewComponent(name string) (*Component, error) {
-	b, err := NewProperty("BEGIN", "")
-	if err != nil {
-		return nil, err
+	if !validComponentName(name) {
+		return nil, ErrInvalid
 	}
-	e, _ := NewProperty("END", "")
-	c := &Component{begin: b, end: e}
-	if err := c.SetName(name); err != nil {
-		return nil, err
+	// The component and its two lines live and die together.
+	x := &struct {
+		c          Component
+		begin, end Property
+	}{
+		begin: Property{kind: LineProperty, offset: -1, name: "BEGIN", value: name},
+		end:   Property{kind: LineProperty, offset: -1, name: "END", value: name},
 	}
-	return c, nil
+	x.c.begin, x.c.end = &x.begin, &x.end
+	return &x.c, nil
 }
 
 // Name returns the component's name as written, such as "VEVENT", or "" for a
@@ -354,7 +366,7 @@ func (c *Component) Is(name string) bool { return equalFold(c.Name(), name) }
 // SetName renames the component, rewriting its BEGIN and END lines.
 func (c *Component) SetName(name string) error {
 	c.forget()
-	if c.begin == nil || name == "" || !checkToken(name, " \"=,") {
+	if c.begin == nil || !validComponentName(name) {
 		return ErrInvalid
 	}
 	_ = c.begin.SetValue(name)
@@ -437,7 +449,11 @@ func (c *Component) Insert(i int, it Node) error {
 	if c.items == nil {
 		c.items = make([]Node, 0, 8)
 	}
-	c.items = slices.Insert(c.items, i, it)
+	if i == len(c.items) {
+		c.items = append(c.items, it) // building a document only ever appends
+	} else {
+		c.items = slices.Insert(c.items, i, it)
+	}
 	return nil
 }
 
@@ -546,6 +562,7 @@ func Parse(data []byte, opts ...Option) (*Document, error) {
 	ignored := map[string]int{} // BEGIN lines kept as properties
 	first := true
 	var props properties
+	var text texts
 	for {
 		if lines >= lim.MaxProperties && r.pos < len(data) {
 			r.defects.add(DefectPropertyLimitExceeded, r.pos)
@@ -562,7 +579,7 @@ func Parse(data []byte, opts ...Option) (*Document, error) {
 			d.newline = newlineOf(l.Raw)
 		}
 		p := props.new()
-		d.property(p, l, &r.defects)
+		d.property(p, &l, &text, &r.defects)
 		switch {
 		case l.Kind == LineProperty && len(l.Group) == 0 && equalFold(p.name, "BEGIN"):
 			name := ascii.UpperASCII(trimSpace(p.value))
@@ -652,26 +669,52 @@ func newlineOf(raw []byte) string {
 }
 
 // properties hands out Property values a block at a time, since a document has
-// one for every line.
-type properties struct{ free []Property }
+// one for every line. The blocks start small, so that a short document does not
+// pay for a long one.
+type properties struct {
+	free []Property
+	size int // of the last block
+}
 
 func (a *properties) new() *Property {
 	if len(a.free) == 0 {
-		a.free = make([]Property, 32)
+		a.size = min(max(2*a.size, 8), 32)
+		a.free = make([]Property, a.size)
 	}
 	p := &a.free[0]
 	a.free = a.free[1:]
 	return p
 }
 
-func (d *Document) property(p *Property, l Line, defects *defectList) {
+// texts turns the lines of a document into strings, many to one allocation.
+type texts struct {
+	b    strings.Builder // only ever appended to, so what it gave out stays
+	size int             // of the last block
+}
+
+func (t *texts) string(line []byte) string {
+	// A long line would mostly leave a block unused.
+	if len(line) > 256 {
+		return string(line)
+	}
+	if t.b.Cap()-t.b.Len() < len(line) {
+		t.size = min(max(2*t.size, 256), 4096)
+		t.b.Reset()
+		t.b.Grow(t.size)
+	}
+	start := t.b.Len()
+	t.b.Write(line)
+	return t.b.String()[start:]
+}
+
+func (d *Document) property(p *Property, l *Line, text *texts, defects *defectList) {
 	*p = Property{raw: l.Raw, offset: l.Offset, kind: l.Kind, cut: l.Truncated}
 	if l.Kind != LineProperty {
 		return
 	}
 	charsetName := ""
 	// Every spelling of CHARSET has an H, which spares most lines the search.
-	if bytes.ContainsAny(l.params, "Hh") {
+	if bytes.IndexByte(l.params, 'H') >= 0 || bytes.IndexByte(l.params, 'h') >= 0 {
 		scanParams(l.params, 0, nil, func(name []byte, values [][]byte) {
 			if charsetName == "" && len(values) > 0 && equalFold(string(name), "CHARSET") {
 				charsetName = string(values[0])
@@ -687,7 +730,7 @@ func (d *Document) property(p *Property, l Line, defects *defectList) {
 	// and its parts are pieces of that one string.
 	line := ""
 	if charsetName == "" && utf8.Valid(l.text) {
-		line = string(l.text)
+		line = text.string(l.text)
 	}
 	decode := func(b []byte) string {
 		if at := cap(l.text) - cap(b); len(b) > 0 && at >= 0 && at+len(b) <= len(line) && &l.text[at] == &b[0] {
