@@ -67,10 +67,15 @@ type Card struct {
 	// Attachments are file names, or the URLs of linked files.
 	Attachments []string
 	Defects     []item.Defect
+
+	// The names inside Organizer and Action, which the HTML isolates.
+	organizerName, organizerAddress, actor string
 }
 
 // CardAttendee is one attendee of a card.
 type CardAttendee struct {
+	// Address is cut as in a header block when it is longer than the field
+	// limit: the local part and the domain each in the middle.
 	Name, Address string
 	// Role is "required", "optional", "chair" or "for information".
 	Role string
@@ -312,13 +317,23 @@ func (c *Card) field(s string, o *cardOptions) string {
 }
 
 // address is field for a mail address, where replacing a character would be
-// taken for part of the address.
+// taken for part of the address, and where a cut leaves the domain to be
+// seen.
 func (c *Card) address(s string, o *cardOptions) string {
-	if len(s) > o.maxField*4+4 {
-		s = s[:o.maxField*4+4]
+	// Both ends of a huge one are enough, and keep the work small.
+	if len(s) > 2*maxAddressEnd {
+		s = s[:maxAddressEnd] + s[len(s)-maxAddressEnd:]
 	}
-	return c.field(showURL(s), o)
+	s = shownAddress(s)
+	if utf8.RuneCountInString(s) > o.maxField {
+		c.defect(DefectFieldTruncated)
+		s = clipAddress(s, o.maxField)
+	}
+	return s
 }
+
+// maxAddressEnd is how much of each end of a very long address is read.
+const maxAddressEnd = 32 << 10
 
 func (c *Card) description(s string, o *cardOptions) string {
 	cut := false
@@ -381,14 +396,8 @@ func makeCard(m *calendar.Component, changed int, o *cardOptions) Card {
 	}
 	if a, ok := m.Organizer(); ok {
 		name, addr := c.field(a.CommonName, o), c.address(a.Email, o)
-		switch {
-		case name == "":
-			c.Organizer = addr
-		case addr == "":
-			c.Organizer = name
-		default:
-			c.Organizer = name + " (" + addr + ")"
-		}
+		c.organizerName, c.organizerAddress = name, addr
+		c.Organizer = person(name, addr)
 	}
 	c.Action = c.action(m, attendees, cancelled, o)
 	c.times(m, changed, o)
@@ -462,6 +471,7 @@ func (c *Card) action(m *calendar.Component, attendees []calendar.Attendee, canc
 			if who == "" {
 				who = c.address(a.Email, o)
 			}
+			c.actor = who
 			return who + " " + verb
 		}
 		return "Reply"
@@ -752,15 +762,44 @@ func (c *Card) rows() (rows [][2]string) {
 	return rows
 }
 
-func (a CardAttendee) describe() string {
-	s := a.Name
+// person is a name with its address, or whichever of the two there is.
+func person(name, addr string) string {
 	switch {
-	case s == "":
-		s = a.Address
-	case a.Address != "":
-		s += " (" + a.Address + ")"
+	case name == "":
+		return addr
+	case addr == "":
+		return name
 	}
-	s += ": " + a.Role + ", " + a.Response
+	return name + " (" + addr + ")"
+}
+
+// appendBdi writes text of the sender's choosing so that its writing direction
+// cannot reorder what stands beside it.
+func appendBdi(b []byte, s string) []byte {
+	return append(appendText(append(b, "<bdi>"...), s), "</bdi>"...)
+}
+
+// appendPerson is person in HTML, the name and the address each isolated.
+func appendPerson(b []byte, name, addr string) []byte {
+	if name != "" {
+		b = appendBdi(b, name)
+	}
+	switch {
+	case addr == "":
+		return b
+	case name == "":
+		return appendBdi(b, addr)
+	}
+	return append(appendBdi(append(b, " ("...), addr), ')')
+}
+
+func (a CardAttendee) describe() string {
+	return person(a.Name, a.Address) + a.standing()
+}
+
+// standing is what follows an attendee's name.
+func (a CardAttendee) standing() string {
+	s := ": " + a.Role + ", " + a.Response
 	if a.Kind != "" {
 		s += ", " + a.Kind
 	}
@@ -803,7 +842,8 @@ func (c Card) Text() string {
 }
 
 // HTML returns the card as an HTML fragment that holds only escaped text in
-// fixed markup, for [WithCard]. With linkURLs the card's URLs are links;
+// fixed markup, for [WithCard]. The title and each name and address are
+// isolated from the text around them (the bdi element). With linkURLs the card's URLs are links;
 // otherwise they are shown as text.
 func (c Card) HTML(linkURLs bool) string {
 	b := []byte(`<div class="omx-card" style="border:1px solid #ccc;border-radius:4px;padding:8px 12px;margin:0 0 12px">`)
@@ -815,20 +855,35 @@ func (c Card) HTML(linkURLs bool) string {
 		end(tag)
 	}
 	open("p")
-	element("strong", c.Action)
+	if rest, ok := strings.CutPrefix(c.Action, c.actor+" "); ok && c.actor != "" {
+		open("strong")
+		b = appendText(append(appendBdi(b, c.actor), ' '), rest)
+		end("strong")
+	} else {
+		element("strong", c.Action)
+	}
 	if c.Status != "" {
 		b = append(b, ' ')
 		element("span", c.Status)
 	}
 	end("p")
 	open("p")
-	element("strong", c.Summary)
+	open("strong")
+	b = appendBdi(b, c.Summary)
+	end("strong")
 	end("p")
 	for _, r := range c.rows() {
 		open("div")
 		element("span", r[0]+":")
 		b = append(b, ' ')
-		b = appendText(b, r[1])
+		switch {
+		case r[0] != "Organizer":
+			b = appendText(b, r[1])
+		case r[1] == person(c.organizerName, c.organizerAddress):
+			b = appendPerson(b, c.organizerName, c.organizerAddress)
+		default: // set by the caller
+			b = appendBdi(b, r[1])
+		}
 		end("div")
 	}
 	list := func(label string, items []string) {
@@ -842,14 +897,19 @@ func (c Card) HTML(linkURLs bool) string {
 		}
 		end("ul")
 	}
-	var people []string
-	for _, a := range c.Attendees {
-		people = append(people, a.describe())
+	if len(c.Attendees) > 0 {
+		element("p", "Attendees:")
+		open("ul")
+		for _, a := range c.Attendees {
+			open("li")
+			b = appendText(appendPerson(b, a.Name, a.Address), a.standing())
+			end("li")
+		}
+		if n := c.AttendeeCount - len(c.Attendees); n > 0 {
+			element("li", "and "+strconv.Itoa(n)+" more")
+		}
+		end("ul")
 	}
-	if n := c.AttendeeCount - len(c.Attendees); n > 0 && len(people) > 0 {
-		people = append(people, "and "+strconv.Itoa(n)+" more")
-	}
-	list("Attendees", people)
 	for _, l := range c.Links {
 		open("div")
 		element("span", l.Label+":")

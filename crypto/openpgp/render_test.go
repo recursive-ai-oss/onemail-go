@@ -46,3 +46,18 @@ func ExampleRender() {
 	fmt.Println(strings.Contains(v.HTML, "Not signed."), strings.Contains(v.HTML, "openpgp-status"), err)
 	// Output: true false <nil>
 }
+
+// The body's range moves with the status block put above the view.
+func TestRenderBodyRange(t *testing.T) {
+	p := cast(t)
+	signed := text(t, sign(t, p.alice, parse(t, plain("alice@example.org", "MARKER"))))
+	v, err := openpgp.Render(p.open(t, parse(t, signed)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := v.HTML[v.BodyStart:v.BodyEnd]
+	if !strings.HasPrefix(body, "<style>.omx-box") || !strings.HasSuffix(body, "</div></div>") || !strings.Contains(body, "MARKER") ||
+		strings.Contains(v.HTML[:v.BodyStart]+v.HTML[v.BodyEnd:], "MARKER") {
+		t.Errorf("HTML[%d:%d] is not the body: %q", v.BodyStart, v.BodyEnd, body)
+	}
+}

@@ -92,3 +92,18 @@ func ExampleRender() {
 	fmt.Println(strings.Contains(v.HTML, "Not signed."), strings.Contains(v.HTML, "smime-status"), err)
 	// Output: true false <nil>
 }
+
+// The body's range moves with the status block put above the view.
+func TestRenderBodyRange(t *testing.T) {
+	p := pki()
+	r := open(t, sign(t, "From: alice@example.org\r\nSubject: S\r\nContent-Type: text/html\r\n\r\n<p>MARKER</p>", p.alice))
+	v, err := smime.Render(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := v.HTML[v.BodyStart:v.BodyEnd]
+	if !strings.HasPrefix(body, "<style>.omx-box") || !strings.HasSuffix(body, "</div></div>") || !strings.Contains(body, "MARKER") ||
+		strings.Contains(v.HTML[:v.BodyStart]+v.HTML[v.BodyEnd:], "MARKER") {
+		t.Errorf("HTML[%d:%d] is not the body: %q", v.BodyStart, v.BodyEnd, body)
+	}
+}

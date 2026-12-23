@@ -26,6 +26,9 @@ import "bytes"
 //   - No heading is a child of a heading. No li is inside an li without a list
 //     or table between, and no dd or dt inside a dd or dt likewise. No a is
 //     inside an a. There is no rt or rp, which imply end tags.
+//   - Every li, dd and dt has a wall around it inside the box, an element of
+//     wallElements, so no search for an open item goes on into the page that
+//     holds the output and closes one there.
 //   - table holds only caption, colgroup, thead, tbody and tfoot; those three
 //     row groups hold only tr, tr only td and th, and colgroup only col. Their
 //     own text is spaces, tabs and line feeds, so nothing is fostered out and

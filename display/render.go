@@ -40,9 +40,10 @@ const viewStyle = `.omx-view{font-family:sans-serif}.omx-header{margin:0 0 12px;
 // list of attachments. Everything that comes from the item is escaped or, for
 // the body, sanitised. In the header block and the list, direction controls
 // and characters that show nothing are taken out, a character keeps at most
-// four combining marks, each name is isolated from the text around it (the
-// bdi element), and a long address or file name is cut in the middle so that
-// its end still shows.
+// four combining marks, the subject, each name, address, file name and content
+// type is isolated from the text around it (the bdi element), and a long file
+// name is cut in the middle so that its end still shows, as are the local part
+// and the domain of a long address, each by itself.
 //
 // A "cid:" or Content-Location reference in the body (RFC 2392, RFC 2557) is
 // answered by the attachment it names, as a data URL for PNG, GIF, JPEG, WebP
@@ -160,7 +161,7 @@ func appendHeader(b []byte, it item.Item) []byte {
 	b = append(b, `<div class="omx-header">`...)
 	if subject, ok := it.Subject(); ok {
 		b = append(b, `<div class="omx-subject">`...)
-		b = appendLine(b, clip(subject, 1000))
+		b = appendIsolated(b, clip(visibleLine(subject), 1000))
 		b = append(b, "</div>"...)
 	}
 	open := func(label string) {
@@ -182,7 +183,7 @@ func appendHeader(b []byte, it item.Item) []byte {
 			if i > 0 {
 				b = append(b, ", "...)
 			}
-			name, addr := clip(a.Name, 200), clipMiddle(showURL(a.Addr), 320)
+			name, addr := clip(visibleLine(a.Name), 200), clipAddress(shownAddress(a.Addr), 320)
 			if name != "" {
 				b = appendIsolated(b, name)
 			}
@@ -207,10 +208,16 @@ func appendHeader(b []byte, it item.Item) []byte {
 	return append(b, "</div>"...)
 }
 
-// appendIsolated writes a name of the sender's choosing so that its writing
-// direction cannot reorder what stands beside it.
+// appendIsolated writes text of the sender's choosing so that its writing
+// direction cannot reorder what stands beside it. Text is made safe before it
+// is cut, so that what is taken out cannot push the rest past the cut.
 func appendIsolated(b []byte, s string) []byte {
 	return append(appendLine(append(b, "<bdi>"...), s), "</bdi>"...)
+}
+
+// shownAddress is an address made safe for one line, without runs of space.
+func shownAddress(addr string) string {
+	return strings.Join(strings.Fields(visibleLine(showURL(addr))), " ")
 }
 
 // clipMiddle cuts s to about n characters by leaving out its middle, so that
@@ -219,13 +226,25 @@ func clipMiddle(s string, n int) string {
 	if len(s) <= n || utf8.RuneCountInString(s) <= n {
 		return s
 	}
-	const tail = 40
+	tail := min(40, n/2)
 	end := len(s)
 	for range tail {
 		_, size := utf8.DecodeLastRuneInString(s[:end])
 		end -= size
 	}
 	return clip(s, n-tail) + s[end:]
+}
+
+// clipAddress is clipMiddle for an address, which cuts the local part and the
+// domain each on its own: both ends of the domain show, however long it is and
+// whatever is written after it.
+func clipAddress(s string, n int) string {
+	at := strings.LastIndexByte(s, '@')
+	if at < 0 || utf8.RuneCountInString(s) <= n {
+		return clipMiddle(s, n)
+	}
+	domain := min(utf8.RuneCountInString(s[at:]), n*2/3)
+	return clipMiddle(s[:at], n-domain) + clipMiddle(s[at:], domain)
 }
 
 // clip cuts s to at most n characters, marking the cut.
@@ -267,7 +286,7 @@ func appendAttachments(b []byte, list []item.Attachment, used []bool, most int) 
 		b = append(b, "<li>"...)
 		b = appendIsolated(b, clipMiddle(name, 300))
 		b = append(b, ` <span class="omx-meta">`...)
-		b = appendLine(b, clip(a.ContentType, 100))
+		b = appendIsolated(b, clip(visibleLine(a.ContentType), 100))
 		if a.Content != nil {
 			// An attachment whose size cannot be read is still listed.
 			if size, err := a.Content.Size(); err == nil {

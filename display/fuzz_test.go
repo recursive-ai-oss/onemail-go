@@ -263,6 +263,14 @@ func FuzzSanitize(f *testing.F) {
 		f.Add(html, false)
 		f.Add(html, true)
 	}
+	// Font faces however they are spelled, cut off or wrapped: none is kept.
+	const face = `{font-family:Arial;src:url(https://example.org/f),local(Courier)}`
+	for _, name := range []string{"@font-face", `@\66ont-face`, `@font\-face`, "@FONT-FACE", "@/**/font-face", "@font-face x",
+		"@media screen{@font-face", "p{color:red}}@font-face", `a[title=""]{}@font-face`, "<!--@font-face", "p{a:url(}@font-face"} {
+		for _, end := range []string{face, face[:len(face)-1], face + "}p{color:blue}", `{font-family:"a}p{x:y}";src:url(x)}`} {
+			f.Add("<style>"+name+end+`</style><p style="font:12px Arial">t</p>`, false)
+		}
+	}
 	f.Fuzz(func(t *testing.T, html string, allow bool) {
 		opts := []Option{WithLimits(Limits{MaxInput: 20_000, MaxOutput: 1 << 20}),
 			WithResolver(func(r Reference) (string, bool) { return "data:image/png;base64,AAAA", r.ContentID })}

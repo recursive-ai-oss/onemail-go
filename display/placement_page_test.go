@@ -11,6 +11,14 @@ import (
 	"recursiveai.org/go/onehtml"
 )
 
+var placementHosts = [][2]string{{"<div>", "</div>"}, {"<span>", "</span>"}, {"<p>", "</p>"}, {"<a href=h>", "</a>"},
+	{"<ul><li>", "</li></ul>"}, {"<dl><dd>", "</dd></dl>"}, {"<dl><dt>", "</dt></dl>"}, {"<ruby>", "</ruby>"},
+	{"<ruby><rt>", "</rt></ruby>"}, {"<div><ruby><span>", "</span></ruby></div>"}, {"<ul><li><ruby>", "</ruby></li></ul>"},
+	{"<dl><dd><ruby>", "</ruby></dd></dl>"}, {"<dl><dt><ruby>", "</ruby></dt></dl>"}, {"<ul><li><ruby><rtc>", "</rtc></ruby></li></ul>"},
+	{"<button>", "</button>"}, {"<table><tr><td>", "</td></tr></table>"}, {"<table><caption>", "</caption></table>"},
+	{"<h1>", "</h1>"}, {"<label>", "</label>"}, {"<details><summary>", "</summary></details>"}, {"<blockquote>", "</blockquote>"},
+	{"<select>", "</select>"}, {"<select><option>", "</option></select>"}, {"<nobr>", "</nobr>"}, {"<form>", "</form>"}}
+
 // TestPlacementGenerated puts the output for generated bodies into host
 // elements and looks for anything outside the message's box.
 //
@@ -30,13 +38,7 @@ func TestPlacementGenerated(t *testing.T) {
 	}
 	// The output is for flow content: directly inside table or tr a browser
 	// moves it out of the element, which no markup of ours can prevent.
-	hosts := [][2]string{{"<div>", "</div>"}, {"<span>", "</span>"}, {"<p>", "</p>"}, {"<a href=h>", "</a>"},
-		{"<ul><li>", "</li></ul>"}, {"<dl><dd>", "</dd></dl>"}, {"<dl><dt>", "</dt></dl>"}, {"<ruby>", "</ruby>"},
-		{"<ruby><rt>", "</rt></ruby>"}, {"<div><ruby><span>", "</span></ruby></div>"}, {"<ul><li><ruby>", "</ruby></li></ul>"},
-		{"<dl><dd><ruby>", "</ruby></dd></dl>"}, {"<dl><dt><ruby>", "</ruby></dt></dl>"}, {"<ul><li><ruby><rtc>", "</rtc></ruby></li></ul>"},
-		{"<button>", "</button>"}, {"<table><tr><td>", "</td></tr></table>"}, {"<table><caption>", "</caption></table>"},
-		{"<h1>", "</h1>"}, {"<label>", "</label>"}, {"<details><summary>", "</summary></details>"}, {"<blockquote>", "</blockquote>"},
-		{"<select>", "</select>"}, {"<select><option>", "</option></select>"}, {"<nobr>", "</nobr>"}, {"<form>", "</form>"}}
+	hosts := placementHosts
 	tags := strings.Fields(`a b i nobr p div span ul ol li dl dd dt ruby rb rt rp rtc table caption colgroup col tbody
 		tr td th h1 h2 pre blockquote section button select option form label details summary center font em plaintext
 		marquee object template math svg textarea image br hr`)
@@ -108,3 +110,90 @@ for(const [open,close] of hosts){
 document.getElementById('o').textContent=JSON.stringify(found);
 document.querySelector('script').remove();
 `
+
+// aroundAndIn writes what a document holds outside the message's box, and what
+// it holds inside.
+func aroundAndIn(t testing.TB, src string) (around, in string) {
+	t.Helper()
+	doc, err := onehtml.ParseBytes([]byte("<!DOCTYPE html><body>"+src), onehtml.WithEncoding("utf-8"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var outside, inside strings.Builder
+	var write func(b *strings.Builder, n onehtml.Node)
+	write = func(b *strings.Builder, n onehtml.Node) {
+		text := ""
+		flush := func() {
+			if text != "" {
+				b.WriteString(strconv.Quote(text))
+				text = ""
+			}
+		}
+		for c := n.FirstChild(); c.Valid(); c = c.NextSibling() {
+			if c.Kind() == onehtml.TextNode {
+				text += c.Data()
+				continue
+			}
+			if c.Kind() != onehtml.ElementNode {
+				continue
+			}
+			flush()
+			b.WriteString("(" + c.Name())
+			for a := range c.Attrs() {
+				b.WriteString(" " + a.Name() + "=" + strconv.Quote(a.Value()))
+			}
+			if class, _ := c.Get("class"); class == boxClass && b == &outside {
+				write(&inside, c)
+			} else {
+				write(b, c)
+			}
+			b.WriteString(")")
+		}
+		flush()
+	}
+	for n := range doc.Root().Descendants() {
+		if n.Is("body") {
+			write(&outside, n)
+		}
+	}
+	return outside.String(), inside.String()
+}
+
+// FuzzPlacement puts the output for a body into host elements: the body changes
+// nothing around its box, and reads inside it as it does on its own.
+func FuzzPlacement(f *testing.F) {
+	for _, body := range []string{`<li>A</li>B`, `<dd>A<dt>B`, `<ruby>A<rp>(<rt>B</ruby>C`, `<p>A<rt>B</p>C`,
+		`<a href=#x><li>A</a>B`, `<table><caption><li>A<tr><td><dd>B`, `<b><b><b><div>A</b>B`, `<h1>A<h2>B`,
+		`<pre>\n\nA</pre>`, `<ul><li><p><address><div></address>A`, `<button><div><li></li></div></button></li>A`} {
+		for host := range placementHosts {
+			f.Add(body, byte(host))
+		}
+	}
+	f.Fuzz(func(t *testing.T, body string, host byte) {
+		h := placementHosts[int(host)%len(placementHosts)]
+		// Directly inside select a browser drops the markup itself, and a link
+		// holds no links: the output is for flow content.
+		if strings.HasPrefix(h[0], "<select>") || strings.HasPrefix(h[0], "<a ") {
+			return
+		}
+		out := Sanitize(body, WithLimits(Limits{MaxInput: 4_000, MaxOutput: 1 << 16})).HTML
+		const empty = `<style></style><div class="omx-box"><div class="omx"></div></div>`
+		wantAround, _ := aroundAndIn(t, h[0]+empty+h[1])
+		_, wantIn := aroundAndIn(t, out)
+		around, in := aroundAndIn(t, h[0]+out+h[1])
+		// The style sheet is the message's own and is not compared.
+		around, wantAround = withoutSheet(around), withoutSheet(wantAround)
+		if around != wantAround || in != wantIn {
+			t.Fatalf("%q in %s:\naround %s\nwant   %s\ninside %s\nwant   %s", body, h[0], around, wantAround, in, wantIn)
+		}
+	})
+}
+
+func withoutSheet(s string) string {
+	a := strings.Index(s, "(style")
+	b := strings.Index(s, "(div class=\"omx-box\"")
+	if a < 0 || b < a {
+		return s
+	}
+	return s[:a] + s[b:]
+}

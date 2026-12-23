@@ -67,8 +67,10 @@ allow it.
   real header or on a second page. Readers can trust only what stands first.
 - Subjects, names, addresses and file names are the sender's words. The header
   block and attachment list take out direction controls and characters that
-  show nothing, keep at most four combining marks on a character, isolate each
-  name from the text around it and keep the end of a long address or file name.
+  show nothing, keep at most four combining marks on a character, isolate the
+  subject and each name from the text around it, and keep the domain of a long
+  address and the end of a long file name. The calendar card does the same for
+  its title, names and addresses.
   Letters that merely look alike remain.
 - Show the result in an iframe with the `sandbox` attribute (without
   `allow-scripts` or `allow-same-origin`) or a view with scripting off, one
@@ -76,6 +78,9 @@ allow it.
   share a page are not isolated: the style rules of one apply to all of them.
 - Put the HTML in flow content such as a `div`, not directly inside `table` or
   `tr`, where browsers move parts of it out of its box.
+- `render` does not repeat table header and footer rows on later pages, so a
+  long table's column headings appear once. Tall repeated rows could push the
+  header block and attachment list out of the document.
 - `render` keeps the body in its box on every page of a PDF or PNG. If you
   print the HTML yourself, the page breaks and the clipping are your
   browser's or engine's.

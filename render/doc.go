@@ -18,6 +18,11 @@
 // one puts the attachment list on a later page, which the page limits may
 // leave out. The real header block is always first.
 //
+// Table header and footer rows are drawn once, at the start and end of their
+// table: column headings are not repeated on the pages a long table runs over.
+// Repeated rows of the sender's choosing could be tall enough to push the
+// header block off the first page and the attachment list out of the document.
+//
 // A page holds one message. To combine messages, render each on its own and
 // join the results.
 //

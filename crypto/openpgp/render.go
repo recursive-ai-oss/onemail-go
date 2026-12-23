@@ -27,6 +27,9 @@ func Render(r *Result, opts ...display.Option) (display.View, error) {
 	if err != nil {
 		return display.View{}, err
 	}
-	v.HTML = StatusHTML(r) + v.HTML
+	block := StatusHTML(r)
+	v.HTML = block + v.HTML
+	v.BodyStart += len(block)
+	v.BodyEnd += len(block)
 	return v, nil
 }
