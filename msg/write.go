@@ -199,7 +199,7 @@ func plan(ctx context.Context, w io.Writer, m *mapi.Message, c writeConfig) (*pl
 		version = 4
 	}
 	p.out = cfb.NewWriter(w, cfb.WithVersion(version), cfb.WithLenientNames(),
-		cfb.WithDirectoryLimit(maxEntries+1), cfb.WithMaxBufferedBytes(-1))
+		cfb.WithWriterMaxDirectoryEntries(maxEntries+1), cfb.WithMaxBufferedSize(-1))
 	root := target{storage: p.out.Root()}
 	class := messageClassID
 	if c.template {

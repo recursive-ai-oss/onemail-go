@@ -217,7 +217,10 @@ func openZip(r io.ReaderAt, size int64, cfg *config) (*zip.Reader, error) {
 	opts := []zip.ReaderOption{
 		zip.WithLazyDirectory(),
 		zip.WithLimits(zip.Limits{
-			MaxEntries: zip.Unlimited, MaxEntrySize: zip.Unlimited, MaxTotalSize: zip.Unlimited,
+			// Outlook compresses with Deflate, so a large Zstandard window is only a
+			// way to use memory.
+			MaxWindowSize: 8 << 20,
+			MaxEntries:    zip.Unlimited, MaxEntrySize: zip.Unlimited, MaxTotalSize: zip.Unlimited,
 			MaxExpansionRatio: cfg.limits.MaxExpansionRatio,
 			MaxNameLength:     math.MaxUint16, MaxNameDepth: zip.Unlimited,
 		}),
