@@ -442,3 +442,44 @@ func FuzzEdit(f *testing.F) {
 		}
 	})
 }
+
+// A nested multipart cannot have the boundary of one that holds it: its
+// delimiter lines would end the outer part (RFC 2046 section 5.1.1).
+func TestWriterNestedBoundary(t *testing.T) {
+	multipart := func(boundary string) *Header {
+		h := &Header{}
+		if err := h.Set("Content-Type", "multipart/mixed; boundary="+boundary); err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	var out strings.Builder
+	w := NewWriter(&out)
+	if err := errors.Join(w.BeginEntity(multipart("b")), w.BeginEntity(multipart("c"))); err != nil {
+		t.Fatal(err)
+	}
+	for _, taken := range []string{"b", "c", "b--", "c--"} {
+		before := out.String()
+		if err := w.BeginEntity(multipart(taken)); !errors.Is(err, ErrBoundaryInContent) || out.String() != before {
+			t.Errorf("%q: %v, wrote %q", taken, err, out.String()[len(before):])
+		}
+	}
+	// The writer goes on, and a longer boundary is another one.
+	if err := errors.Join(w.BeginEntity(multipart("bx")), w.BeginEntity(nil), w.Close()); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Parse([]byte(out.String()))
+	if err != nil || len(m.Root.Parts()) != 1 || len(m.Root.Parts()[0].Parts()) != 1 {
+		t.Fatalf("%v: %q", err, out.String())
+	}
+
+	// What a next function supplies is checked too.
+	w = NewWriter(io.Discard, WithBoundaries(func() string { return "b" }))
+	h := &Header{}
+	if err := errors.Join(h.Set("Content-Type", "multipart/mixed"), w.BeginEntity(h)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.BeginEntity(h); !errors.Is(err, ErrBoundaryInContent) {
+		t.Error(err)
+	}
+}

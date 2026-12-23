@@ -214,7 +214,9 @@ func (w *Writer) top() *openEntity {
 // BeginEntity starts a message, or a part of the multipart or message entity
 // that is open: it writes the boundary line if one is due, then h and the empty
 // line. A multipart Content-Type without a boundary is given one. h is not
-// changed and may be nil.
+// changed and may be nil. A multipart with the boundary of one that is open,
+// or whose delimiter lines would be that one's closing line or the reverse,
+// gives [ErrBoundaryInContent] with nothing written, and the Writer can go on.
 func (w *Writer) BeginEntity(h *Header) error {
 	if w.err != nil {
 		return w.err
@@ -240,6 +242,13 @@ func (w *Writer) BeginEntity(h *Header) error {
 		}
 		if !validBoundary(open.boundary) {
 			return fmt.Errorf("%w: boundary %q", ErrInvalidHeader, open.boundary)
+		}
+		for _, outer := range w.stack {
+			// The closing line of "b" is the delimiter line of "b--".
+			if b := outer.boundary; outer.kind == KindMultipart &&
+				(b == open.boundary || b+"--" == open.boundary || b == open.boundary+"--") {
+				return fmt.Errorf("%w %q: its lines would be those of a multipart that is open", ErrBoundaryInContent, open.boundary)
+			}
 		}
 		open.guard = finder{mark: []byte("--" + open.boundary), content: true}
 	case mediaType == "message/rfc822" || mediaType == "message/global":
