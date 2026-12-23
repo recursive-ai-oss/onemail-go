@@ -12,8 +12,10 @@ import (
 // byte or with some replaced, and building a new message entity by entity. A
 // Writer is not safe for concurrent use.
 //
-// The first error of the destination, and a delimiter found in content, are
-// kept and returned from then on.
+// The first error of the destination is kept and returned from then on. So is
+// [ErrBoundaryInContent], for content with a line starting "--" and the
+// boundary of a multipart that holds it: what has been written cannot be given
+// another boundary.
 type Writer struct {
 	dst      io.Writer
 	boundary func() string
@@ -239,7 +241,7 @@ func (w *Writer) BeginEntity(h *Header) error {
 		if !validBoundary(open.boundary) {
 			return fmt.Errorf("%w: boundary %q", ErrInvalidHeader, open.boundary)
 		}
-		open.guard.mark = []byte("--" + open.boundary)
+		open.guard = finder{mark: []byte("--" + open.boundary), content: true}
 	case mediaType == "message/rfc822" || mediaType == "message/global":
 		open.kind = KindMessage
 	}

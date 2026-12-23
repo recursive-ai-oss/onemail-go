@@ -17,8 +17,16 @@ import (
 )
 
 // ErrBoundaryInContent is returned when writing a multipart would put a line
-// that reads as its delimiter inside a part, the preamble or the epilogue
-// (RFC 2046 section 5.1.1), and the boundary was not chosen by this package.
+// that could be taken for its delimiter inside a part, the preamble or the
+// epilogue, and its boundary has to stay: the caller fixed it with
+// [Entity.SetBoundary], or it is being written by a [Writer], which cannot go
+// back. RFC 2046 section 5.1.1 has a reader compare the boundary with the start
+// of a line, so any line of new content starting "--" and the boundary counts,
+// whatever follows.
+//
+// A multipart with a boundary this package or a caller's function chose is
+// given another one instead. So is a multipart that was read: its Content-Type
+// parameter and delimiter lines change, and no other byte.
 var ErrBoundaryInContent = errors.New("eml: content holds the multipart's boundary")
 
 var (
@@ -441,9 +449,13 @@ func allPrintable(x uint64) bool {
 }
 
 // finder looks for a line that reads as a delimiter of a boundary, across
-// writes: "--", the boundary, "--" or not, blanks and the end of the line.
+// writes. In content it is a line starting with the mark, "--" and the
+// boundary. In the lines of the structure it is a whole delimiter line: the
+// mark, "--" or not, blanks and the end of the line, so that the delimiters of
+// a multipart inside, with boundary "b10" inside "b1", do not count.
 type finder struct {
-	mark []byte
+	mark    []byte
+	content bool
 	// n is how much of the mark the current line has matched, or -1; tail is
 	// where it stands after the whole mark.
 	n, tail int
@@ -473,6 +485,7 @@ func (f *finder) Write(p []byte) (int, error) {
 		case f.n < len(f.mark):
 			if c == f.mark[f.n] {
 				f.n, f.tail = f.n+1, tailStart
+				f.found = f.found || f.content && f.n == len(f.mark)
 			} else {
 				f.n = -1
 			}
@@ -535,7 +548,9 @@ func (e *Entity) newContent() (entities []*Entity, texts []item.Content) {
 // boundaryIn reports whether new content of e holds a delimiter of e.
 func (e *Entity) boundaryIn() (bool, error) {
 	entities, texts := e.newContent()
-	mark := []byte("--" + e.boundary)
+	// A reader also takes a delimiter without the trailing blanks that a
+	// boundary read from input can have.
+	mark := []byte("--" + strings.TrimRight(e.boundary, " \t"))
 	encodedSafe := strings.Contains(e.boundary, "=_")
 	search := func(c item.Content, f *finder) error {
 		if ec, ok := c.(*encodedContent); ok && encodedSafe &&
@@ -551,7 +566,7 @@ func (e *Entity) boundaryIn() (bool, error) {
 		return err
 	}
 	for _, t := range texts {
-		f := &finder{mark: mark}
+		f := &finder{mark: mark, content: true}
 		err := search(t, f)
 		if f.end(); err != nil || f.found {
 			return f.found, err
@@ -559,7 +574,8 @@ func (e *Entity) boundaryIn() (bool, error) {
 	}
 	for _, x := range entities {
 		f := &finder{mark: mark}
-		err := x.walk(x.lineEnding(), false, func(data []byte, c item.Content) error {
+		err := x.walk(x.lineEnding(), false, func(data []byte, c item.Content, body bool) error {
+			f.content = body
 			if c != nil {
 				return search(c, f)
 			}
@@ -579,8 +595,12 @@ func (e *Entity) checkBoundary() error {
 		if err != nil || !found {
 			return err
 		}
-		if e.chooser == nil || try == 8 {
+		if e.src == nil && e.chooser == nil || try == 8 {
 			return fmt.Errorf("%w %q", ErrBoundaryInContent, e.boundary)
+		}
+		if e.src != nil {
+			e.rename(randomBoundary())
+			continue
 		}
 		next := e.chooser()
 		if !validBoundary(next) {
@@ -589,6 +609,92 @@ func (e *Entity) checkBoundary() error {
 		t := e.mediaType()
 		e.setBoundary(t, next)
 	}
+}
+
+// rename gives a multipart that was read another boundary. Only the value of
+// the parameter changes in its Content-Type, unless that value is written in a
+// way (split or escaped) that cannot be replaced where it stands; then the
+// field is written anew.
+func (e *Entity) rename(boundary string) {
+	old := e.boundary
+	if e.readBoundary == "" {
+		e.readBoundary = old
+	}
+	at := slices.IndexFunc(e.Header.fields, func(f Field) bool { return isName(f.name(), "content-type") })
+	if at >= 0 {
+		f := e.Header.fields[at]
+		_, before, _ := ParseParameters(f.Raw())
+		tries := 0
+		for from := f.colon + 1; tries < 8; {
+			i := bytes.Index(f.line[from:], []byte(old))
+			if i < 0 {
+				break
+			}
+			i += from
+			from = i + 1
+			// A value follows "=", with perhaps a quote and white space.
+			j := i - 1
+			for j > f.colon && i-j < 80 && strings.IndexByte("\" \t\r\n", f.line[j]) >= 0 {
+				j--
+			}
+			if f.line[j] != '=' {
+				continue
+			}
+			tries++
+			value := boundary
+			if f.line[i-1] != '"' {
+				value = `"` + boundary + `"`
+			}
+			changed := f
+			changed.line = slices.Concat(f.line[:i], []byte(value), f.line[i+len(old):])
+			parsed := parseValue(changed.Raw())
+			if got, ok := parsed.boundary(); !ok || string(got) != boundary {
+				continue
+			}
+			_, after, _ := ParseParameters(changed.Raw())
+			if !slices.EqualFunc(before, after, func(a, b Param) bool {
+				return a.Name == b.Name && (a.Name == "boundary" || a == b)
+			}) {
+				continue
+			}
+			fields := e.Header.edit()
+			fields[at] = changed
+			e.Header.fields, e.boundary = fields, boundary
+			return
+		}
+	}
+	e.setBoundary(e.mediaType(), boundary)
+}
+
+// renamedDelimiter returns the delimiter lines read at s, under the boundary
+// the multipart has now. Line endings and the blanks after a boundary stay.
+func (e *Entity) renamedDelimiter(s span) ([]byte, error) {
+	var lines []byte
+	if e.src.data != nil {
+		lines = e.src.data[s.off : s.off+s.n]
+	} else {
+		lines = make([]byte, s.n)
+		if n, err := e.src.ra.ReadAt(lines, s.off); n < len(lines) {
+			if err == nil || err == io.EOF {
+				err = io.ErrUnexpectedEOF
+			}
+			return nil, err
+		}
+	}
+	// A reader also takes a delimiter without the boundary's trailing blanks.
+	marks := [][]byte{[]byte("--" + e.readBoundary), []byte("--" + strings.TrimRight(e.readBoundary, " \t"))}
+	var out []byte
+	for line := range bytes.Lines(lines) {
+		for _, mark := range marks {
+			if rest, ok := bytes.CutPrefix(line, mark); ok {
+				out = append(append(out, "--"...), e.boundary...)
+				line = rest
+				break
+			}
+		}
+		out = append(out, line...)
+	}
+	return out, nil
 }
 
 // lineEnding is the line ending of what is generated around the entity.

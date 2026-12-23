@@ -103,6 +103,139 @@ func TestBoundaryNeverInContent(t *testing.T) {
 	}
 }
 
+// strictParts counts the delimiter lines a reader finds that compares a
+// boundary only with the start of each line (RFC 2046 section 5.1.1).
+func strictParts(data []byte, boundary string) (n int) {
+	before := false
+	for line := range bytes.Lines(data) {
+		rest, ok := bytes.CutPrefix(line, []byte("--"+boundary))
+		if ok && bytes.HasPrefix(rest, []byte("--")) {
+			if before {
+				n--
+			}
+			break
+		}
+		// Two delimiter lines in a row hold no part between them.
+		if ok && !before {
+			n++
+		}
+		before = ok
+	}
+	return n
+}
+
+// New content with a line that only starts as a delimiter collides too.
+func TestBoundaryPrefix(t *testing.T) {
+	for _, content := range []string{"--bx", "text\r\n--b", "--b--x\r\n", "--b \t.\r\n"} {
+		// Fixed by the caller.
+		fixed, _ := NewMultipart("mixed", leaf(t, "text/plain", content))
+		if err := fixed.SetBoundary("b"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fixed.WriteTo(io.Discard); !errors.Is(err, ErrBoundaryInContent) {
+			t.Errorf("%q, fixed: %v", content, err)
+		}
+		// Chosen by a function: the next one is taken.
+		names := []string{"b", "c"}
+		draft := Draft{From: []Address{{Addr: "a@example.org"}}, To: []Address{{Addr: "b@example.org"}}, Text: content, HTML: "<p>", Boundary: func() string { n := names[0]; names = names[1:]; return n }}
+		m, err := draft.Message()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out := written(t, m); m.Root.Boundary() != "c" || strictParts([]byte(out), "c") != 2 {
+			t.Errorf("%q, chosen: %q", content, out)
+		}
+		// The streaming writer cannot go back.
+		w := NewWriter(io.Discard)
+		var h Header
+		h.Set("Content-Type", "multipart/mixed; boundary=b")
+		if err := errors.Join(w.BeginEntity(&h), w.BeginEntity(nil)); err != nil {
+			t.Fatal(err)
+		}
+		_, err = io.WriteString(w, content)
+		if err := errors.Join(err, w.Close()); !errors.Is(err, ErrBoundaryInContent) {
+			t.Errorf("%q, writer: %v", content, err)
+		}
+	}
+}
+
+// The delimiters of a multipart inside are not content, though its boundary
+// starts with the outer one.
+func TestNestedBoundaryPrefix(t *testing.T) {
+	inner, _ := NewMultipart("alternative", leaf(t, "text/plain", "x"))
+	outer, _ := NewMultipart("mixed", inner)
+	if err := errors.Join(inner.SetBoundary("b10"), outer.SetBoundary("b1")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := outer.WriteTo(io.Discard); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A multipart that was read is renamed when new content holds its boundary,
+// and nothing else in the message changes.
+func TestReadBoundaryReplaced(t *testing.T) {
+	const signed = "Content-Type: multipart/signed; boundary=s\r\n\r\n--s\r\n\r\nsigned\r\n--s\r\n\r\nsignature\r\n--s--\r\n"
+	for _, content := range []string{"--bx", "one\r\n--b\r\ntwo", "--b--"} {
+		for _, test := range []struct{ field, delimiter string }{
+			{"Content-Type: multipart/mixed; x=b;\r\n boundary=b; y=1", "b"},
+			{`Content-Type: Multipart/Mixed (c); boundary = "b"`, "b"},
+			{`Content-Type: multipart/mixed; boundary="b "`, "b "},
+			{"Content-Type: multipart/mixed; boundary*=us-ascii''b", "b"},
+		} {
+			data := test.field + "\r\nSubject: s\r\n\r\npre\r\n--" + test.delimiter + " \t\r\n\r\nold\r\n--" +
+				test.delimiter + "\r\n" + signed + "\r\n--" + test.delimiter + "--  \r\nepilogue\r\n"
+			for _, fromReader := range []bool{false, true} {
+				m, err := Parse([]byte(data))
+				if fromReader {
+					m, err = ParseReaderAt(strings.NewReader(data), int64(len(data)))
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := written(t, m); got != data {
+					t.Fatalf("untouched: %q", got)
+				}
+				old := m.Root.Boundary()
+				if err := m.Root.Parts()[0].SetContent(item.Bytes([]byte(content)), Encoding7Bit); err != nil {
+					t.Fatal(err)
+				}
+				out := written(t, m)
+				boundary := m.Root.Boundary()
+				if boundary == old || !strings.HasPrefix(boundary, "=_") {
+					t.Fatalf("%q: boundary %q", content, boundary)
+				}
+				want := data
+				want = strings.ReplaceAll(want, "\n--"+test.delimiter+" ", "\n--"+boundary+" ")
+				want = strings.ReplaceAll(want, "\n--"+test.delimiter+"\r", "\n--"+boundary+"\r")
+				want = strings.ReplaceAll(want, "\n--"+test.delimiter+"--", "\n--"+boundary+"--")
+				want = strings.Replace(want, "\r\nold\r\n", "\r\n"+content+"\r\n", 1)
+				// The part that was given a transfer encoding says so.
+				field, rest, _ := strings.Cut(out, "\r\nSubject")
+				_, wantRest, _ := strings.Cut(want, "\r\nSubject")
+				rest = strings.Replace(rest, "Content-Transfer-Encoding: 7bit\r\n", "", 1)
+				if rest != wantRest {
+					t.Errorf("%q: wrote %q, want %q", content, rest, wantRest)
+				}
+				if !strings.Contains(test.field, "*") {
+					wantField := strings.Replace(test.field, `boundary=b;`, `boundary="`+boundary+`";`, 1)
+					wantField = strings.Replace(wantField, `boundary = "b"`, `boundary = "`+boundary+`"`, 1)
+					wantField = strings.Replace(wantField, `boundary="b "`, `boundary="`+boundary+`"`, 1)
+					if field != wantField {
+						t.Errorf("field %q, want %q", field, wantField)
+					}
+				}
+				if got := strictParts([]byte(out), boundary); got != 2 {
+					t.Errorf("%q: %d parts", content, got)
+				}
+				if again := written(t, m); again != out {
+					t.Errorf("written twice: %q", again)
+				}
+			}
+		}
+	}
+}
+
 // Content of every shape comes back unchanged from a built message, whatever
 // encoding was chosen for it.
 func TestNewPartKeepsContent(t *testing.T) {
@@ -266,6 +399,35 @@ func FuzzEdit(f *testing.F) {
 				t.Fatalf("insert and remove a part: %q, want %q", got, data)
 			}
 			break
+		}
+		// New content that starts as a delimiter does: what is written has the
+		// same parts, also for a reader that compares only the start of lines.
+		if m, err = Parse(data); err != nil {
+			t.Fatal(err)
+		}
+		root = m.Root
+		if root.kind == KindMultipart && root.Closed() && len(root.parts) > 0 && validBoundary(root.Boundary()) {
+			if err := root.AddPart(leaf(t, "text/plain", "--"+root.Boundary()+"x\r\n--"+root.Boundary())); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			if _, err := m.WriteTo(&out); err != nil {
+				if errors.Is(err, ErrBoundaryInContent) {
+					return
+				}
+				t.Fatal(err)
+			}
+			again, err := Parse(out.Bytes())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, want := len(again.Root.Parts()), len(root.parts); got != want {
+				t.Fatalf("%d parts, want %d: %q", got, want, out.String())
+			}
+			body := out.Bytes()[bytes.Index(out.Bytes(), []byte("--"+root.Boundary())):]
+			if got, want := strictParts(body, root.Boundary()), len(root.parts); got != want {
+				t.Fatalf("%d parts to a strict reader, want %d: %q", got, want, out.String())
+			}
 		}
 		// Removing every part of every multipart must still write.
 		for e := range root.All() {

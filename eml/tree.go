@@ -150,7 +150,7 @@ func (c treeContent) pieces() (pieces []item.Content, err error) {
 	if err := c.e.prepare(); err != nil {
 		return nil, err
 	}
-	err = c.e.walk(c.e.lineEnding(), false, func(data []byte, rest item.Content) error {
+	err = c.e.walk(c.e.lineEnding(), false, func(data []byte, rest item.Content, _ bool) error {
 		if rest == nil {
 			rest = item.Bytes(data)
 		}
@@ -348,9 +348,10 @@ func (e *Entity) transport(eol string) item.Content {
 }
 
 // walk yields the pieces of e in the order they are written: bytes in memory, or
-// content still to be read. eol ends the lines that are generated; final says
-// that nothing follows e. It does not recurse.
-func (e *Entity) walk(eol string, final bool, yield func([]byte, item.Content) error) error {
+// content still to be read. body tells what a part, a preamble or an epilogue
+// holds from the lines of the structure around it. eol ends the lines that are
+// generated; final says that nothing follows e. It does not recurse.
+func (e *Entity) walk(eol string, final bool, yield func(data []byte, rest item.Content, body bool) error) error {
 	type step struct {
 		e *Entity
 		// part is run in place of an entity.
@@ -359,18 +360,18 @@ func (e *Entity) walk(eol string, final bool, yield func([]byte, item.Content) e
 	var err error
 	// atStart is true until a byte has been written and after a line ending.
 	atStart := true
-	write := func(data []byte) {
+	write := func(data []byte, body bool) {
 		if err == nil && len(data) > 0 {
 			atStart = data[len(data)-1] == '\n'
-			err = yield(data, nil)
+			err = yield(data, nil, body)
 		}
 	}
-	text := func(s string) { write([]byte(s)) }
-	ranged := func(src *source, s span) {
+	text := func(s string) { write([]byte(s), false) }
+	ranged := func(src *source, s span, body bool) {
 		switch {
 		case err != nil || s.n == 0:
 		case src.data != nil:
-			write(src.data[s.off : s.off+s.n])
+			write(src.data[s.off:s.off+s.n], body)
 		default:
 			var last [1]byte
 			if _, rerr := src.ra.ReadAt(last[:], s.off+s.n-1); rerr != nil && rerr != io.EOF {
@@ -378,13 +379,13 @@ func (e *Entity) walk(eol string, final bool, yield func([]byte, item.Content) e
 				return
 			}
 			atStart = last[0] == '\n'
-			err = yield(nil, &spanContent{src, s})
+			err = yield(nil, &spanContent{src, s}, body)
 		}
 	}
 	content := func(c item.Content) {
 		if err == nil {
 			atStart = false
-			err = yield(nil, c)
+			err = yield(nil, c, true)
 		}
 	}
 	empty := func(set item.Content, read span) bool {
@@ -397,6 +398,20 @@ func (e *Entity) walk(eol string, final bool, yield func([]byte, item.Content) e
 		}
 		return n == 0
 	}
+	// delimiter writes a delimiter line that was read, under the boundary its
+	// multipart has now.
+	delimiter := func(x *Entity, s span) {
+		if x.readBoundary == "" {
+			ranged(x.src, s, false)
+			return
+		}
+		if err == nil {
+			var line []byte
+			if line, err = x.renamedDelimiter(s); err == nil {
+				write(line, false)
+			}
+		}
+	}
 	stack := []step{{e: e}}
 	for len(stack) > 0 && err == nil {
 		next := stack[len(stack)-1]
@@ -407,7 +422,7 @@ func (e *Entity) walk(eol string, final bool, yield func([]byte, item.Content) e
 		}
 		x := next.e
 		if x.envelope.n > 0 {
-			ranged(x.src, x.envelope)
+			ranged(x.src, x.envelope, false)
 		}
 		// ended says that the last header line has its line ending.
 		ended := true
@@ -419,7 +434,7 @@ func (e *Entity) walk(eol string, final bool, yield func([]byte, item.Content) e
 			if f.start < 0 && eol == "\n" {
 				line = bytes.ReplaceAll(line, []byte("\r\n"), []byte("\n"))
 			}
-			write(line)
+			write(line, false)
 			ended = bytes.HasSuffix(line, []byte("\n"))
 		}
 		switch {
@@ -427,7 +442,7 @@ func (e *Entity) walk(eol string, final bool, yield func([]byte, item.Content) e
 			if !ended {
 				text(eol)
 			}
-			ranged(x.src, x.separator)
+			ranged(x.src, x.separator, false)
 		case x.src == nil:
 			if !ended {
 				text(eol)
@@ -448,7 +463,7 @@ func (e *Entity) walk(eol string, final bool, yield func([]byte, item.Content) e
 			case x.content != nil:
 				content(x.transport(eol))
 			case x.body.n > 0:
-				ranged(x.src, x.body)
+				ranged(x.src, x.body, true)
 			}
 		case KindMessage:
 			if x.embedded != nil {
@@ -458,7 +473,7 @@ func (e *Entity) walk(eol string, final bool, yield func([]byte, item.Content) e
 			if x.newPreamble != nil {
 				content(x.newPreamble)
 			} else if x.preamble.n > 0 {
-				ranged(x.src, x.preamble)
+				ranged(x.src, x.preamble, true)
 			}
 			hasPreamble := !empty(x.newPreamble, x.preamble)
 			last := final && x == e
@@ -472,7 +487,7 @@ func (e *Entity) walk(eol string, final bool, yield func([]byte, item.Content) e
 						content(x.newEpilogue)
 					}
 				} else if x.epilogue.n > 0 {
-					ranged(x.src, x.epilogue)
+					ranged(x.src, x.epilogue, true)
 				}
 			}}, step{part: func() {
 				switch c := x.closing; {
@@ -490,7 +505,7 @@ func (e *Entity) walk(eol string, final bool, yield func([]byte, item.Content) e
 					if !c.lead && !atStart {
 						text(eol)
 					}
-					ranged(x.src, c.span)
+					delimiter(x, c.span)
 					atStart = c.tail
 				}
 			}})
@@ -507,7 +522,7 @@ func (e *Entity) walk(eol string, final bool, yield func([]byte, item.Content) e
 					if !d.lead && !atStart {
 						text(eol)
 					}
-					ranged(x.src, d.span)
+					delimiter(x, d.span)
 					atStart = d.tail
 				}})
 			}
@@ -549,7 +564,7 @@ func writeEntity(w io.Writer, e *Entity) (int64, error) {
 		held = held[:0]
 		return err
 	}
-	err := e.walk(e.lineEnding(), true, func(data []byte, rest item.Content) error {
+	err := e.walk(e.lineEnding(), true, func(data []byte, rest item.Content, _ bool) error {
 		// A text held in memory is gathered with the lines around it; a short
 		// one that has to be encoded goes straight to where they are gathered.
 		short := false

@@ -92,7 +92,8 @@ func NewMessage(root *Entity) *Message {
 
 // WriteTo writes the message. A message that has not been changed is written
 // byte for byte as it was read. A truncated message is written only as far as
-// it was read. It implements io.WriterTo.
+// it was read. Boundaries are chosen as for [Entity.WriteTo]. It implements
+// io.WriterTo.
 func (m *Message) WriteTo(w io.Writer) (int64, error) { return writeEntity(w, m.Root) }
 
 // Truncated reports that input beyond Limits.MaxTotalBytes was not read.

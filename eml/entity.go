@@ -62,7 +62,10 @@ type Entity struct {
 	delims   []delimLine
 	closing  delimLine
 	boundary string
-	defects  []item.Defect
+	// readBoundary is what the delimiter lines of the input say, once the
+	// boundary of a multipart that was read has been replaced.
+	readBoundary string
+	defects      []item.Defect
 
 	// What was set since the entity was read or built: decoded content with
 	// the encoding to write it in ("" until chosen), a body already encoded,
@@ -313,7 +316,8 @@ func (e *Entity) textBody() (*item.Body, error) {
 // modified; use InsertPart and RemovePart.
 func (e *Entity) Parts() []*Entity { return e.parts }
 
-// Boundary returns the boundary a multipart is split by, or "".
+// Boundary returns the boundary a multipart is split by, or "". Writing may
+// replace it: see [ErrBoundaryInContent].
 func (e *Entity) Boundary() string { return e.boundary }
 
 // Closed reports whether a multipart ends with its closing boundary line.
@@ -368,7 +372,9 @@ func (e *Entity) All() iter.Seq[*Entity] {
 }
 
 // WriteTo writes the entity: unchanged pieces byte for byte as they were read,
-// changed and new ones freshly. It implements io.WriterTo.
+// changed and new ones freshly. A multipart whose boundary starts a line of its
+// new content is given another first, which changes the entity, or fails with
+// [ErrBoundaryInContent]. It implements io.WriterTo.
 func (e *Entity) WriteTo(w io.Writer) (int64, error) { return writeEntity(w, e) }
 
 // parseMediaType checks a "type/subtype" value, white space around the "/"
