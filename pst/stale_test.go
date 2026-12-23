@@ -288,3 +288,37 @@ func TestEditStaleParts(t *testing.T) {
 		}
 	}
 }
+
+// Every message of a folder can be replaced in one loop that commits after
+// each, or lets the editor commit by itself.
+func TestEditReplaceAllCommitting(t *testing.T) {
+	const n = 100
+	list := make([]*mapi.Message, n)
+	for i := range list {
+		list[i] = crowd("before", 3, 100)
+	}
+	data, _ := storeOf(t, list...)
+	for name, opts := range map[string][]pst.EditOption{"by hand": nil, "automatic": {pst.WithAutoCommit(1)}} {
+		e, d := edit(t, data, opts...)
+		ids, err := e.Messages(folderByName(t, e, "Inbox"), false)
+		must(t, err)
+		for _, id := range ids {
+			m, err := e.Message(id)
+			must(t, err)
+			m.Props.Set(mapi.String(mapi.PidTagSubject, "after"))
+			must(t, e.ReplaceMessage(id, m.Message))
+			must(t, e.Commit())
+		}
+		must(t, e.Close())
+		done := 0
+		for m, err := range open(t, d.data).Messages() {
+			must(t, err)
+			if s, _ := m.Subject(); s == "after" && whole(t, m) == "3 recipients, attachments 100/false" {
+				done++
+			}
+		}
+		if len(ids) != n || done != n {
+			t.Errorf("%s: %d listed, %d replaced, want %d", name, len(ids), done, n)
+		}
+	}
+}

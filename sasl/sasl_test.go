@@ -305,3 +305,21 @@ func FuzzChallenge(f *testing.F) {
 }
 
 var windowsEpoch = time.Date(1601, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// A mechanism used again draws a new nonce, so that an exchange seen before
+// cannot be replayed.
+func TestSCRAMNewNonce(t *testing.T) {
+	m := sasl.SCRAMSHA256("", "user", "pencil")
+	seen := map[string]bool{}
+	for range 4 {
+		first, err := m.Start()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, nonce, _ := strings.Cut(string(first), ",r=")
+		if len(nonce) < 24 || seen[nonce] {
+			t.Errorf("nonce %q short or used before", nonce)
+		}
+		seen[nonce] = true
+	}
+}
