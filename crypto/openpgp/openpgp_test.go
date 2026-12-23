@@ -312,6 +312,8 @@ func TestLimitsSpanLayers(t *testing.T) {
 	}
 	if r := p.open(t, m, openpgp.WithLimits(openpgp.Limits{MaxDepth: 2})); r.Opened() || len(r.Layers) != 2 {
 		t.Error("depth")
+	} else if h := openpgp.StatusHTML(r); !strings.Contains(h, "Not verified: the message has more layers") {
+		t.Errorf("depth is not named: %s", h)
 	}
 	big := encrypt(t, parse(t, plain("alice@example.org", strings.Repeat("x", 4000))), pgp.Keyring{p.bob})
 	for _, l := range []openpgp.Limits{{MaxContentBytes: 100}, {MaxArmoredBytes: 100}, {MaxPacketBytes: 10}, {MaxPackets: 1}} {

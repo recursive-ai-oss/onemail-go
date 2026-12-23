@@ -72,7 +72,7 @@ const (
 // Status is the outcome for a layer or a signer.
 type Status string
 
-// The statuses. A signer has one of the first seven.
+// The statuses. A signer has one of the first nine.
 const (
 	// The signature is sound. For a layer it also means that every signer is
 	// trusted, or that [AllowUntrustedSigner] was given.

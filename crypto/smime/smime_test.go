@@ -295,6 +295,9 @@ func TestLimits(t *testing.T) {
 	if len(r.Layers) != 2 || r.Opened() || r.Verify() == nil {
 		t.Fatalf("depth: %d layers, verify %v", len(r.Layers), r.Verify())
 	}
+	if h := smime.StatusHTML(r); !strings.Contains(h, "Not verified: the message has more layers") {
+		t.Errorf("depth is not named: %s", h)
+	}
 	r = open(t, m, smime.WithLimits(smime.Limits{MaxContentBytes: 16}))
 	if r.Layers[0].Status != smime.StatusLimitExceeded || r.Content != nil {
 		t.Fatalf("content: %s", r.Layers[0].Status)

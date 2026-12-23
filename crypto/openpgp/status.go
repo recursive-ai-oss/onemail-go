@@ -66,6 +66,9 @@ func StatusHTML(r *Result) string {
 	if r.has(DefectUnauthenticatedEncryption) {
 		say("The encryption does not show whether the content was altered.")
 	}
+	if r.depthReached {
+		say("Not verified: the message has more layers than are opened.")
+	}
 	if r.has(DefectUnprotectedWrapper) {
 		say("The message has other parts, which are not signed or encrypted and are not shown.")
 	}

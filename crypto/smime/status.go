@@ -120,6 +120,9 @@ func StatusHTML(r *Result) string {
 	if signed && !r.headersShown {
 		say("The signature does not cover the headers shown for the message, such as its subject and date.")
 	}
+	if r.depthReached {
+		say("Not verified: the message has more layers than are opened.")
+	}
 	if r.has(DefectUnprotectedWrapper) {
 		say("The message has other parts, which are not signed or encrypted and are not shown.")
 	}
