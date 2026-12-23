@@ -11,6 +11,6 @@ require (
 
 require (
 	recursiveai.org/go/onefont v1.2.0 // indirect
-	recursiveai.org/go/onearchive v0.0.0-20261223002805-4bdd786abe43 // indirect
+	recursiveai.org/go/onearchive v0.0.0-20261223150819-daf9f48e7177 // indirect
 	recursiveai.org/go/onepdf v1.0.1 // indirect
 )

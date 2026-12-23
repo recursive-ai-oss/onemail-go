@@ -358,7 +358,8 @@ func TestRecoverySearchCut(t *testing.T) {
 	second := 4 + bytes.Index(data[4:], []byte("PK\x03\x04"))
 	data = slices.Concat(data[:second], make([]byte, 100_000), data[second:])
 	limits := olm.DefaultLimits()
-	limits.MaxRecoveryBytes = 10
+	// Enough to check the first entry, not to pass the junk.
+	limits.MaxRecoveryBytes = 50_000
 	a := open(t, data, olm.WithRecovery(), olm.WithLimits(limits))
 	if got := subjects(items(t, a)); !slices.Equal(got, []string{"one"}) {
 		t.Errorf("%q", got)
