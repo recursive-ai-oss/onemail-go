@@ -167,6 +167,7 @@ func Text(html string, opts ...TextOption) PlainText {
 			w.lineBreak(2)
 			for i, u := range w.notes {
 				if w.out.Len()+w.line.Len() >= w.max {
+					w.limit(DefectOutputTruncated)
 					break
 				}
 				w.lineBreak(1)

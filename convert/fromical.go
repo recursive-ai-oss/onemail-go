@@ -324,7 +324,7 @@ func (e *eventImport) describe(v *calendar.Component) (plain, html string) {
 	if p := v.Component.Property("X-ALT-DESC"); p != nil {
 		if kind, _ := p.Param("FMTTYPE"); strings.EqualFold(kind, "text/html") {
 			e.used[p] = true
-			html = cl.UnescapeText(p.Value())
+			html = crlfText(cl.UnescapeText(p.Value()))
 		}
 	}
 	return plain, html
@@ -661,6 +661,7 @@ func (e *eventImport) people(m *mapi.Message, v *calendar.Component, attendees [
 			if a := calendarAddress(attendees[0]); a != "" {
 				from := item.Address{Name: attendees[0].CommonName, Addr: a}
 				setAuthor(o, from)
+				setSentBy(o, attendees[0].SentBy)
 			} else {
 				e.lose("ATTENDEE", item.LossApproximated, CodeAttendeeWithoutAddress, "an attendee has no mail address")
 			}
@@ -674,6 +675,7 @@ func (e *eventImport) people(m *mapi.Message, v *calendar.Component, attendees [
 	meeting := len(attendees) > 0 || e.method == "REQUEST" || e.method == "CANCEL"
 	if hasOrganizer {
 		setAuthor(o, organizerAddress)
+		setSentBy(o, organizer.SentBy)
 		if meeting {
 			add(organizerAddress, mapi.RecipientTo, 3, mapi.ResponseNone) // sendable and organizer
 		}
@@ -876,4 +878,15 @@ func setAuthor(o *mapi.Object, a item.Address) {
 		p.set(o, a)
 		set(o, mapi.String(p.smtp, a.Addr))
 	}
+}
+
+// setSentBy makes the SENT-BY of a calendar address the sender, where the
+// author is another (RFC 5545 section 3.2.18).
+func setSentBy(o *mapi.Object, value string) {
+	a := calendarAddress(calendar.Attendee{Address: value})
+	if a == "" {
+		return
+	}
+	senderIDs.set(o, item.Address{Addr: a})
+	set(o, mapi.String(senderIDs.smtp, a))
 }

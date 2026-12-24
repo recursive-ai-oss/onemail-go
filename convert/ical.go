@@ -73,19 +73,23 @@ func time1(m *mapi.Message, k mapi.Key) time.Time {
 
 // event is what one VEVENT says.
 type event struct {
-	uid                 string
-	stamp               time.Time
-	recurrenceID        when
-	start, end          when
-	summary, location   string
-	description         string
-	sensitivity         *int32
-	importance          *int32
-	busy, intended      *mapi.BusyStatus
-	sequence            *int32
-	allDay              bool
-	created, modified   time.Time
-	organizer           *item.Address
+	uid               string
+	stamp             time.Time
+	recurrenceID      when
+	start, end        when
+	summary, location string
+	description       string
+	sensitivity       *int32
+	importance        *int32
+	busy, intended    *mapi.BusyStatus
+	sequence          *int32
+	allDay            bool
+	created, modified time.Time
+	organizer         *item.Address
+	// sentBy is who sent for the organizer, or in a reply for the attendee
+	// (RFC 5545 section 3.2.18).
+	sentBy              string
+	repliedBy           bool
 	attendees           []mapi.Attendee
 	rsvp                bool
 	reminder            bool
@@ -179,11 +183,19 @@ func writeEvent(cal *cl.Component, e *event) {
 	utcLine(v, "LAST-MODIFIED", e.modified)
 	if o := e.organizer; o != nil {
 		if addr, ok := mailto(*o); ok {
-			line(v, "ORGANIZER", addr, "CN", cleanLine(o.Name))
+			sentBy := e.sentBy
+			if e.repliedBy {
+				sentBy = ""
+			}
+			line(v, "ORGANIZER", addr, "CN", cleanLine(o.Name), "SENT-BY", sentBy)
 		}
 	}
 	for _, a := range e.attendees {
-		writeAttendee(v, a, e.rsvp)
+		sentBy := e.sentBy
+		if !e.repliedBy {
+			sentBy = ""
+		}
+		writeAttendee(v, a, e.rsvp, sentBy)
 	}
 	categoryLine(v, e.categories)
 	if e.microsoftExtensions {
@@ -213,7 +225,7 @@ func writeEvent(cal *cl.Component, e *event) {
 
 // writeAttendee writes one ATTENDEE (MS-OXCICAL section 2.1.3.1.1.20.2). One
 // without an SMTP address cannot be named by a mailto address and is left out.
-func writeAttendee(v *cl.Component, a mapi.Attendee, rsvp bool) {
+func writeAttendee(v *cl.Component, a mapi.Attendee, rsvp bool, sentBy string) {
 	addr, ok := mailto(a.Address)
 	if !ok {
 		return
@@ -233,7 +245,7 @@ func writeAttendee(v *cl.Component, a mapi.Attendee, rsvp bool) {
 	if rsvp {
 		answer = "TRUE"
 	}
-	line(v, "ATTENDEE", addr, "CN", cleanLine(a.Name), "CUTYPE", kind, "ROLE", role, "PARTSTAT", status, "RSVP", answer)
+	line(v, "ATTENDEE", addr, "CN", cleanLine(a.Name), "CUTYPE", kind, "ROLE", role, "PARTSTAT", status, "RSVP", answer, "SENT-BY", sentBy)
 }
 
 // appointmentDerived are properties that follow from those a VEVENT carries.
@@ -298,6 +310,16 @@ func (ic *icalConv) description(m *mapi.Message, path string, used keySet) (stri
 		used.add(mapi.PidTagRtfCompressed)
 	}
 	return s, nil
+}
+
+// sentBy is the SENT-BY value for a message sent for author by another, or "".
+func sentBy(m *mapi.Message, author item.Address) string {
+	if sender, ok := m.Sender(); ok && !strings.EqualFold(sender.Addr, author.Addr) {
+		if addr, ok := mailto(sender); ok {
+			return addr
+		}
+	}
+	return ""
 }
 
 // stamp is the time a component was made, which iCalendar requires and which is
@@ -452,6 +474,7 @@ func (ic *icalConv) appointment(cal *cl.Component, m *mapi.Message, app *mapi.Ap
 				answer = mapi.ResponseDeclined
 			}
 			e.attendees = []mapi.Attendee{{Address: from[0], Role: mapi.AttendeeRequired, Response: answer}}
+			e.sentBy, e.repliedBy = sentBy(m, from[0]), true
 			used.add(senderKeys...)
 		}
 		if len(attendees) > 1 {
@@ -476,6 +499,9 @@ func (ic *icalConv) appointment(cal *cl.Component, m *mapi.Message, app *mapi.Ap
 		e.rsvp = flag1(m, mapi.PidTagResponseRequested)
 		used.add(mapi.PidTagResponseRequested)
 		recipientUsed.add(mapi.PidTagRecipientTrackStatus, mapi.PidTagRecipientFlags)
+		if from := m.From(); len(from) > 0 && e.organizer != nil && strings.EqualFold(from[0].Addr, e.organizer.Addr) {
+			e.sentBy = sentBy(m, from[0])
+		}
 	}
 	if e.organizer != nil {
 		if _, ok := mailto(*e.organizer); !ok {

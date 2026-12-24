@@ -921,7 +921,9 @@ func (e *Editor) nodeFields(id ndb.NID, columns []mapi.Tag) (*fields, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !ok || p.Type != tag.Type() {
+		// A string held in the code page shows in a table's Unicode column.
+		narrow := ok && p.Type == mapi.TypeString8 && tag.Type() == mapi.TypeUnicode
+		if !ok || p.Type != tag.Type() && !narrow {
 			continue
 		}
 		size, err := p.Value.Size()
@@ -935,9 +937,39 @@ func (e *Editor) nodeFields(id ndb.NID, columns []mapi.Tag) (*fields, error) {
 		if err != nil {
 			return nil, err
 		}
-		out.set(bytesField(p.ID, p.Type, b))
+		if narrow {
+			text, err := widen(pc, p.ID, b)
+			if err != nil {
+				return nil, err
+			}
+			if b = utf16le(text); len(b) > maxRowValue {
+				continue
+			}
+		}
+		out.set(bytesField(p.ID, tag.Type(), b))
 	}
 	return out, nil
+}
+
+// widen decodes a string stored in the code page the object of pc names.
+func widen(pc *ltp.PropertyContext, id uint16, b []byte) (string, error) {
+	o := mapi.Object{Props: mapi.NewBag(mapi.NewProperty(mapi.ID(id), mapi.TypeString8, b))}
+	for _, cp := range []uint16{0x3ffd, 0x3fde} {
+		p, ok, err := pc.Property(cp)
+		if err != nil {
+			return "", err
+		}
+		if !ok || p.Type != mapi.TypeInt32 {
+			continue
+		}
+		v, err := p.Value.Bytes()
+		if err != nil {
+			return "", err
+		}
+		o.Props.Add(mapi.NewProperty(mapi.ID(cp), mapi.TypeInt32, v))
+	}
+	text, _ := o.String(mapi.ID(id))
+	return text, nil
 }
 
 // rewrite gives a node the property context or table written again.

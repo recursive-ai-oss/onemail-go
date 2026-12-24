@@ -629,12 +629,14 @@ func (w *walker) pst(name string, prefix []string, fail func(error) error) error
 		return fail(err)
 	}
 	defer store.Close()
-	var ipm []string
+	// The top of the user's folders is the folder the store names, whatever it
+	// is called: another may bear the same name.
+	var top *pst.Folder
 	if id, ok := store.Properties().Binary(mapi.ID(0x35E0)); ok && len(id) >= 4 {
 		// The last four bytes of a store's entry identifier are the node
 		// (MS-PST section 2.4.3.2).
-		if f, ok := store.Folder(pstNID(binary.LittleEndian.Uint32(id[len(id)-4:]))); ok {
-			ipm = f.Path()
+		if f, ok := store.Folder(pstNID(binary.LittleEndian.Uint32(id[len(id)-4:]))); ok && f.Depth == 1 {
+			top = f
 		}
 	}
 	for _, f := range store.Folders() {
@@ -642,12 +644,14 @@ func (w *walker) pst(name string, prefix []string, fail func(error) error) error
 			continue
 		}
 		var classes []string
+		var first *pst.Folder // the folder below the root that f is or is in
 		for p := f; p != nil && p.Parent() != nil; p = p.Parent() {
 			classes = append(classes, p.ContainerClass())
+			first = p
 		}
 		slices.Reverse(classes)
 		at := append(slices.Clone(prefix), f.Path()...)
-		isIPM := len(prefix) == 0 && len(ipm) == 1 && len(at) > 0 && at[0] == ipm[0]
+		isIPM := len(prefix) == 0 && top != nil && first == top
 		classes = append(make([]string, len(prefix)), classes...)
 		if w.folder != nil && len(at) > 0 {
 			if err := w.folder(at, classes, isIPM); err != nil {

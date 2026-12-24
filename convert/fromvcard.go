@@ -309,7 +309,10 @@ func (im *vcardReader) addresses(o *mapi.Object) mapi.AddressKind {
 	var mailing mapi.AddressKind
 	im.lines("ADR")
 	filled := map[mapi.AddressKind]bool{}
-	for _, a := range im.card.Addresses() {
+	// A preferred address takes its place before another of the same kind.
+	addresses := slices.Clone(im.card.Addresses())
+	slices.SortStableFunc(addresses, func(a, b contact.Address) int { return preference(a.Property) - preference(b.Property) })
+	for _, a := range addresses {
 		kinds, preferred := types(a.Property)
 		var into []mapi.AddressKind
 		if slices.Contains(kinds, "work") {
@@ -354,7 +357,10 @@ func (im *vcardReader) addresses(o *mapi.Object) mapi.AddressKind {
 		}
 	}
 	// LABEL is the address as it is printed.
-	for _, p := range im.lines("LABEL") {
+	labels := slices.Clone(im.lines("LABEL"))
+	slices.SortStableFunc(labels, func(a, b *cl.Property) int { return preference(a) - preference(b) })
+	labelled := map[mapi.AddressKind]bool{}
+	for _, p := range labels {
 		kinds, _ := types(p)
 		kind := mapi.AddressBusiness
 		if slices.Contains(kinds, "home") {
@@ -362,9 +368,28 @@ func (im *vcardReader) addresses(o *mapi.Object) mapi.AddressKind {
 		} else if !slices.Contains(kinds, "work") {
 			kind = mapi.AddressOther
 		}
+		if labelled[kind] {
+			im.lose("LABEL", item.LossDropped, CodeAdditionalValueNotMapped, "an address has one label")
+			continue
+		}
+		labelled[kind] = true
 		setText(o, postalKeys[kind][6], crlfText(im.card.Text(p)))
 	}
 	return mailing
+}
+
+// preference orders values: PREF from 1 (RFC 6350 section 5.3), a bare
+// TYPE=pref as 1, and those not preferred last.
+func preference(p *cl.Property) int {
+	if v, ok := p.Param("PREF"); ok {
+		if n, err := strconv.Atoi(v); err == nil && n >= 1 && n <= 100 {
+			return n
+		}
+	}
+	if _, preferred := types(p); preferred {
+		return 1
+	}
+	return 101
 }
 
 // formatted writes an address on lines, as PidTagPostalAddress holds it.

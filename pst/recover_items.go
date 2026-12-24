@@ -107,25 +107,39 @@ func (r *reading) subnodeValue(id uint16, t mapi.PropType, v ltp.Value) (p mapi.
 	if !ok {
 		return drop()
 	}
-	if fits, err := r.loads(v); !fits || err != nil {
+	// A tree may also state more than its blocks hold.
+	whole := h.complete(e.Data) && !v.Incomplete()
+	if h.err != nil {
+		return p, false, h.err
+	}
+	// Of a value with a block gone, the other blocks are what there is.
+	var left *ndb.Data
+	if !whole {
+		if left, err = r.s.f.Data(e.Data); err != nil {
+			return p, false, err
+		}
+	}
+	var sized interface{ Size() (int64, error) } = v
+	if left != nil {
+		sized = left
+	}
+	if fits, err := r.loads(sized); !fits || err != nil {
 		if err != nil {
 			return p, false, err
 		}
 		return drop()
 	}
-	whole := h.complete(e.Data)
-	if h.err != nil {
-		return p, false, h.err
-	}
-	rc, err := v.Open()
-	if err != nil {
-		if errorIsUnreadable(err) {
-			return drop()
+	if whole {
+		rc, err := v.Open()
+		if err != nil {
+			if errorIsUnreadable(err) {
+				return drop()
+			}
+			return p, false, err
 		}
-		return p, false, err
+		rc.Close()
 	}
-	rc.Close()
-	size, err := v.Size()
+	size, err := sized.Size()
 	if err != nil {
 		return p, false, err
 	}
@@ -142,7 +156,7 @@ func (r *reading) subnodeValue(id uint16, t mapi.PropType, v ltp.Value) (p mapi.
 	}
 	h.missing(r.sub, id, t, true)
 	r.report(DefectValueUnreadable)
-	p = mapi.NewLazyProperty(mapi.ID(id), t, incompleteContent{v})
+	p = mapi.NewLazyProperty(mapi.ID(id), t, incompleteContent{left})
 	r.name(&p)
 	return p, true, nil
 }
