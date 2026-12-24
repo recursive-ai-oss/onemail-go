@@ -358,19 +358,25 @@ func (w *walker) store(dir string, folder []string, entries []fs.DirEntry) (bool
 	if err != nil {
 		return false, err
 	}
-	for m, err := range s.Messages() {
-		if err != nil {
-			return true, err
-		}
+	for _, f := range s.Folders() {
 		at := slices.Clone(folder)
-		if m.FolderName != "" {
+		if f.Name != "" {
 			// Maildir++ writes the hierarchy into one name with dots.
-			at = append(at, strings.Split(m.FolderName, ".")...)
+			at = append(at, strings.Split(f.Name, ".")...)
 		}
-		it := w.mail(at, m.Open, m.Size, m.Item)
-		it.flags, it.keywords, it.stateful, it.received = m.Flags, m.Keywords, true, m.Modified.UTC()
-		if err := w.item(it); err != nil {
-			return true, err
+		for m, err := range f.Messages() {
+			if err != nil {
+				// The other folders are still converted.
+				if err := w.item(unreadable(at, err)); err != nil {
+					return true, err
+				}
+				break
+			}
+			it := w.mail(at, m.Open, m.Size, m.Item)
+			it.flags, it.keywords, it.stateful, it.received = m.Flags, m.Keywords, true, m.Modified.UTC()
+			if err := w.item(it); err != nil {
+				return true, err
+			}
 		}
 	}
 	w.defects(s.Defects())

@@ -198,6 +198,7 @@ func (c *Command) Literal(data []byte, mode LiteralMode) *Command {
 
 // LiteralReader adds a literal of size bytes read from r while the command is
 // sent; the bytes are not checked. If r ends early the connection is unusable.
+// The bytes are not examined: they must hold no NUL.
 func (c *Command) LiteralReader(r io.Reader, size int64, mode LiteralMode) *Command {
 	if size < 0 {
 		return c.fail("negative literal size")

@@ -14,6 +14,7 @@ type facts struct {
 	binary        bool // a part is declared binary
 	international bool // a header of a part holds non-ASCII bytes
 	signed        bool // re-encoding would break a signature or encryption
+	composite     bool // the message holds parts or another message
 }
 
 func examine(msg *Message, h *header) (facts, error) {
@@ -30,6 +31,8 @@ func examine(msg *Message, h *header) (facts, error) {
 			return f, err
 		}
 	}
+	root, _ := m.Root.ContentType()
+	f.composite = strings.HasPrefix(keyword(root), "multipart/") || strings.HasPrefix(keyword(root), "message/")
 	for e := range m.Root.All() {
 		if strings.EqualFold(string(e.TransferEncoding()), "binary") {
 			f.binary = true

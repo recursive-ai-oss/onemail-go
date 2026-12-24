@@ -33,8 +33,8 @@ const (
 	// DefectUnknownKeywordLetter: a keyword letter has no name. The letter
 	// stands as the keyword.
 	DefectUnknownKeywordLetter item.Code = "unknown-keyword-letter"
-	// DefectMalformedControlFile: a line of a keyword or UID file cannot be
-	// read, or the file is over Limits.MaxControlFileBytes.
+	// DefectMalformedControlFile: a keyword or UID file, or a line of it,
+	// cannot be read, or the file is over Limits.MaxControlFileBytes.
 	DefectMalformedControlFile item.Code = "malformed-control-file"
 )
 
@@ -56,6 +56,11 @@ type Store struct {
 
 	mu      sync.Mutex // guards folders and the keyword files
 	folders []*Folder
+
+	// moved holds, by folder directory, where each unique name was last found,
+	// for messages that another program has renamed.
+	movedMu sync.Mutex
+	moved   map[string]map[string]string
 }
 
 // OpenStore reads the mailbox in the named directory.
@@ -192,8 +197,10 @@ func (s *Store) Messages() iter.Seq2[*Message, error] {
 func (s *Store) Defects() []item.Defect { return s.log.List() }
 
 // Message is one message file. It is [item.Content]: the file's bytes. Another
-// program may rename or remove the file at any time, after which reading it
-// gives an error matching fs.ErrNotExist.
+// program may rename the file at any time, as a mail client does to set flags:
+// it is then found by its unique name in cur and new, and what the Message
+// says of it stays as listed. Once it is gone, reading it gives an error
+// matching fs.ErrNotExist.
 type Message struct {
 	// Name is the file name taken apart.
 	Name Name
@@ -218,20 +225,78 @@ type Message struct {
 
 	Defects []item.Defect
 
-	size int64
-	fsys fs.FS
+	size  int64
+	store *Store
 }
 
 var _ item.Content = (*Message)(nil)
 
 // Open returns a reader of the message.
-func (m *Message) Open() (io.ReadCloser, error) { return m.fsys.Open(m.Path) }
+func (m *Message) Open() (io.ReadCloser, error) {
+	f, _, err := m.store.open(m.Path)
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
+}
 
 // Size returns the size of the file when it was listed.
 func (m *Message) Size() (int64, error) { return m.size, nil }
 
 // Raw returns the whole message.
-func (m *Message) Raw() ([]byte, error) { return fs.ReadFile(m.fsys, m.Path) }
+func (m *Message) Raw() ([]byte, error) {
+	data, err := fs.ReadFile(m.store.fsys, m.Path)
+	if errors.Is(err, fs.ErrNotExist) {
+		if p, ok := m.store.current(m.Path); ok {
+			return fs.ReadFile(m.store.fsys, p)
+		}
+	}
+	return data, err
+}
+
+// open opens the message file listed as name, wherever it is now.
+func (s *Store) open(name string) (fs.File, string, error) {
+	f, err := s.fsys.Open(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		if p, ok := s.current(name); ok {
+			f, err = s.fsys.Open(p)
+			return f, p, err
+		}
+	}
+	return f, name, err
+}
+
+// current returns the path of the file that has the unique name of the one at
+// name, which is no longer there. A folder is read again only when what is
+// known of it does not answer, so that renaming many messages costs one
+// reading and not one each.
+func (s *Store) current(name string) (string, bool) {
+	dir := path.Dir(path.Dir(name))
+	unique := ParseName(path.Base(name)).Unique
+	s.movedMu.Lock()
+	defer s.movedMu.Unlock()
+	if p, ok := s.moved[dir][unique]; ok && p != name {
+		if _, err := fs.Stat(s.fsys, p); err == nil {
+			return p, true
+		}
+	}
+	found := map[string]string{}
+	for _, sub := range []string{"new", "cur"} {
+		// A directory that cannot be read holds nothing that can be found.
+		entries, _ := fs.ReadDir(s.fsys, path.Join(dir, sub))
+		for _, e := range entries {
+			if !e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+				found[ParseName(e.Name()).Unique] = path.Join(dir, sub, e.Name())
+			}
+		}
+	}
+	if s.moved == nil {
+		s.moved = map[string]map[string]string{}
+	}
+	s.moved[dir] = found
+	p, ok := found[unique]
+	return p, ok && p != name
+}
 
 // Item parses the message. Its provenance names the folder, its delivery date
 // is the file's modification time, and its defects include the file name's.
@@ -253,8 +318,10 @@ func (m *Message) Item(opts ...eml.Option) (*eml.Message, error) {
 }
 
 // Messages lists the folder's messages: cur, then new, each by file name. Names
-// that start with "." are skipped, and tmp is never listed. An error is an I/O
-// failure and ends the sequence.
+// that start with "." are skipped, and tmp is never listed. A message that
+// another program renames while the folder is listed is given under its new
+// name. An error is an I/O failure and ends the sequence. A keyword or UID file
+// that cannot be read is a defect.
 func (f *Folder) Messages() iter.Seq2[*Message, error] {
 	return func(yield func(*Message, error) bool) {
 		s := f.store
@@ -263,29 +330,49 @@ func (f *Folder) Messages() iter.Seq2[*Message, error] {
 			yield(nil, err)
 			return
 		}
-		position := 0
-		for _, sub := range []string{"cur", "new"} {
-			entries, err := fs.ReadDir(s.fsys, path.Join(f.dir(), sub))
-			if errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
-			if err != nil {
+		// new is read before cur: a message moves from the first to the second,
+		// and so is seen in one of them.
+		subs := [2]string{"cur", "new"}
+		var entries [2][]fs.DirEntry
+		for i := 1; i >= 0; i-- {
+			entries[i], err = fs.ReadDir(s.fsys, path.Join(f.dir(), subs[i]))
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				yield(nil, err)
 				return
 			}
-			for _, e := range entries {
+		}
+		// The files that have been given, or will be under the name they were
+		// read with: a renamed one is not given twice.
+		listed := map[string]bool{}
+		for i, sub := range subs {
+			for _, e := range entries[i] {
+				listed[path.Join(f.dir(), sub, e.Name())] = true
+			}
+		}
+		position := 0
+		for i, sub := range subs {
+			for _, e := range entries[i] {
 				if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 					continue
 				}
+				at := sub
 				info, err := e.Info()
 				if errors.Is(err, fs.ErrNotExist) {
-					continue // moved since the directory was read
+					p, ok := s.current(path.Join(f.dir(), sub, e.Name()))
+					if !ok || listed[p] {
+						continue // removed, or given under the new name
+					}
+					listed[p] = true
+					at = path.Base(path.Dir(p))
+					if info, err = fs.Stat(s.fsys, p); errors.Is(err, fs.ErrNotExist) {
+						continue
+					}
 				}
 				if err != nil {
 					yield(nil, err)
 					return
 				}
-				m := s.message(f, sub, info, control)
+				m := s.message(f, at, info, control)
 				m.Position = position
 				position++
 				if !yield(m, nil) {
@@ -301,7 +388,7 @@ func (s *Store) message(f *Folder, sub string, info fs.FileInfo, control *contro
 	m := &Message{
 		Name: ParseName(name), Folder: f.Path, FolderName: f.Name, Subdirectory: sub,
 		FileName: name, Path: path.Join(f.dir(), sub, name),
-		Modified: info.ModTime(), size: info.Size(), fsys: s.fsys,
+		Modified: info.ModTime(), size: info.Size(), store: s,
 	}
 	m.Flags = m.Name.Flags
 	if sub == "new" {
@@ -396,7 +483,12 @@ func (s *Store) readControl(dir string, all bool) (*control, error) {
 	read := func(file string) (string, []byte, error) {
 		name := path.Join(dir, file)
 		data, err := s.readFile(name)
-		return name, data, err
+		// A control file that cannot be read costs what it holds, not the
+		// messages beside it.
+		if err != nil {
+			s.malformed(name, -1)
+		}
+		return name, data, nil
 	}
 	name, data, err := read(dovecotKeywords)
 	if err != nil {

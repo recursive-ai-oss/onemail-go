@@ -573,7 +573,11 @@ func (c *Conn) Authenticate(ctx context.Context, m sasl.Mechanism) (Response, er
 			if err := c.check(r, ErrAuth); err != nil {
 				return r, err
 			}
-			if err := m.Done(); err != nil {
+			err := m.Done()
+			if pending != nil {
+				err = fmt.Errorf("%w: success before the credentials were sent", sasl.ErrExchange)
+			}
+			if err != nil {
 				// The server thinks the session is authenticated and the
 				// client does not trust it: it cannot go on.
 				c.w.Close()
@@ -597,8 +601,14 @@ func (c *Conn) Authenticate(ctx context.Context, m sasl.Mechanism) (Response, er
 				return r, err
 			}
 			// "*" cancels the exchange.
-			if _, rerr := c.Command(ctx, "*", ""); rerr != nil {
+			cancelled, rerr := c.Command(ctx, "*", "")
+			if rerr != nil {
 				return r, errors.Join(err, rerr)
+			}
+			// Anything but a refusal leaves the server signed in or still in
+			// the exchange.
+			if cancelled.Status != Err {
+				c.w.Close()
 			}
 			return r, err
 		}

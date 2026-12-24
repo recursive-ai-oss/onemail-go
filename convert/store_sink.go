@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"recursiveai.org/go/onemail/emlx"
 	"recursiveai.org/go/onemail/item"
@@ -488,7 +489,7 @@ func keywordList(e *StoreEntry) []string {
 	changed := false
 	for _, k := range e.Keywords {
 		clean := strings.Map(func(r rune) rune {
-			if r <= ' ' || r == 0x7F {
+			if r <= ' ' || r == 0x7F || unicode.IsSpace(r) {
 				return '_'
 			}
 			return r
@@ -553,6 +554,9 @@ func addStatus(e *StoreEntry, data []byte) []byte {
 // maxKeywords is how many keywords a Maildir folder has letters for.
 const maxKeywords = 26
 
+// maxKeywordName is the longest keyword name a Maildir takes.
+const maxKeywordName = 255
+
 type maildirSink struct {
 	dst      string
 	side     *fileSink
@@ -609,6 +613,10 @@ func (s *maildirSink) Write(ctx context.Context, e *StoreEntry) (string, error) 
 	var keywords []string
 	dropped := false
 	for _, k := range keywordList(e) {
+		if len(k) > maxKeywordName {
+			e.lose("keywords", item.LossDropped, CodeKeywordsNotCarried, "a keyword is too long for a Maildir")
+			continue
+		}
 		if !known[k] && len(known) >= maxKeywords {
 			dropped = true
 			continue

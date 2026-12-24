@@ -300,7 +300,11 @@ func (c *Conn) Authenticate(ctx context.Context, m sasl.Mechanism) (Reply, error
 		}
 		switch r.Code {
 		case 235:
-			if err := m.Done(); err != nil {
+			err := m.Done()
+			if pending != nil {
+				err = fmt.Errorf("%w: success before the credentials were sent", sasl.ErrExchange)
+			}
+			if err != nil {
 				// The server thinks the session is authenticated and the
 				// client does not trust it: it cannot go on.
 				c.w.Close()
@@ -324,8 +328,14 @@ func (c *Conn) Authenticate(ctx context.Context, m sasl.Mechanism) (Reply, error
 					return r, err
 				}
 				// "*" cancels the exchange.
-				if _, rerr := c.roundTrip(ctx, "*"); rerr != nil {
+				cancelled, rerr := c.roundTrip(ctx, "*")
+				if rerr != nil {
 					return r, errors.Join(err, rerr)
+				}
+				// Anything but a refusal leaves the server signed in or still
+				// in the exchange.
+				if cancelled.Code < 400 {
+					c.w.Close()
 				}
 				return r, err
 			}

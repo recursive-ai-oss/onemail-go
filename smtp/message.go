@@ -37,6 +37,13 @@ func FromBytes(data []byte) *Message { return &Message{data: data} }
 // length in bytes, or -1 when unknown. It can be sent once. Being read only
 // once, it cannot be re-encoded for a server without 8BITMIME: 8-bit content
 // for such a server ends the session with ErrDowngradeRefused.
+//
+// Binary content is never rewritten: a message whose header says
+// Content-Transfer-Encoding: binary is sent unaltered with BINARYMIME, and
+// refused without it. A part that says so inside a message whose header does
+// not is only met after the body has been declared, and ends the session with
+// ErrDowngradeRefused; a multipart that holds binary parts should say so in its
+// own header (RFC 2045 section 6.4).
 func FromReader(r io.Reader, size int64) *Message {
 	return &Message{stream: bufio.NewReaderSize(r, 4096), size: max(size, -1)}
 }

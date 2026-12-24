@@ -4,6 +4,8 @@ import (
 	"context"
 	"slices"
 	"strings"
+
+	"recursiveai.org/go/onemail/item"
 )
 
 // Mailbox is what is known about the selected mailbox. It holds counters only,
@@ -238,7 +240,8 @@ func (c *Client) Select(ctx context.Context, name string, opts ...SelectOption) 
 			return nil, argumentError("QRESYNC needs a UIDVALIDITY and a mod-sequence")
 		}
 		cmd.Open().Atom("QRESYNC").Open().Number(uint64(s.uidValidity)).Number(s.modSeq)
-		if !s.known.IsEmpty() {
+		// A set built from a number that no message has is refused, not left out.
+		if !s.known.IsEmpty() || s.known.bad {
 			cmd.Set(s.known)
 		}
 		cmd.Close().Close()
@@ -343,15 +346,32 @@ func (c *Client) Status(ctx context.Context, name string, items ...string) (map[
 		return nil, err
 	}
 	out := map[string]uint64{}
+	skipped := false
 	_, err := c.run(ctx, cmd, func(r *Response) {
+		if _, _, ok := r.MailboxStatus(); !ok && r.Name == "STATUS" && literalSkipped(r) {
+			skipped = true
+		}
 		if mailbox, items, ok := r.MailboxStatus(); ok && sameMailbox(mailbox, name) {
 			out = statusNumbers(items)
 		}
 	})
+	if err == nil && skipped {
+		err = c.skippedName()
+	}
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+func literalSkipped(r *Response) bool {
+	return slices.ContainsFunc(r.Defects, func(d item.Defect) bool { return d.Code == DefectLiteralSkipped })
+}
+
+// skippedName reports a mailbox that is missing from an answer because its name
+// was over MaxBufferedLiteral. The session goes on.
+func (c *Client) skippedName() error {
+	return &item.LimitError{Limit: "buffered literal", Max: c.c.cfg.limits.MaxBufferedLiteral}
 }
 
 // sameMailbox compares names as a server does: INBOX has no case.
@@ -436,7 +456,11 @@ func (c *Client) List(ctx context.Context, reference, pattern string, opts ...Li
 	var out []MailboxInfo
 	statuses := map[string]map[string]uint64{}
 	kept := c.c.budget()
+	skipped := false
 	_, err := c.run(ctx, cmd, func(r *Response) {
+		if _, ok := r.List(); !ok && r.Name == verb && literalSkipped(r) {
+			skipped = true
+		}
 		if !kept.take(r) {
 			return
 		}
@@ -456,6 +480,9 @@ func (c *Client) List(ctx context.Context, reference, pattern string, opts ...Li
 	})
 	if err == nil {
 		err = kept.err()
+	}
+	if err == nil && skipped {
+		err = c.skippedName()
 	}
 	if err != nil {
 		return nil, err

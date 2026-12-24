@@ -363,6 +363,11 @@ func (c *Client) prepare(msg *Message, sc *sendConfig) (p *plan, err error) {
 		}
 		p.content = content(h, body)
 		p.sevenBit = !eightOK
+		// Only the header has been seen: the parts are examined as they go.
+		if facts.composite && !binary {
+			watch := watchBinary(p.content)
+			p.content, body = watch, watch
+		}
 	}
 	p.closer = body
 	p.result.Size = size

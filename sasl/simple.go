@@ -39,29 +39,49 @@ func (m *login) Next([]byte) ([]byte, error) {
 	return nil, exchangeError("LOGIN", "more than two prompts")
 }
 
-func (*login) Done() error { return nil }
+// Done fails when the server reports success before it has been given both the
+// name and the password.
+func (m *login) Done() error {
+	if m.step < 2 {
+		return exchangeError("LOGIN", "success before the exchange was complete")
+	}
+	return nil
+}
 
 // CRAMMD5 returns the CRAM-MD5 mechanism (RFC 2195). The password does not
 // cross the wire, so it may run without encryption, but a recorded exchange
 // can be guessed offline: it is a [Info.Legacy] mechanism, and it does not
 // authenticate the server.
 func CRAMMD5(username, password string) Mechanism {
-	return &cramMD5{username, password}
+	return &cramMD5{username: username, password: password}
 }
 
-type cramMD5 struct{ username, password string }
+type cramMD5 struct {
+	username, password string
+	answered           bool
+}
 
 func (*cramMD5) Info() Info { return Info{Name: "CRAM-MD5", Cleartext: true, Legacy: true} }
 
-func (m *cramMD5) Start() ([]byte, error) { return nil, check("\x00\r\n", m.username) }
+func (m *cramMD5) Start() ([]byte, error) {
+	m.answered = false
+	return nil, check("\x00\r\n", m.username)
+}
 
 func (m *cramMD5) Next(challenge []byte) ([]byte, error) {
 	h := hmac.New(md5.New, []byte(m.password))
 	h.Write(challenge)
+	m.answered = true
 	return []byte(m.username + " " + hex.EncodeToString(h.Sum(nil))), nil
 }
 
-func (*cramMD5) Done() error { return nil }
+// Done fails when the server reports success without having sent its challenge.
+func (m *cramMD5) Done() error {
+	if !m.answered {
+		return exchangeError("CRAM-MD5", "success before the challenge")
+	}
+	return nil
+}
 
 // XOAuth2 returns the XOAUTH2 mechanism, as Google and Microsoft publish it,
 // with an OAuth 2.0 access token the caller has obtained. The token is as good

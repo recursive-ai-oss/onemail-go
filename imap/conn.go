@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"slices"
@@ -548,7 +549,9 @@ func (c *Conn) Authenticate(ctx context.Context, m sasl.Mechanism) (*Result, err
 			}
 		case res.Kind == Continuation:
 			if failed != nil || rounds > 100 {
-				return nil, c.w.Fail(ErrViolation)
+				err := c.w.Fail(ErrViolation)
+				c.w.Close()
+				return nil, err
 			}
 			var answer []byte
 			if pending {
@@ -575,12 +578,21 @@ func (c *Conn) Authenticate(ctx context.Context, m sasl.Mechanism) (*Result, err
 			}
 		case res.Tag == tag:
 			if failed != nil {
+				// A server that takes a cancelled exchange for a success is
+				// signed in where the client is not.
+				if res.Status == "OK" {
+					c.w.Close()
+				}
 				return nil, failed
 			}
 			result.Completion = res
 			if result.OK() {
-				if err := m.Done(); err != nil {
-					// The server says yes without having proved itself.
+				err := m.Done()
+				if pending {
+					err = fmt.Errorf("%w: success before the credentials were sent", sasl.ErrExchange)
+				}
+				if err != nil {
+					// The server says yes to an exchange that is not complete.
 					c.w.Close()
 					return nil, err
 				}

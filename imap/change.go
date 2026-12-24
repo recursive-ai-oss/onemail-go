@@ -206,7 +206,10 @@ type AppendResult struct {
 
 // Append uploads messages: in one command with MULTIAPPEND (RFC 3502), else
 // one by one. A message larger than the server's APPENDLIMIT, or one holding
-// NUL on a server without BINARY, is refused before anything is sent.
+// NUL on a server without BINARY, is refused before anything is sent. A NUL in
+// a message from a reader is only met as it is sent: the upload then fails and
+// the connection is closed, so that the server keeps nothing. With BINARY a
+// message holding NUL is sent unaltered (RFC 3516 section 4.4).
 func (c *Client) Append(ctx context.Context, mailbox string, messages ...AppendMessage) (*AppendResult, error) {
 	if c.busy {
 		return nil, ErrBusy
@@ -274,7 +277,16 @@ func (c *Client) appendOne(cmd *Command, m AppendMessage) {
 		cmd.Atom("UTF8").Open()
 	}
 	if m.Reader != nil {
-		cmd.LiteralReader(m.Reader, m.Size, LiteralAuto)
+		// What a reader holds is not known when the literal is announced, and a
+		// literal8 may hold anything where the server takes one.
+		if c.c.HasCapability("BINARY") {
+			cmd.LiteralReader(m.Reader, m.Size, LiteralAuto)
+			if len(cmd.parts) > 0 {
+				cmd.parts[len(cmd.parts)-1].binary = true
+			}
+		} else {
+			cmd.LiteralReader(noNUL{m.Reader}, m.Size, LiteralAuto)
+		}
 	} else {
 		cmd.Literal(m.Data, LiteralAuto)
 		if asUTF8 || bytes.IndexByte(m.Data, 0) >= 0 {
@@ -284,6 +296,17 @@ func (c *Client) appendOne(cmd *Command, m AppendMessage) {
 	if asUTF8 {
 		cmd.Close()
 	}
+}
+
+// noNUL fails a reader at the first NUL, which no literal may hold.
+type noNUL struct{ r io.Reader }
+
+func (n noNUL) Read(p []byte) (int, error) {
+	k, err := n.r.Read(p)
+	if bytes.IndexByte(p[:k], 0) >= 0 {
+		return 0, argumentError("message holds NUL")
+	}
+	return k, err
 }
 
 func headerHas8Bit(data []byte) bool {

@@ -299,13 +299,19 @@ func (s *Store) SetFlags(m *Message, flags item.Flags, keywords ...string) (*Mes
 	if err != nil {
 		return nil, err
 	}
-	old := ParseName(path.Base(m.Path))
+	from := m.Path
+	if _, err := fs.Stat(fsys, from); errors.Is(err, fs.ErrNotExist) {
+		if p, ok := s.current(from); ok {
+			from = p
+		}
+	}
+	old := ParseName(path.Base(from))
 	n := Name{Unique: old.Unique, Flags: flags &^ item.FlagRecent, KeywordLetters: letters,
 		OtherFlags: old.OtherFlags, Extra: old.Extra}
 	if err := fsys.MkdirAll(path.Join(f.dir(), "cur")); err != nil {
 		return nil, err
 	}
-	return s.place(fsys, f, m.Path, "cur", n.withInfo(s.c.separator), true)
+	return s.place(fsys, f, from, "cur", n.withInfo(s.c.separator), true)
 }
 
 // Copy writes every message of the store into dst under its own name, with the
@@ -338,7 +344,13 @@ func (s *Store) Copy(dst FS) (int, error) {
 			if err != nil {
 				return copied, err
 			}
-			if err := to.copyFile(dst, s.fsys, dir, m.Path, m.Path, m.Modified); err != nil {
+			from := m.Path
+			if _, err := fs.Stat(s.fsys, from); errors.Is(err, fs.ErrNotExist) {
+				if p, ok := s.current(from); ok {
+					from = p
+				}
+			}
+			if err := to.copyFile(dst, s.fsys, dir, from, from, m.Modified); err != nil {
 				return copied, err
 			}
 			copied++

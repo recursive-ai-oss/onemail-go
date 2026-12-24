@@ -4,6 +4,8 @@ import (
 	"crypto"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 )
 
 // ChannelBinding ties an authentication exchange to the TLS session it runs
@@ -35,11 +37,52 @@ func TLSServerEndPoint(state *tls.ConnectionState) (ChannelBinding, bool) {
 	case x509.SHA512WithRSA, x509.SHA512WithRSAPSS, x509.ECDSAWithSHA512:
 		h = crypto.SHA512
 	default:
-		return ChannelBinding{}, false
+		var ok bool
+		if h, ok = pssHash(cert.Raw); !ok {
+			return ChannelBinding{}, false
+		}
 	}
 	d := h.New()
 	d.Write(cert.Raw)
 	return ChannelBinding{Type: "tls-server-end-point", Data: d.Sum(nil)}, true
+}
+
+var (
+	oidRSASSAPSS = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 10}
+	oidSHA1      = asn1.ObjectIdentifier{1, 3, 14, 3, 2, 26}
+	oidSHA256    = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 1}
+	oidSHA384    = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 2}
+	oidSHA512    = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 3}
+)
+
+// pssHash returns the binding's hash for a certificate signed with RSASSA-PSS.
+// crypto/x509 names such a signature only when its salt is as long as the hash,
+// but RFC 5929 section 4.1 asks for the hash function alone, which the
+// parameters give whatever the salt (RFC 4055 section 3.1).
+func pssHash(der []byte) (crypto.Hash, bool) {
+	var cert struct {
+		TBS       asn1.RawValue
+		Algorithm pkix.AlgorithmIdentifier
+		Signature asn1.BitString
+	}
+	if _, err := asn1.Unmarshal(der, &cert); err != nil || !cert.Algorithm.Algorithm.Equal(oidRSASSAPSS) {
+		return 0, false
+	}
+	var params struct {
+		Hash pkix.AlgorithmIdentifier `asn1:"explicit,tag:0,optional"`
+	}
+	if _, err := asn1.Unmarshal(cert.Algorithm.Parameters.FullBytes, &params); err != nil {
+		return 0, false
+	}
+	switch oid := params.Hash.Algorithm; {
+	case len(oid) == 0, oid.Equal(oidSHA1), oid.Equal(oidSHA256): // SHA-1, the default, is replaced
+		return crypto.SHA256, true
+	case oid.Equal(oidSHA384):
+		return crypto.SHA384, true
+	case oid.Equal(oidSHA512):
+		return crypto.SHA512, true
+	}
+	return 0, false
 }
 
 // TLSExporter returns the tls-exporter binding of a session (RFC 9266). It
