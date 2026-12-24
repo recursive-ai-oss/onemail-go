@@ -172,6 +172,53 @@ func TestEditFolderListedTwice(t *testing.T) {
 	}
 }
 
+// Two folders that each name the other as their parent, and list each other,
+// do not take themselves out of the tree.
+func TestEditFolderNamesOneBelowIt(t *testing.T) {
+	base := editable(t)
+	e, _ := edit(t, base)
+	archive, old := folderByName(t, e, "Archive"), folderByName(t, e, "Old")
+	f, err := e.Folder(archive)
+	must(t, err)
+	hierarchy := func(id ndb.NID) ndb.NID { return id&^31 | ndb.NID(ndb.NIDTypeHierarchyTable) }
+	data := damage(t, base, func(db *ndb.Editor) {
+		a, _, err := db.Node(hierarchy(f.Parent))
+		must(t, err)
+		b, _, err := db.Node(hierarchy(old))
+		must(t, err)
+		must(t, db.AddRef(a.Data))
+		if a.Sub != 0 {
+			must(t, db.AddRef(a.Sub))
+		}
+		must(t, db.SetNode(ndb.Node{NID: b.NID, Data: a.Data, Sub: a.Sub, Parent: b.Parent}))
+		n, _, err := db.Node(archive)
+		must(t, err)
+		n.Parent = old
+		must(t, db.SetNode(n))
+	})
+	e, _ = edit(t, data, pst.WithEditorOptions(ndb.AllowRisks(ndb.RiskDamage)))
+	check := func(when string) {
+		t.Helper()
+		for _, id := range []ndb.NID{archive, old} {
+			at := id
+			for range 20 {
+				f, err := e.Folder(at)
+				must(t, err)
+				if at = f.Parent; at == ndb.NIDRootFolder {
+					break
+				}
+			}
+			if at != ndb.NIDRootFolder {
+				t.Errorf("%s: %#x is not under the root folder", when, id)
+			}
+		}
+	}
+	check("opened")
+	must(t, e.RenameFolder(old, "Renamed"))
+	must(t, e.Commit())
+	check("committed")
+}
+
 // Two properties on one subnode: rewriting either would take the other's data.
 func TestEditSharedSubnode(t *testing.T) {
 	big := item.Bytes(long(5000, 1))

@@ -98,13 +98,14 @@ func (e *Editor) checkMembership() error {
 // placeHome puts each folder of e.home under that folder. The walk over the
 // hierarchy tables takes a folder where it is listed first, which may not be
 // where it is, and which a move of another folder can change; a change must go
-// to the row in its own folder's table.
+// to the row in its own folder's table. A folder that names one below itself
+// stays where it was: the folders must remain a tree.
 func (e *Editor) placeHome() {
 	left := map[*editFolder]bool{}
 	var came []*editFolder
 	for _, id := range slices.Sorted(maps.Keys(e.home)) {
 		f, p := e.folders[id], e.folders[e.home[id]]
-		if f == nil || p == nil || p == f || f.parent == p.id {
+		if f == nil || p == nil || f.parent == p.id || e.within(p, f) {
 			continue
 		}
 		if old := e.folders[f.parent]; old != nil {
@@ -120,6 +121,14 @@ func (e *Editor) placeHome() {
 		p := e.folders[f.parent]
 		p.children = append(p.children, f.id)
 	}
+}
+
+// within reports whether f is the folder top or below it.
+func (e *Editor) within(f, top *editFolder) bool {
+	for f != nil && f != top && f.id != f.parent {
+		f = e.folders[f.parent]
+	}
+	return f == top
 }
 
 // inPlace refuses to delete or move what the tables and its node place
