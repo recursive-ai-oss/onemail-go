@@ -29,7 +29,9 @@ func StatusHTML(r *Result) string {
 		}
 	}
 	for _, l := range r.Layers {
-		if !l.OK() && len(l.Signers) == 0 {
+		if l.Kind == SignedDetached && l.Status == StatusMalformed {
+			say("Not verified: the signature could not be read.")
+		} else if !l.OK() && len(l.Signers) == 0 {
 			say("Not verified: " + describe(l.Status) + ".")
 		} else if l.Status == StatusMicalgMismatch {
 			say("Not verified: " + describe(l.Status) + ".")

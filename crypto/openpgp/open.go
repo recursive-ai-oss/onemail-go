@@ -429,7 +429,14 @@ func (o *opener) detached(l *Layer, e *eml.Entity) (*eml.Message, error) {
 		l.fail(StatusLimitExceeded, onecrypto.ErrLimit)
 		return o.content(l, signed)
 	}
-	if sig, err = o.dearmor(sig); err != nil {
+	// VerifyDetached gets the part as it is, so that it can refuse another
+	// kind of block. It reads only the first of several signature blocks.
+	if armorBlocks(sig) > 1 {
+		l.fail(StatusMalformed, errors.New("openpgp: the signature part holds more than one armored block"))
+		return o.content(l, signed)
+	}
+	// For the limit on armored data.
+	if _, err = o.dearmor(sig); err != nil {
 		l.fail(statusOf(err), err)
 		return o.content(l, signed)
 	}
@@ -468,6 +475,21 @@ func (o *opener) detached(l *Layer, e *eml.Entity) (*eml.Message, error) {
 		l.fail(StatusMicalgMismatch, errors.New("openpgp: the micalg parameter names other digests than the signature uses"))
 	}
 	return o.content(l, signed)
+}
+
+// armorBlocks counts the armored blocks that start in data. Binary packets
+// have none.
+func armorBlocks(data []byte) int {
+	if len(data) > 0 && data[0]&0x80 != 0 {
+		return 0
+	}
+	n := 0
+	for line := range bytes.SplitSeq(data, []byte("\n")) {
+		if bytes.HasPrefix(bytes.TrimSpace(line), []byte("-----BEGIN PGP ")) {
+			n++
+		}
+	}
+	return n
 }
 
 func modified(r *pgp.Result) bool {
