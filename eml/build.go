@@ -53,8 +53,17 @@ func NewField(name, value string) (Field, error) {
 }
 
 func newField(name, value, eol string, width int) (Field, error) {
+	value, err := wireValue(name, value)
+	if err != nil {
+		return Field{}, err
+	}
+	return buildField(name, value, eol, width)
+}
+
+// wireValue is the text of a field as it is written, before folding.
+func wireValue(name, value string) (string, error) {
 	if !validName(name) || !safeValue(value) {
-		return Field{}, ErrInvalidHeader
+		return "", ErrInvalidHeader
 	}
 	value = strings.Trim(value, " \t")
 	switch {
@@ -63,26 +72,56 @@ func newField(name, value, eol string, width int) (Field, error) {
 	default:
 		value = encodeText(value, name)
 	}
-	return buildField(name, value, eol, width)
+	return value, nil
 }
 
 // buildField folds a value that is already in wire form.
 func buildField(name, value, eol string, width int) (Field, error) {
-	line, ok := fold(name, value, eol, width)
-	if !ok {
-		return Field{}, fmt.Errorf("%w: a word too long for one line", ErrInvalidHeader)
+	return fieldBuf(nil).field(name, value, eol, width)
+}
+
+// fieldBuf is room that the lines of several fields are written into, one after
+// another, so that a whole header is allocated once. Each line keeps to its own
+// part of it.
+type fieldBuf []byte
+
+func (b fieldBuf) field(name, value, eol string, width int) (Field, error) {
+	_, f, err := b.add(name, value, eol, width)
+	return f, err
+}
+
+// add is field, returning the room that is left as well.
+func (b fieldBuf) add(name, value, eol string, width int) (fieldBuf, Field, error) {
+	start := len(b)
+	if need := len(name) + len(value) + len(value)/32 + 8; cap(b)-start < need {
+		b, start = make(fieldBuf, 0, need), 0
 	}
-	return Field{line: line, colon: len(name), start: -1, end: -1}, nil
+	out, ok := appendFold(b, name, value, eol, width)
+	if !ok {
+		return b, Field{}, fmt.Errorf("%w: a word too long for one line", ErrInvalidHeader)
+	}
+	line := out[start:len(out):len(out)]
+	return out, Field{line: line, colon: len(name), start: -1, end: -1}, nil
 }
 
 // fold writes "name: value" broken before white space so that lines stay within
 // width. ok is false when a line is still longer than RFC 5322 allows.
 func fold(name, value, eol string, width int) (line []byte, ok bool) {
-	out := make([]byte, 0, len(name)+len(value)+len(value)/32+8)
+	return appendFold(make([]byte, 0, len(name)+len(value)+len(value)/32+8), name, value, eol, width)
+}
+
+// appendFold is fold, appending the line to out.
+func appendFold(out []byte, name, value, eol string, width int) (line []byte, ok bool) {
+	// Most fields fit one line, encoded words or not, and need no look at their
+	// words.
+	if size := len(name) + 2 + len(value); value != "" && size <= min(width, wordLine) {
+		out = append(append(out, name...), ':', ' ')
+		return append(append(out, value...), eol...), true
+	}
 	out = append(out, name...)
 	out = append(out, ':')
 	ok = true
-	n, words, first := len(out), false, true
+	n, words, first := len(name)+1, false, true
 	// One space follows the colon. It is counted with the first word rather than
 	// joined to the value, which would copy the value.
 	lead := 0
@@ -410,8 +449,14 @@ func (h *Header) SetDate(name string, t time.Time) error { return h.Set(name, Fo
 var errIndex = errors.New("eml: index out of range")
 
 func addressField(name string, list []Address, raw bool, eol string) (Field, error) {
+	_, f, err := fieldBuf(nil).addresses(name, list, raw, eol)
+	return f, err
+}
+
+// addresses adds an address field to b.
+func (b fieldBuf) addresses(name string, list []Address, raw bool, eol string) (fieldBuf, Field, error) {
 	if !validName(name) {
-		return Field{}, ErrInvalidHeader
+		return b, Field{}, ErrInvalidHeader
 	}
 	// Room for a few mailboxes without growing.
 	var buf [256]byte
@@ -441,12 +486,12 @@ func addressField(name string, list []Address, raw bool, eol string) (Field, err
 		}
 		if !a.Group {
 			if err := mailbox(a.Name, a.Addr); err != nil {
-				return Field{}, err
+				return b, Field{}, err
 			}
 			continue
 		}
 		if !safeValue(a.Name) {
-			return Field{}, ErrInvalidHeader
+			return b, Field{}, ErrInvalidHeader
 		}
 		out = appendPhrase(out, a.Name, raw, first)
 		out = append(out, ':')
@@ -456,12 +501,21 @@ func addressField(name string, list []Address, raw bool, eol string) (Field, err
 			}
 			out = append(out, ' ')
 			if err := mailbox(m.Name, m.Addr); err != nil {
-				return Field{}, err
+				return b, Field{}, err
 			}
 		}
 		out = append(out, ';')
 	}
-	return buildField(name, string(out), eol, foldWidth)
+	// A short list is one line, written without being made a string first.
+	if size := len(name) + 2 + len(out); len(out) > 0 && size <= wordLine {
+		if need := size + len(eol); cap(b)-len(b) < need {
+			b = make(fieldBuf, 0, need)
+		}
+		start := len(b)
+		b = append(append(append(append(b, name...), ':', ' '), out...), eol...)
+		return b, Field{line: b[start:len(b):len(b)], colon: len(name), start: -1, end: -1}, nil
+	}
+	return b.add(name, string(out), eol, foldWidth)
 }
 
 // validAddr accepts an address that stays one address when written: no line

@@ -10,6 +10,7 @@ import (
 
 	"recursiveai.org/go/onearchive/zip"
 	"recursiveai.org/go/onemail/internal/filetype"
+	"recursiveai.org/go/onemail/internal/inmem"
 	"recursiveai.org/go/onemail/item"
 )
 
@@ -531,7 +532,7 @@ func body(contentType string, s *string) *item.Body {
 	if s == nil {
 		return nil
 	}
-	return &item.Body{ContentType: contentType, Charset: "utf-8", Content: item.Bytes([]byte(*s))}
+	return &item.Body{ContentType: contentType, Charset: "utf-8", Content: inmem.Text(*s)}
 }
 
 // TextBody returns the plain text body. The file holds characters, not bytes of

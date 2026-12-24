@@ -12,6 +12,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"recursiveai.org/go/onehtml/encoding"
@@ -43,10 +44,12 @@ type xmlReader struct {
 	maxBytes int64
 	// stack holds the names of the open elements down to maxDepth; deeper
 	// ones are only counted, so hostile nesting takes no memory.
-	stack   []string
-	depth   int
-	names   map[string]string
-	buf     []byte
+	stack []string
+	depth int
+	names map[string]string
+	buf   []byte
+	// ref holds what the last reference stood for.
+	ref     [utf8.UTFMax]byte
 	unknown bool // an undeclared entity was met
 	utf16   bool
 }
@@ -60,6 +63,11 @@ type newlines struct {
 func (n *newlines) Read(p []byte) (int, error) {
 	for {
 		m, err := n.r.Read(p)
+		// Without a CR, and with no LF left over from one, nothing changes.
+		if m > 0 && (!n.cr || p[0] != '\n') && bytes.IndexByte(p[:m], '\r') < 0 {
+			n.cr = false
+			return m, err
+		}
 		out := 0
 		for _, c := range p[:m] {
 			switch {
@@ -86,10 +94,35 @@ func decoded(r io.Reader, label string) (io.Reader, bool) {
 	return e.NewDecoder().Reader(r), true
 }
 
+// readBuffers is what reading a document buffers in. An archive holds a file
+// for each message, far smaller than the buffers, so they are used again.
+type readBuffers struct {
+	raw, br *bufio.Reader
+	lines   newlines
+	// names are element and attribute names already seen: the files of an
+	// archive use the same ones.
+	names map[string]string
+}
+
+var buffers = sync.Pool{New: func() any {
+	return &readBuffers{raw: bufio.NewReaderSize(nil, 4096), br: bufio.NewReaderSize(nil, 32<<10), names: map[string]string{}}
+}}
+
+// release lets go of the input and puts the buffers back.
+func (b *readBuffers) release() {
+	b.raw.Reset(nil)
+	b.br.Reset(nil)
+	b.lines = newlines{}
+	buffers.Put(b)
+}
+
 // parse reads one document, to the end of the input when it is well-formed. It
 // returns errMalformed, the reader's own error, or nil.
 func (x *xmlReader) parse(r io.Reader) error {
-	raw := bufio.NewReaderSize(r, 4096)
+	b := buffers.Get().(*readBuffers)
+	defer b.release()
+	raw := b.raw
+	raw.Reset(r)
 	head, _ := raw.Peek(4)
 	var src io.Reader = raw
 	switch {
@@ -106,8 +139,10 @@ func (x *xmlReader) parse(r io.Reader) error {
 	case bytes.HasPrefix(head, []byte{0, '<'}):
 		src, x.utf16 = decoded(raw, "utf-16be")
 	}
-	x.br = bufio.NewReaderSize(&newlines{r: src}, 32<<10)
-	x.names = map[string]string{}
+	b.lines = newlines{r: src}
+	b.br.Reset(&b.lines)
+	x.br = b.br
+	x.names = b.names
 	rooted := false
 	for {
 		c, err := x.br.ReadByte()
@@ -325,7 +360,8 @@ func (x *xmlReader) name(first byte) (string, error) {
 		return s, nil
 	}
 	s := strings.ToValidUTF8(string(x.buf), "\uFFFD")
-	if len(x.names) < 1024 {
+	// Only short names are kept, which bounds what stays in memory.
+	if len(x.names) < 1024 && len(s) <= 64 {
 		x.names[s] = s
 	}
 	return s, nil
@@ -488,11 +524,11 @@ func (x *xmlReader) reference() ([]byte, error) {
 		}
 		if r >= 0 {
 			x.br.Discard(i + 1)
-			return utf8.AppendRune(nil, r), nil
+			return utf8.AppendRune(x.ref[:0], r), nil
 		}
 	}
 	x.unknown = true
-	return []byte{'&'}, nil
+	return append(x.ref[:0], '&'), nil
 }
 
 func (x *xmlReader) endTag() (stop bool, err error) {

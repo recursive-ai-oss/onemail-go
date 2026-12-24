@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/bits"
 	"slices"
 	"strings"
 
@@ -322,10 +323,18 @@ func (e *Entity) prepare() error {
 	if !e.Modified() {
 		return nil
 	}
-	if err := e.checkShared(); err != nil {
-		return err
+	// A single part, the common new message, has nothing to share or to list.
+	var entities []*Entity
+	if e.embedded == nil && len(e.parts) == 0 {
+		var one [1]*Entity
+		one[0] = e
+		entities = one[:]
+	} else {
+		if err := e.checkShared(); err != nil {
+			return err
+		}
+		entities = slices.Collect(e.All())
 	}
-	entities := slices.Collect(e.All())
 	for _, x := range entities {
 		if x.kind == KindLeaf && x.content != nil && x.encoding == "" {
 			if err := x.resolve(); err != nil {
@@ -362,8 +371,14 @@ func (e *Entity) resolve() error {
 	if strings.HasPrefix(mediaType, "text/") || strings.HasPrefix(mediaType, "message/") {
 		if inMemory {
 			shape.Write(text)
-		} else if _, err := io.Copy(&shape, r); err != nil {
-			return err
+		} else {
+			// Copied into its own variable, so that only this path puts one on
+			// the heap.
+			var read textShape
+			if _, err := io.Copy(&read, r); err != nil {
+				return err
+			}
+			shape = read
 		}
 	}
 	if shape.cr {
@@ -419,11 +434,15 @@ func (s *textShape) Write(p []byte) (int, error) {
 	for i := 0; i < len(p); i++ {
 		// Eight printable ASCII characters at a time: they change nothing but
 		// the length of the line.
-		for !s.cr && i+8 <= len(p) && allPrintable(binary.LittleEndian.Uint64(p[i:])) {
-			if s.line += 8; s.line > maxLine {
+		for !s.cr && i+8 <= len(p) {
+			n := printablePrefix(binary.LittleEndian.Uint64(p[i:]))
+			if s.line += n; s.line > maxLine {
 				s.long = true
 			}
-			i += 8
+			i += n
+			if n < 8 {
+				break
+			}
 		}
 		if i >= len(p) {
 			break
@@ -458,10 +477,19 @@ func (s *textShape) Write(p []byte) (int, error) {
 }
 
 // allPrintable reports whether each byte of x is from 0x20 to 0x7E.
-func allPrintable(x uint64) bool {
+func allPrintable(x uint64) bool { return unprintable(x) == 0 }
+
+// printablePrefix returns how many of the first bytes of x, the low byte first,
+// are from 0x20 to 0x7E.
+func printablePrefix(x uint64) int { return bits.TrailingZeros64(unprintable(x)) / 8 }
+
+// unprintable marks, with its high bit, a byte of x outside that range. A
+// subtraction borrows only upwards from a byte that is out of range, so the
+// lowest mark is exact; those above it need not be.
+func unprintable(x uint64) uint64 {
 	const ones, high = 0x0101010101010101, 0x8080808080808080
 	del := x ^ 0x7F*ones
-	return (x|(x-0x20*ones)&^x|(del-ones)&^del)&high == 0
+	return (x | (x-0x20*ones)&^x | (del-ones)&^del) & high
 }
 
 // finder looks for a line that reads as a delimiter of a boundary, across

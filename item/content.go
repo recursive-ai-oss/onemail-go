@@ -60,6 +60,9 @@ type Body struct {
 // Text reads the body and decodes it. Line endings are left as stored. The
 // whole body is held in memory; use Content to stream a large one.
 func (b *Body) Text() (string, error) {
+	if t, ok := b.Content.(inmem.Text); ok && b.Decode == nil {
+		return string(t), nil
+	}
 	data, ok := b.Content.(inmem.Content)
 	if !ok {
 		var err error

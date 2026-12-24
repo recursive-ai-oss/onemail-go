@@ -99,12 +99,22 @@ func (d *Draft) header() (Header, error) {
 	// Room for the fields written here, those of the body and the caller's, so
 	// that the list is made once.
 	h := Header{fields: make([]Field, 0, 14+len(d.Header.fields))}
-	add := func(name, value string) error {
-		f, err := newField(name, value, "\r\n", foldWidth)
-		if err == nil {
+	// The lines share one buffer, roomy enough for the fields of most messages.
+	buf := make(fieldBuf, 0, 512)
+	build := func(name, value string) error {
+		var f Field
+		var err error
+		if buf, f, err = buf.add(name, value, "\r\n", foldWidth); err == nil {
 			h.fields = append(h.fields, f)
 		}
 		return err
+	}
+	add := func(name, value string) error {
+		value, err := wireValue(name, value)
+		if err != nil {
+			return err
+		}
+		return build(name, value)
 	}
 	date := d.Date
 	if date.IsZero() {
@@ -124,8 +134,9 @@ func (d *Draft) header() (Header, error) {
 		if len(a.list) == 0 {
 			continue
 		}
-		f, err := addressField(a.name, a.list, d.UTF8Headers, "\r\n")
-		if err != nil {
+		var f Field
+		var err error
+		if buf, f, err = buf.addresses(a.name, a.list, d.UTF8Headers, "\r\n"); err != nil {
 			return h, err
 		}
 		h.fields = append(h.fields, f)
@@ -162,11 +173,9 @@ func (d *Draft) header() (Header, error) {
 		if !d.UTF8Headers {
 			subject = encodeText(subject, "Subject")
 		}
-		f, err := buildField("Subject", subject, "\r\n", foldWidth)
-		if err != nil {
+		if err := build("Subject", subject); err != nil {
 			return h, err
 		}
-		h.fields = append(h.fields, f)
 	}
 	if err := add("MIME-Version", "1.0"); err != nil {
 		return h, err
