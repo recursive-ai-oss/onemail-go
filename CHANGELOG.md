@@ -32,7 +32,8 @@ First release.
   by an older one, and compressed content is bounded in proportion to the
   message. A certificate with more than 32 bound subkeys newer than the one
   that would be used is refused in this way. A key file that cannot be read is
-  reported, and an Autocrypt header too large to read leaves none to be used.
+  reported. An Autocrypt or Autocrypt-Gossip header over 10 KiB is invalid and
+  its key is not parsed.
   `eml.Header.DeleteFunc` removes many fields in one pass.
 - S/MIME and OpenPGP in the `crypto` module, PDF and PNG output in the
   `render` module, and the `onemail` command.

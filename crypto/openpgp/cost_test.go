@@ -164,21 +164,53 @@ func TestUnreadableBesideGoodKey(t *testing.T) {
 	}
 }
 
-// A header too large to read beside a small one leaves neither to be used.
-func TestAutocryptOversizedBesideSmall(t *testing.T) {
+// A header over 10 KiB is invalid, so it never stands in the way of a single
+// valid one. The size counts the name and the folding, a line break as two.
+func TestAutocryptHeaderSize(t *testing.T) {
 	alice := newKey(t, "Alice <alice@example.org>")
-	small := "Autocrypt: addr=alice@example.org; keydata=" + encode(binaryKey(t, alice)) + "\r\n"
-	large := "Autocrypt: addr=alice@example.org; keydata=" + strings.Repeat("AAAA", 40<<10) + "\r\n"
-	read := func(headers string) (*openpgp.Autocrypt, pgp.AutocryptMessage) {
-		m := parse(t, "From: alice@example.org\r\n"+headers+"\r\nHi.\r\n")
-		return openpgp.ReadAutocrypt(m), openpgp.AutocryptMessage(m, time.Now(), false)
-	}
-	if a, m := read(small); a.Selected == nil || len(m.Headers) != 1 {
-		t.Fatal("the small one alone:", a.Headers, len(m.Headers))
-	}
-	for _, headers := range []string{small + large, large + small} {
-		if a, m := read(headers); a.Selected != nil || len(m.Headers) != 0 {
-			t.Error("beside a large one:", a.Selected != nil, len(m.Headers))
+	key := encode(binaryKey(t, alice))
+	for _, name := range []string{"Autocrypt", "Autocrypt-Gossip"} {
+		// sized is a valid field of the given size as sent, stored with the
+		// given line break and padded by a non-critical attribute.
+		sized := func(size int, nl string) string {
+			head := name + ": addr=alice@example.org; _pad="
+			tail := ";\r\n keydata=" + key
+			field := head + strings.Repeat("x", size-len(head)-len(tail)) + tail
+			return strings.ReplaceAll(field, "\r\n", nl) + nl
+		}
+		small := name + ": addr=alice@example.org; keydata=" + key + "\r\n"
+		read := func(headers, nl string) ([]openpgp.AutocryptEntry, *openpgp.AutocryptEntry, int) {
+			m := parse(t, "From: alice@example.org"+nl+headers+nl+"Hi."+nl)
+			a := openpgp.ReadAutocrypt(m)
+			passed := len(openpgp.AutocryptMessage(m, time.Now(), false).Headers)
+			if name == "Autocrypt" {
+				return a.Headers, a.Selected, passed
+			}
+			return a.Gossip, nil, passed
+		}
+		gossip := name != "Autocrypt"
+		for _, nl := range []string{"\r\n", "\n"} {
+			list, selected, passed := read(sized(10<<10, nl), nl)
+			if len(list) != 1 || list[0].Err != nil || (selected == nil) != gossip || (passed == 0) != gossip {
+				t.Errorf("%s %q at the limit: %v, %d passed on", name, nl, list[0].Err, passed)
+			}
+			list, selected, passed = read(sized(10<<10+1, nl), nl)
+			if len(list) != 1 || !errors.Is(list[0].Err, onecrypto.ErrLimit) || list[0].Certificate != nil || selected != nil || passed != 0 {
+				t.Errorf("%s %q over the limit: %v, %d passed on", name, nl, list[0].Err, passed)
+			}
+		}
+		if gossip {
+			continue
+		}
+		large := sized(10<<10+1, "\r\n")
+		for _, headers := range []string{small + large, large + small, strings.Repeat(large, 70) + small} {
+			list, selected, passed := read(headers, "\r\n")
+			if selected == nil || selected.Certificate == nil || passed != 1 || len(list) > 65 {
+				t.Error("beside a large one:", selected != nil, passed, len(list))
+			}
+		}
+		if _, selected, passed := read(small+small+large, "\r\n"); selected != nil || passed != 2 {
+			t.Error("two valid ones:", selected != nil, passed)
 		}
 	}
 }
