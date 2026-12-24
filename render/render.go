@@ -211,8 +211,8 @@ func HTML(it item.Item, opts ...Option) (string, Result, error) {
 
 // pageStyle is added for a page of its own. The sanitiser clips a message to
 // its box so that it cannot cover the page around it; the body stays inside
-// that box here too. The clip path says so a second time: a box that is cut
-// over several pages keeps its overflow clipped where it ends only with it.
+// that box here too. The clip path says the same a second way, as a safeguard
+// for a box that is cut over several pages.
 const pageStyle = `html,body{margin:0;padding:0}body{font-family:sans-serif;font-size:14px}` +
 	`.omx-box{clip-path:inset(0)}`
 

@@ -7,4 +7,4 @@ require (
 	recursiveai.org/go/onemail v0.0.0-00010101000000-000000000000
 )
 
-require recursiveai.org/go/onehtml v1.6.1 // indirect
+require recursiveai.org/go/onehtml v1.7.0 // indirect

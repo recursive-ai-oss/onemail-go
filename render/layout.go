@@ -34,7 +34,6 @@ func (j *job) layOut(scale float64, most int) (*layout, error) {
 	if err := p.LoadDocument(dom); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEngine, err)
 	}
-	plainGroups(p.Tree())
 	if err := p.LayoutContext(j.ctx); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEngine, err)
 	}

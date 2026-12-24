@@ -6,5 +6,5 @@ require recursiveai.org/go/onemail v0.0.0-00010101000000-000000000000
 
 require (
 	recursiveai.org/go/onearchive v0.0.0-20261223150819-daf9f48e7177 // indirect
-	recursiveai.org/go/onehtml v1.6.1 // indirect
+	recursiveai.org/go/onehtml v1.7.0 // indirect
 )

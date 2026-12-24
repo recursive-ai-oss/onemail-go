@@ -78,9 +78,10 @@ allow it.
   share a page are not isolated: the style rules of one apply to all of them.
 - Put the HTML in flow content such as a `div`, not directly inside `table` or
   `tr`, where browsers move parts of it out of its box.
-- `render` does not repeat table header and footer rows on later pages, so a
-  long table's column headings appear once. Tall repeated rows could push the
-  header block and attachment list out of the document.
+- `render` repeats table header and footer rows on the pages a long table runs
+  over, except those taller than a quarter of the page, which are drawn once.
+  Tall repeated rows could otherwise push the header block and attachment list
+  out of the document.
 - `render` keeps the body in its box on every page of a PDF or PNG. If you
   print the HTML yourself, the page breaks and the clipping are your
   browser's or engine's.
