@@ -302,6 +302,9 @@ func (p *planner) message(at pending) (inner []pending, err error) {
 	if err != nil {
 		return nil, err
 	}
+	if at.m.RecipientsIncomplete() {
+		p.find(mapi.DefectRecipientsIncomplete, at.location, "")
+	}
 	if len(recipients) > p.limits.MaxRecipients {
 		p.find(CodeTooManyRecipients, at.location, "")
 		recipients = nil

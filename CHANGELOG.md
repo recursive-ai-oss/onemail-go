@@ -15,6 +15,8 @@ First release.
 - A message read short of a limit says so itself, so that converting,
   forwarding or replacing it reports the loss. A conversion of one PST message
   also reports content that fails its checksum.
+- A reply to all or a forward says when not every recipient of the original
+  could be read, and a conversion reports them as a loss.
 - Messages built to repeat or contain themselves cost time, memory and output
   in proportion to what was put in them.
 - Safe display HTML and calendar cards.

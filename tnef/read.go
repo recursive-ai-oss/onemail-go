@@ -233,6 +233,15 @@ func (r *reader) message(j job) error {
 	if err := r.recipients(doc, m, top, page); err != nil {
 		return err
 	}
+	if _, ok := top.get(AttRecipTable); !ok && len(groups) == 0 {
+		lost, err := tableMayBeLost(doc)
+		if err != nil {
+			return err
+		}
+		if lost {
+			incomplete(m, doc.base)
+		}
+	}
 	for _, g := range groups {
 		if err := r.attachment(j, g, page); err != nil {
 			return err
@@ -278,6 +287,13 @@ func (r *reader) recipients(doc *Document, m *mapi.Message, top group, page int)
 	if !ok {
 		return nil
 	}
+	// Set when a row is not read, or not read to its end.
+	lost := false
+	defer func() {
+		if lost {
+			incomplete(m, doc.base+a.Offset)
+		}
+	}()
 	c, err := r.cursor(doc, a)
 	if err != nil {
 		return err
@@ -285,17 +301,20 @@ func (r *reader) recipients(doc *Document, m *mapi.Message, top group, page int)
 	at := doc.base + a.Offset
 	rows, ok := c.u32()
 	if !ok {
+		lost = true
 		r.f.defects.add(DefectTruncatedProperties, at)
 		return c.err
 	}
 	p := r.properties()
 	for i := uint32(0); i < rows; i++ {
 		if int64(i) >= int64(r.cfg.limits.MaxRecipients) {
+			lost = true
 			r.f.defects.add(DefectLimitReached, at)
 			break
 		}
 		// A row needs four bytes, so a false count ends here.
 		if c.end-c.pos < 4 {
+			lost = true
 			r.f.defects.add(DefectTruncatedProperties, at)
 			break
 		}
@@ -307,10 +326,46 @@ func (r *reader) recipients(doc *Document, m *mapi.Message, top group, page int)
 			return err
 		}
 		if !ok {
+			lost = true
 			break
 		}
 	}
+	// Rows beyond the count the table gives are not read.
+	if !lost && c.end-c.pos >= 4 {
+		lost = true
+		r.f.defects.add(DefectValueCount, at)
+	}
 	return c.err
+}
+
+// incomplete records on m that not all its recipients were read.
+func incomplete(m *mapi.Message, at int64) {
+	m.AddDefect(item.Defect{Family: Family, Code: mapi.DefectRecipientsIncomplete, Offset: at})
+}
+
+// tableMayBeLost reports that a stream without a recipient table ended before
+// its message attributes did, so that the table may have been among the rest.
+func tableMayBeLost(doc *Document) (bool, error) {
+	if n := len(doc.attributes); n > 0 {
+		switch last := doc.attributes[n-1]; {
+		case last.Level == LevelAttachment:
+			return false, nil
+		case last.Truncated:
+			return true, nil
+		}
+	}
+	for _, d := range doc.defects.list {
+		if d.Code == DefectLimitReached {
+			return true, nil
+		}
+	}
+	if doc.trailing == 0 {
+		return false, nil
+	}
+	// Only the start of a message attribute counts: a stream may be followed
+	// by a line break a transport added.
+	first, err := doc.src.read(doc.base+doc.size-doc.trailing, 1)
+	return err == nil && Level(first[0]) == LevelMessage, err
 }
 
 // terminated returns a string attribute without its terminator.

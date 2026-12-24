@@ -436,6 +436,9 @@ func (w *itemWriter) message(m *mapi.Message, nid ndb.NID, depth int) (written, 
 	if err != nil {
 		return out, err
 	}
+	if m.RecipientsIncomplete() {
+		w.report(mapi.DefectRecipientsIncomplete)
+	}
 	attachments, err := m.AttachmentTable()
 	if err != nil {
 		return out, err

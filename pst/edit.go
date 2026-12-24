@@ -265,7 +265,8 @@ func (e *Editor) newNID(t ndb.NIDType) ndb.NID {
 
 func (e *Editor) report(c item.Code) {
 	switch c {
-	case DefectValueUnreadable, DefectUnsupportedType, DefectNamedPropertyLimit, DefectNamedPropertyUnmapped, DefectTooManyChildren, DefectEmbeddingTooDeep, DefectLimitReached:
+	case DefectValueUnreadable, DefectUnsupportedType, DefectNamedPropertyLimit, DefectNamedPropertyUnmapped, DefectTooManyChildren, DefectEmbeddingTooDeep, DefectLimitReached,
+		mapi.DefectRecipientsIncomplete:
 		e.lossy = true
 	}
 	d := defect(c)

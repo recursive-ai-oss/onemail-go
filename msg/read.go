@@ -212,6 +212,11 @@ func (d *decoder) top(root *cfb.Entry, from item.Provenance) (*mapi.Message, err
 	return m, nil
 }
 
+// rowDamage are the defects of a recipient storage that mean part of it is not
+// there.
+var rowDamage = []item.Code{DefectPropertyStreamMissing, DefectPropertyStreamTruncated, DefectValueStreamMissing,
+	DefectStreamDamaged, DefectLimitReached}
+
 // message reads a message's own properties and leaves its tables to be read
 // when asked for.
 func (d *decoder) message(storage *cfb.Entry, p *parts, kind objectKind, depth int, opts ...mapi.Option) (*mapi.Message, error) {
@@ -223,8 +228,12 @@ func (d *decoder) message(storage *cfb.Entry, p *parts, kind objectKind, depth i
 		o.defect(DefectStorageNameInvalid)
 	}
 	recipients, attachments := p.recipients, p.attachments
+	lost := item.Defect{Family: mapi.Family, Code: mapi.DefectRecipientsIncomplete, Offset: -1}
+	short := len(recipients) > d.limits.MaxRecipients
 	if len(o.header) >= embeddedHeader {
-		if int64(binary.LittleEndian.Uint32(o.header[16:])) != int64(len(recipients)) {
+		counted := int64(binary.LittleEndian.Uint32(o.header[16:]))
+		short = short || counted > int64(len(recipients))
+		if counted != int64(len(recipients)) {
 			o.defect(DefectRecipientCountMismatch)
 		}
 		if int64(binary.LittleEndian.Uint32(o.header[20:])) != int64(len(attachments)) {
@@ -239,6 +248,7 @@ func (d *decoder) message(storage *cfb.Entry, p *parts, kind objectKind, depth i
 		attachments = attachments[:d.limits.MaxAttachments]
 		o.defect(DefectLimitReached)
 	}
+	var m *mapi.Message
 	opts = append(opts, mapi.WithProperties(o.bag),
 		mapi.WithRecipients(func() ([]*mapi.Recipient, error) {
 			out := make([]*mapi.Recipient, 0, len(recipients))
@@ -250,6 +260,11 @@ func (d *decoder) message(storage *cfb.Entry, p *parts, kind objectKind, depth i
 				r := mapi.NewRecipient()
 				r.Props = o.bag
 				d.apply(&r.Object, o)
+				// A row that did not read whole may lack its address or its type.
+				if !short && slices.ContainsFunc(rowDamage, func(c item.Code) bool { return o.seen[c] }) {
+					short = true
+					m.AddDefect(lost)
+				}
 				out = append(out, r)
 			}
 			return out, nil
@@ -265,8 +280,11 @@ func (d *decoder) message(storage *cfb.Entry, p *parts, kind objectKind, depth i
 			}
 			return out, nil
 		}))
-	m := mapi.NewMessage(opts...)
+	m = mapi.NewMessage(opts...)
 	d.apply(&m.Object, o)
+	if short {
+		m.AddDefect(lost)
+	}
 	return m, nil
 }
 

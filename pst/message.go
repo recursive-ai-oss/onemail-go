@@ -8,6 +8,7 @@ import (
 	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/mapi"
 	"recursiveai.org/go/onemail/pst/internal/ndbhook"
+	"recursiveai.org/go/onemail/pst/ltp"
 	"recursiveai.org/go/onemail/pst/ndb"
 )
 
@@ -270,7 +271,8 @@ func (t *tree) message(data, subnodes ndb.BID, sub ndb.NID, p item.Provenance, a
 		return nil, err
 	}
 	above = append(slices.Clip(above), data)
-	m := mapi.NewMessage(
+	var m *mapi.Message
+	m = mapi.NewMessage(
 		mapi.WithMaxDefects(t.s.limits.MaxDefects),
 		mapi.WithProperties(mapi.NewBag(props...)),
 		mapi.WithProvenance(p),
@@ -278,6 +280,18 @@ func (t *tree) message(data, subnodes ndb.BID, sub ndb.NID, p item.Provenance, a
 		mapi.WithRecipients(func() ([]*mapi.Recipient, error) {
 			if err := t.stale(); err != nil {
 				return nil, err
+			}
+			// A message has a recipient table (MS-PST section 2.4.5.3). One that
+			// is not there is lost if the message names recipients, or if its
+			// subnodes do not all read.
+			if _, ok := entries.Find(nidRecipientTable); !ok {
+				whole, err := ndbhook.SubnodesWhole(t.s.f, uint64(subnodes))
+				if err != nil {
+					return nil, err
+				}
+				if !whole || namesRecipients(m) {
+					own.say(mapi.DefectRecipientsIncomplete)
+				}
 			}
 			return t.recipients(entries, sub, own)
 		}),
@@ -296,16 +310,27 @@ func (t *tree) message(data, subnodes ndb.BID, sub ndb.NID, p item.Provenance, a
 	return m, nil
 }
 
+// namesRecipients reports that a display list of the message holds a name.
+func namesRecipients(m *mapi.Message) bool {
+	for _, id := range []mapi.ID{mapi.PidTagDisplayTo, mapi.PidTagDisplayCc, mapi.PidTagDisplayBcc} {
+		if s, ok := m.String(id); ok && s != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func isAttachment(e ndb.Subnode) bool { return e.NID.Type() == ndb.NIDTypeAttachment }
 
 // recipients reads the recipient table. A message without one has none.
-func (t *tree) recipients(entries ndb.Subnodes, sub ndb.NID, own *part) ([]*mapi.Recipient, error) {
+func (t *tree) recipients(entries ndb.Subnodes, sub ndb.NID, own *part) (out []*mapi.Recipient, err error) {
 	e, ok := entries.Find(nidRecipientTable)
 	if !ok {
 		return nil, nil
 	}
 	if _, spent := t.walk.spentFor(t.node); spent {
 		t.limit(own, sub<<16^nidRecipientTable)
+		own.say(mapi.DefectRecipientsIncomplete)
 		return nil, nil
 	}
 	r, err := t.s.open(e.Data, e.Sub, t.node, sub<<16^e.NID)
@@ -314,14 +339,26 @@ func (t *tree) recipients(entries ndb.Subnodes, sub ndb.NID, own *part) ([]*mapi
 	}
 	r.part = own
 	if !r.load(t) {
+		own.say(mapi.DefectRecipientsIncomplete)
 		return nil, nil
 	}
 	tc, err := r.table()
 	if tc == nil || err != nil {
+		own.say(mapi.DefectRecipientsIncomplete)
 		return nil, err
 	}
 	defer r.done()
-	var out []*mapi.Recipient
+	skipped := false
+	defer func() {
+		// Only a row matrix kept in a subnode of the table can lose its end
+		// without the heap saying so.
+		if e.Sub != 0 && beyondMatrix(tc, t.s.maxRows()) {
+			skipped = true
+		}
+		if skipped || r.faults > 0 || tableDamaged(r.h) {
+			own.say(mapi.DefectRecipientsIncomplete)
+		}
+	}()
 	for i := range tc.Len() {
 		if len(out) >= t.s.limits.MaxRecipients || int64(i) >= t.s.maxRows() {
 			r.report(DefectLimitReached)
@@ -332,6 +369,7 @@ func (t *tree) recipients(entries ndb.Subnodes, sub ndb.NID, own *part) ([]*mapi
 			return out, err
 		}
 		if !ok {
+			skipped = true
 			continue
 		}
 		if !t.load(0, 1) {
@@ -348,4 +386,33 @@ func (t *tree) recipients(entries ndb.Subnodes, sub ndb.NID, own *part) ([]*mapi
 		out = append(out, mapi.NewRecipient(props...))
 	}
 	return out, nil
+}
+
+// tableLoss are the defects of a table's heap by which rows or cells are not
+// there.
+var tableLoss = []item.Code{
+	ltp.DefectHeapUnreadable, ltp.DefectHeapBadHeader, ltp.DefectHeapBadSignature, ltp.DefectHeapPageMapInvalid,
+	ltp.DefectHeapBlockMissing, ltp.DefectHIDInvalid, ltp.DefectSubnodeMissing, ltp.DefectSubnodesUnreadable,
+	ltp.DefectValueUnreadable, ltp.DefectBTHBadHeader, ltp.DefectBTHTooDeep, ltp.DefectBTHNodeSize,
+	ltp.DefectBTHTooManyNodes, ltp.DefectTCBadInfo, ltp.DefectTCBadLayout, ltp.DefectTCRowOutOfRange,
+}
+
+// beyondMatrix walks the row index, which reports an entry that points beyond
+// the rows.
+func beyondMatrix(tc *ltp.TableContext, most int64) bool {
+	n := int64(0)
+	for _, err := range tc.Index() {
+		if err != nil {
+			return true
+		}
+		if n++; n > most {
+			break
+		}
+	}
+	return false
+}
+
+// tableDamaged reports that a table read from h lacks something.
+func tableDamaged(h *ltp.Heap) bool {
+	return slices.ContainsFunc(h.Defects(), func(d item.Defect) bool { return slices.Contains(tableLoss, d.Code) })
 }

@@ -18,6 +18,8 @@ type Object struct {
 	parent   *Object
 	declared int
 	found    []item.Defect
+	// lost is set by a DefectRecipientsIncomplete on a message.
+	lost bool
 }
 
 // CodePage returns the Windows code page of the object's 8-bit strings and the
@@ -170,7 +172,10 @@ func (o *Object) Binary(k Key) ([]byte, bool) {
 
 // AddDefect records something a container found wrong with the object, so that
 // [Message.Defects] reports it.
-func (o *Object) AddDefect(d item.Defect) { o.found = append(o.found, d) }
+func (o *Object) AddDefect(d item.Defect) {
+	o.lost = o.lost || d.Code == DefectRecipientsIncomplete
+	o.found = append(o.found, d)
+}
 
 // Message is a message or any other Outlook item. It implements [item.Item].
 type Message struct {
@@ -307,8 +312,20 @@ func (m *Message) RecipientTable() ([]*Recipient, error) {
 			r.parent = &m.Object
 		}
 		m.recipients, m.recipientsErr = append(list, m.recipients...), err
+		if err != nil {
+			m.AddDefect(item.Defect{Family: Family, Code: DefectRecipientsIncomplete, Offset: -1})
+		}
 	}
 	return m.recipients, m.recipientsErr
+}
+
+// RecipientsIncomplete reports that the recipient table of this message was
+// not read whole, so that recipients may be missing from it, or from their
+// addresses (see [DefectRecipientsIncomplete]). It reads the table. Embedded
+// messages answer for themselves.
+func (m *Message) RecipientsIncomplete() bool {
+	m.RecipientTable()
+	return m.lost
 }
 
 // AttachmentTable returns the attachments in table order. [Message.Attachments]

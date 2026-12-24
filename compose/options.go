@@ -43,6 +43,8 @@ const (
 	DefectAttachmentSkipped item.Code = "attachment-skipped"
 	// The original, or a message attached to it, was read short of a limit:
 	// recipients, text or attachments of it may be missing from the result.
+	// Also: not every recipient that a reply to all goes to, or that a
+	// forward lists or carries, could be read, through damage or a limit.
 	DefectOriginalIncomplete item.Code = "original-incomplete"
 	// A message was rebuilt from the shared view and may have lost detail.
 	DefectParentSynthesized item.Code = "parent-synthesized"

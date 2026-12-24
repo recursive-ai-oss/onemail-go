@@ -5,6 +5,7 @@ import (
 
 	cl "recursiveai.org/go/onemail/contentline"
 	"recursiveai.org/go/onemail/item"
+	"recursiveai.org/go/onemail/mapi"
 	"recursiveai.org/go/onemail/msg"
 	"recursiveai.org/go/onemail/pst"
 	"recursiveai.org/go/onemail/tnef"
@@ -180,6 +181,9 @@ func Fidelity(source SourceFamily, to item.Format) (cell FidelityCell, ok bool) 
 		properties = FidelityLost
 	}
 	add([]item.Code{CodeFolderNameChanged, CodeLimitExceeded})
+	if outlook || source == SourceMIME {
+		add([]item.Code{mapi.DefectRecipientsIncomplete})
+	}
 
 	switch {
 	case class != classMessage:

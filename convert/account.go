@@ -79,6 +79,14 @@ func (r *reporter) sweep(o *mapi.Object, path string, used, derived keySet, code
 	}
 }
 
+// recipients reports that not every recipient of m was read.
+func (r *reporter) recipients(m *mapi.Message, path string) {
+	if m.RecipientsIncomplete() {
+		r.Add(item.Loss{Family: item.FamilyMAPI, Name: "recipients", Path: path, Kind: item.LossDropped,
+			Code: mapi.DefectRecipientsIncomplete, Reason: "not every recipient was read"})
+	}
+}
+
 // property reports something about one property.
 func (r *reporter) property(k mapi.Key, path string, kind item.LossKind, code item.Code, reason string) {
 	r.Add(item.Loss{Family: item.FamilyMAPI, Name: lossName(k, nil), Kind: kind, Code: code, Reason: reason, Path: path})

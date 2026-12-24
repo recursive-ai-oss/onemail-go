@@ -341,6 +341,10 @@ func (e *encoder) stream(nodes []*node, n *node) error {
 	if err != nil {
 		return err
 	}
+	if !e.cfg.noRecipients && m.RecipientsIncomplete() {
+		e.losses = append(e.losses, item.Loss{Family: item.FamilyMAPI, Name: "recipients", Path: lossPath(n.path),
+			Kind: item.LossDropped, Code: mapi.DefectRecipientsIncomplete, Reason: "not every recipient was read"})
+	}
 	if len(recipients) > 0 && (n.depth > 0 || !e.cfg.noRecipients) {
 		var rows blob
 		rows.u32(uint32(len(recipients)))

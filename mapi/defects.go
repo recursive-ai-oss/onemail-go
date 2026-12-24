@@ -24,6 +24,11 @@ const (
 	// DefectLowerLayerDefect: a recipient table, attachment table or embedded
 	// message could not be read.
 	DefectLowerLayerDefect item.Code = "lower-layer-defect"
+	// DefectRecipientsIncomplete: not every recipient could be read, because
+	// the recipient table was cut, damaged or over a limit. Readers record it
+	// under their own family; [Message.RecipientsIncomplete] tells it of one
+	// message. Writers and conversions report it as a loss.
+	DefectRecipientsIncomplete item.Code = "recipients-incomplete"
 	// DefectEmbeddingTooDeep: messages are nested beyond what is examined.
 	DefectEmbeddingTooDeep item.Code = "embedding-too-deep"
 )

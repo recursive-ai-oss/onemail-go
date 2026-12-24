@@ -220,6 +220,7 @@ func (ex *exporter) message(m *mapi.Message, path string, depth int) (*eml.Entit
 	if err != nil {
 		return nil, err
 	}
+	ex.r.recipients(m, at(path, "recipient"))
 	derived := keys(mapi.PidTagRowid, mapi.PidTagObjectType, mapi.PidTagEntryId, mapi.PidTagSearchKey)
 	for i, r := range limited(&ex.r, recipients, ex.c.limits.MaxRecipients, "PidTagRecipientType", at(path, "recipient")) {
 		ex.r.sweep(&r.Object, at(path, "recipient"), addresses[i], derived, CodeNoInternetMapping)

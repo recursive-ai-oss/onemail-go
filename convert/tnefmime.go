@@ -277,6 +277,8 @@ func (im *importer) merge(out *mapi.Message, t tnefPart, path string, mimeHTML b
 		return strings.ToLower(r.EmailAddress())
 	}
 	if len(mine) == 0 {
+		// The stream's rows are all there is to go by.
+		im.r.recipients(m, at(path, "recipient"))
 		for _, r := range theirs {
 			n, _ := r.CodePage()
 			r.SetCodePage(n)

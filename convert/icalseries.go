@@ -299,6 +299,7 @@ func (ic *icalConv) task(cal *cl.Component, m *mapi.Message, task *mapi.Task) er
 	if err != nil {
 		return err
 	}
+	ic.r.recipients(m, "recipient")
 	for _, r := range limited(&ic.r, recipients, ic.c.limits.MaxRecipients, "PidTagRecipientType", "recipient") {
 		ic.r.sweep(&r.Object, "recipient", keys(), keys(), CodeNoICalMapping)
 	}

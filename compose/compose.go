@@ -164,8 +164,27 @@ func compose(orig item.Item, v verb, opts []Option) (*Result, error) {
 	if slices.ContainsFunc(orig.Defects(), func(d item.Defect) bool { return d.Code == limitReached }) {
 		c.defect(DefectOriginalIncomplete)
 	}
+	if recipientsLost(orig, r.consulted, v == forward, c.asAttached) {
+		c.defect(DefectOriginalIncomplete)
+	}
 	c.res.Report = c.losses.Report()
 	return &c.res, nil
+}
+
+// recipientsLost reports that recipients the new message depends on did not
+// all read: those a reply goes to, or those a forward lists or carries.
+func recipientsLost(orig item.Item, consulted, forwarded, attached bool) bool {
+	if m, ok := mapi.Of(orig); ok {
+		return (consulted || forwarded) && m.RecipientsIncomplete()
+	}
+	// A header limit of a MIME message cuts address lists. Attached, the
+	// message keeps its bytes.
+	if m, ok := orig.(*eml.Message); ok && m.Root != nil && (consulted || forwarded && !attached) {
+		return slices.ContainsFunc(m.Root.Defects(), func(d item.Defect) bool {
+			return d.Code == eml.DefectHeaderLimitExceeded || d.Code == eml.DefectHeaderFieldLimitExceeded
+		})
+	}
+	return false
 }
 
 // thread fills the fields that place the new message in the original's
@@ -846,7 +865,7 @@ func (c *composer) exported(it item.Item) (*eml.Message, item.LossReport, error)
 			if l.Code == convert.CodeAttachmentWithoutData || l.Code == convert.CodeAttachmentIncomplete {
 				c.defect(DefectAttachmentSkipped)
 			}
-			if l.Code == convert.CodeLimitExceeded {
+			if l.Code == convert.CodeLimitExceeded || l.Code == mapi.DefectRecipientsIncomplete {
 				c.defect(DefectOriginalIncomplete)
 			}
 		}

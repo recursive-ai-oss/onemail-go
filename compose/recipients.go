@@ -14,6 +14,9 @@ type recipients struct {
 	seen, own     map[string]bool
 	to, cc        []item.Address
 	unaddressable []item.Address
+	// consulted is set when the original's recipients are asked for, so that
+	// their not being whole matters.
+	consulted bool
 }
 
 func (c *composer) newRecipients() *recipients {
@@ -136,7 +139,9 @@ func (r *recipients) reply(orig item.Item, all bool) {
 	for _, a := range target {
 		own = own && r.own[strings.ToLower(a.Addr)]
 	}
+	r.consulted = all
 	if own {
+		r.consulted = true
 		target = orig.To()
 	}
 	if !all {
@@ -152,6 +157,7 @@ func (r *recipients) reply(orig item.Item, all bool) {
 		r.to, r.cc = r.cc, nil
 	}
 	if len(r.to) == 0 {
+		r.consulted = true
 		r.add(&r.to, orig.To(), false)
 	}
 	if len(r.to) == 0 {

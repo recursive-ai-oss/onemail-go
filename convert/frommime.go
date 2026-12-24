@@ -156,6 +156,12 @@ func (im *importer) message(m *eml.Message, path string, depth int) (*mapi.Messa
 	im.messages++
 	out := mapi.NewMessage()
 	root := m.Root
+	// A header limit cuts address lists.
+	if slices.ContainsFunc(root.Defects(), func(d item.Defect) bool {
+		return d.Code == eml.DefectHeaderLimitExceeded || d.Code == eml.DefectHeaderFieldLimitExceeded
+	}) {
+		im.mime("recipients", path, item.LossDropped, mapi.DefectRecipientsIncomplete, "the header was read short of a limit")
+	}
 	rootType, rootParams := root.ContentType()
 	class := "IPM.Note"
 	switch rootType {

@@ -46,6 +46,8 @@ type reading struct {
 	tree *tree
 	// part is the message the object belongs to; nil outside messages.
 	part *part
+	// faults counts what was reported: something not read, or read in part.
+	faults int
 }
 
 // keep charges the budget for something that will be kept, reporting when it
@@ -59,6 +61,7 @@ func (r *reading) keep(n int64) bool {
 }
 
 func (r *reading) report(c item.Code) {
+	r.faults++
 	r.s.log.add(defect(c), r.node, r.sub)
 	if r.part != nil {
 		r.part.say(c)

@@ -244,8 +244,11 @@ func (s *appendSink) Close() error {
 func writingLosses(e *StoreEntry, defects []item.Defect) {
 	for _, d := range defects {
 		kind := item.LossApproximated
-		if d.Code == pst.DefectPropertyAdded {
+		switch d.Code {
+		case pst.DefectPropertyAdded:
 			kind = item.LossInternal
+		case mapi.DefectRecipientsIncomplete:
+			kind = item.LossDropped
 		}
 		e.Losses = append(e.Losses, item.Loss{Family: item.FamilyMAPI, Name: d.File, Kind: kind, Code: d.Code,
 			Reason: "added, changed or left out in writing the PST"})

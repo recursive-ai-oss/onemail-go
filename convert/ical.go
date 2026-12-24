@@ -451,6 +451,7 @@ func (ic *icalConv) appointment(cal *cl.Component, m *mapi.Message, app *mapi.Ap
 	if err != nil {
 		return err
 	}
+	ic.r.recipients(m, "recipient")
 	attendees := limited(&ic.r, app.Attendees, ic.c.limits.MaxRecipients, "PidTagRecipientType", "recipient")
 	recipientUsed := keys(recipientKeys...)
 	response := app.Kind == mapi.MeetingAccepted || app.Kind == mapi.MeetingTentative || app.Kind == mapi.MeetingDeclined
