@@ -167,6 +167,10 @@ func TestRecipientsLostAreReported(t *testing.T) {
 	if _, err := b.Complete(); err != nil {
 		t.Fatal(err)
 	}
+	// An editor has the file to itself.
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
 	e, err := pst.OpenEditor(file.Name())
 	if err != nil {
 		t.Fatal(err)
