@@ -52,17 +52,21 @@ type run struct {
 	out   strings.Builder
 	euc   []byte
 	set   set
-	start int
+	start int // where the first pair stands in the input
+	next  int // where the next one does if nothing lies between
 	s     *issues
 }
 
 func (r *run) pair(c set, at int, a, b byte) {
-	if len(r.euc) > 0 && r.set != c {
+	// The offset of an issue is worked out from start, so a run holds only pairs
+	// that follow each other.
+	if len(r.euc) > 0 && (r.set != c || at != r.next) {
 		r.flush()
 	}
 	if len(r.euc) == 0 {
 		r.set, r.start = c, at
 	}
+	r.next = at + 2
 	if c == setJIS0212 {
 		r.euc = append(r.euc, 0x8F)
 	}
@@ -71,7 +75,16 @@ func (r *run) pair(c set, at int, a, b byte) {
 
 func (r *run) flush() {
 	if len(r.euc) > 0 {
-		r.out.WriteString(decodeWeb(r.set.table(), r.euc, r.start, r.s, InvalidISO2022))
+		var found issues
+		r.out.WriteString(decodeWeb(r.set.table(), r.euc, 0, &found, InvalidISO2022))
+		for _, i := range found.list {
+			// A pair of JIS X 0212 is three bytes in EUC and two in the input.
+			width := 2
+			if r.set == setJIS0212 {
+				width = 3
+			}
+			r.s.add(i.Kind, r.start+i.Offset/width*2)
+		}
 		r.euc = r.euc[:0]
 	}
 }

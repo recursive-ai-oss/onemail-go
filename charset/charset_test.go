@@ -71,12 +71,39 @@ func TestModifiedUTF7(t *testing.T) {
 	}
 }
 
+// An issue is placed in the input, however the bytes were regrouped to be
+// decoded.
+func TestIssueOffsets(t *testing.T) {
+	for _, c := range []struct {
+		label, in string
+		at        int
+	}{
+		// JIS X 0212, three bytes in EUC for two in the input.
+		{"iso-2022-jp-2", "\x1b$(DPPPPB&$(", 10},
+		// An escape between two pairs of one set.
+		{"iso-2022-jp", "\x1b$B0!\x1b$B))", 8},
+	} {
+		e, _ := Lookup(c.label)
+		_, issues := e.Decode([]byte(c.in))
+		if len(issues) == 0 || issues[len(issues)-1].Offset != c.at {
+			t.Errorf("%s %q: %v, want offset %d", c.label, c.in, issues, c.at)
+		}
+	}
+	// A run of modified UTF-7 is reported at its "&", closed or not.
+	for _, in := range []string{"a&AA-", "a&AA"} {
+		if _, issues := DecodeModifiedUTF7([]byte(in)); len(issues) != 1 || issues[0].Offset != 1 {
+			t.Errorf("%q: %v", in, issues)
+		}
+	}
+}
+
 func FuzzDecode(f *testing.F) {
 	labels := []string{"utf-8", "utf-7", "utf-16le", "utf-32be", "windows-1252", "cp437", "johab", "hz",
 		"iso-2022-jp", "iso-2022-jp-2", "cp50222", "iso-2022-kr", "gb18030", "big5", "euc-jp"}
 	for i, s := range []string{"+ZeU-x+", "\x1b$BF|\x1b(B\x1b.A\x1bNa", "~{VP~}~\n", "\x84\x41\xd9\x31\xf9\xfe", "\xff\xfe\x00\xd8"} {
 		f.Add(uint8(i), []byte(s))
 	}
+	f.Add(uint8(8), []byte("\x1b$(DPPPPB&$("))
 	f.Fuzz(func(t *testing.T, n uint8, b []byte) {
 		e, _ := Lookup(labels[int(n)%len(labels)])
 		text, issues := e.Decode(b)

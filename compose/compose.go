@@ -373,6 +373,12 @@ func (c *composer) content(orig item.Item, v verb) (*eml.Entity, error) {
 				return nil, err
 			}
 			for _, a := range list {
+				if a.ContentID != "" && !writableContentID(a.ContentID) {
+					if shown[a.ContentID] || v == forward || c.attach {
+						c.defect(DefectInvalidMessageIDDropped)
+					}
+					a.ContentID = ""
+				}
 				inline := a.ContentID != "" && shown[a.ContentID]
 				if !inline && v != forward && !c.attach {
 					continue
@@ -536,6 +542,20 @@ func (c *composer) message(h headers, root *eml.Entity) (*eml.Message, error) {
 		d.Date = time.Unix(0, 0)
 		h.date = time.Time{}
 	}
+	// A Subject that cannot be written as it stands is encoded below; until
+	// then a placeholder holds its place.
+	var encodeSubject bool
+	if d.Subject != "" {
+		if c.utf8 {
+			encodeSubject = !foldable("Subject", d.Subject)
+		} else {
+			_, err := eml.NewField("Subject", d.Subject)
+			encodeSubject = err != nil
+		}
+		if encodeSubject {
+			d.Subject = "x"
+		}
+	}
 	if h.topic != "" {
 		if err := addTopic(&d.Header, h.topic, c.utf8); err != nil {
 			return nil, err
@@ -551,6 +571,22 @@ func (c *composer) message(h headers, root *eml.Entity) (*eml.Message, error) {
 		return nil, err
 	}
 	fields := &draft.Root.Header
+	if encodeSubject {
+		f, err := encodedField("Subject", h.subject)
+		if err != nil {
+			return nil, err
+		}
+		i := 0
+		for g := range fields.All() {
+			if strings.EqualFold(g.Name(), "Subject") {
+				if err := fields.Replace(i, f); err != nil {
+					return nil, err
+				}
+				break
+			}
+			i++
+		}
+	}
 	fields.Del("Bcc")
 	if len(h.from) == 0 {
 		fields.Del("From")
@@ -588,7 +624,14 @@ func addTopic(h *eml.Header, topic string, raw bool) error {
 			return h.Insert(h.Len(), f)
 		}
 	}
-	return h.Add(name, topic)
+	if err := h.Add(name, topic); !errors.Is(err, eml.ErrInvalidHeader) {
+		return err
+	}
+	f, err := encodedField(name, topic)
+	if err != nil {
+		return err
+	}
+	return h.Insert(h.Len(), f)
 }
 
 // carry makes the part for one attachment of the original, or nil when it is
@@ -628,7 +671,10 @@ func (c *composer) carry(a item.Attachment, inline bool, depth int) (*eml.Entity
 		if !c.verify(a.Content, size) {
 			return nil, nil
 		}
-		return leafPart(a, inline, c.utf8)
+		// A raw name is one quoted string, which may not fit a line; RFC 2231
+		// continuations then carry all of it.
+		raw := c.utf8 && len(a.FileName)+strings.Count(a.FileName, `"`)+strings.Count(a.FileName, `\`) <= 900
+		return leafPart(a, inline, raw)
 	case a.Embedded != nil && depth < maxRebuilt:
 		it, eerr := a.Embedded()
 		if eerr != nil {
@@ -695,16 +741,11 @@ func leafPart(a item.Attachment, inline bool, utf8 bool) (*eml.Entity, error) {
 	d := eml.Attachment{FileName: a.FileName, ContentType: a.ContentType, ContentID: a.ContentID,
 		Inline: inline, Content: a.Content}
 	// What the original says may not be writable: its type falls back to
-	// plain bytes and its identifier is left out.
+	// plain bytes.
 	if t, _, ok := strings.Cut(d.ContentType, "/"); !ok || t == "multipart" {
 		d.ContentType = ""
 	} else if _, err := eml.NewPart(d.ContentType, nil); err != nil {
 		d.ContentType = ""
-	}
-	if strings.ContainsFunc(d.ContentID, func(r rune) bool {
-		return r == '<' || r == '>' || unicode.IsSpace(r) || unicode.IsControl(r)
-	}) {
-		d.ContentID = ""
 	}
 	nobody := []eml.Address{{Addr: "nobody@invalid"}}
 	m, err := (&eml.Draft{From: nobody, To: nobody, Text: " ", UTF8Headers: utf8,
@@ -904,9 +945,18 @@ func (c *composer) rebuild(it item.Item, depth int) (*eml.Message, error) {
 		for _, a := range list[:min(len(list), c.limits.MaxRecipients)] {
 			name := oneLine(a.Name)
 			if usableAddress(a.Addr) {
-				out = append(out, eml.Address{Name: name, Addr: a.Addr})
-			} else if name != "" {
-				out = append(out, eml.Address{Name: name, Group: true})
+				if m := (eml.Address{Name: name, Addr: a.Addr}); c.writableAddress(m) {
+					out = append(out, m)
+					continue
+				}
+				c.defect(DefectInvalidAddressDropped)
+			}
+			if name != "" {
+				if g := (eml.Address{Name: name, Group: true}); c.writableAddress(g) {
+					out = append(out, g)
+				} else {
+					c.defect(DefectInvalidAddressDropped)
+				}
 			}
 		}
 		return out
@@ -951,6 +1001,10 @@ func (c *composer) rebuild(it item.Item, depth int) (*eml.Message, error) {
 	}
 	var related, mixed []*eml.Entity
 	for _, a := range list {
+		if a.ContentID != "" && !writableContentID(a.ContentID) {
+			c.defect(DefectInvalidMessageIDDropped)
+			a.ContentID = ""
+		}
 		inline := a.Inline && a.ContentID != "" && parts[1] != nil
 		part, err := c.carry(a, inline, depth)
 		switch {

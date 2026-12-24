@@ -15,7 +15,8 @@ const Family item.Family = "compose"
 const (
 	// The original has no Message-ID, so there is no In-Reply-To.
 	DefectParentHasNoMessageID item.Code = "parent-has-no-message-id"
-	// An identifier that cannot be written was dropped.
+	// An identifier that cannot be written, of a message or of an attachment's
+	// content, was dropped.
 	DefectInvalidMessageIDDropped item.Code = "invalid-message-id-dropped"
 	// References was cut to [Limits.MaxReferences].
 	DefectReferencesTruncated item.Code = "references-truncated"

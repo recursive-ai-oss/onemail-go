@@ -41,7 +41,7 @@ func (r *recipients) add(dst *[]item.Address, list []item.Address, skipOwn bool)
 			}
 			continue
 		}
-		if !usableAddress(a.Addr) {
+		if !usableAddress(a.Addr) || !r.c.writableAddress(eml.Address{Name: a.Name, Addr: a.Addr}) {
 			r.c.defect(DefectInvalidAddressDropped)
 			continue
 		}

@@ -20,8 +20,13 @@ func checkOutput(t testing.TB, html string, allowRemote bool) {
 	}
 	loads := func(u string) {
 		t.Helper()
-		data := strings.HasPrefix(u, "data:image/")
-		remote := strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://")
+		// A scheme is the same in any case (RFC 3986 section 3.1).
+		scheme, rest := schemeOf(u), ""
+		if scheme != "" {
+			rest = u[len(scheme)+1:]
+		}
+		data := scheme == "data" && strings.HasPrefix(rest, "image/")
+		remote := (scheme == "http" || scheme == "https") && strings.HasPrefix(rest, "//")
 		if !data && !(remote && allowRemote) {
 			fail("loads %q", u)
 		}
@@ -258,11 +263,39 @@ func TestContentStaysInBox(t *testing.T) {
 	}
 }
 
+// Remote content is told by its scheme in any case: blocked, none of these
+// loads; allowed, the output passes the same check.
+func TestRemoteSchemesInAnyCase(t *testing.T) {
+	for _, in := range []string{
+		schemeCase,
+		`<img src="HTTP://eD1/a">`,
+		`<table background="hTtPs://eD1"><tr><td>x</td></tr></table>`,
+		`<p style="background:URL(HttpS://eD1)">x</p>`,
+		`<style>p{background-image:url("HTTPS://eD1")}</style><p>x</p>`,
+	} {
+		for _, allow := range []bool{false, true} {
+			var opts []Option
+			if allow {
+				opts = append(opts, AllowRemoteContent())
+			}
+			out := Sanitize(in, opts...).HTML
+			checkOutput(t, out, allow)
+			if got := strings.Contains(out, "eD1"); got != allow {
+				t.Errorf("%q with remote content %v: %q", in, allow, out)
+			}
+		}
+	}
+}
+
+const schemeCase = `<img srcset="javascript:x() 1|, httPs://eD1 2x,,data:image/svg+xml,x 3x">`
+
 func FuzzSanitize(f *testing.F) {
 	for _, html := range attacks {
 		f.Add(html, false)
 		f.Add(html, true)
 	}
+	f.Add(schemeCase, true)
+	f.Add(schemeCase, false)
 	// Font faces however they are spelled, cut off or wrapped: none is kept.
 	const face = `{font-family:Arial;src:url(https://example.org/f),local(Courier)}`
 	for _, name := range []string{"@font-face", `@\66ont-face`, `@font\-face`, "@FONT-FACE", "@/**/font-face", "@font-face x",

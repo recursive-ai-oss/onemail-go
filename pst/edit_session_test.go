@@ -409,6 +409,10 @@ func inject(t *testing.T, data []byte, kind int, r *rand.Rand) ([]byte, string) 
 				}
 			}
 		}
+		// Messages that all came out small offer no two subnodes to work on.
+		if entries == nil {
+			break
+		}
 		data = damage(t, data, func(db *ndb.Editor) {
 			p := r.Perm(len(entries))
 			x, y := p[0], p[1]
@@ -935,7 +939,10 @@ func FuzzEditSession(f *testing.F) {
 		f.Add(byte(kind), []byte{})
 	}
 	// Steering that keeps every size small: a store with no data tree to lose.
-	f.Add(byte(slices.Index(storeKinds, "lost-block")), bytes.Repeat([]byte{'Q'}, 512))
+	// The same steering leaves no message with two subnodes.
+	for _, kind := range []string{"lost-block", "lost-subnode", "attach-shared", "attach-uncounted"} {
+		f.Add(byte(slices.Index(storeKinds, kind)), bytes.Repeat([]byte{'Q'}, 512))
+	}
 	f.Fuzz(func(t *testing.T, kind byte, steer []byte) {
 		sequence(t, int(kind)%len(storeKinds), steer)
 	})

@@ -253,6 +253,7 @@ func DecodeModifiedUTF7(b []byte) (string, []Issue) {
 			out.WriteByte('&')
 			i++
 		default:
+			start := i
 			n, ok := decodeRun(b[i+1:], ',', &out)
 			i += n
 			if i+1 < len(b) && b[i+1] == '-' {
@@ -261,7 +262,7 @@ func DecodeModifiedUTF7(b []byte) (string, []Issue) {
 				ok = false
 			}
 			if !ok {
-				s.add(InvalidModifiedUTF7, i-n)
+				s.add(InvalidModifiedUTF7, start)
 			}
 		}
 	}

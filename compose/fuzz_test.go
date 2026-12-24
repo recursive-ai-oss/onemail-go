@@ -2,6 +2,7 @@ package compose
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,6 +32,7 @@ func FuzzCompose(f *testing.F) {
 	f.Add([]byte(original))
 	f.Add([]byte("From: =?utf-8?q?a=0D=0AX:?= <a@b>\r\nTo: \"a b\"@c, <@>\r\nSubject: Re[2]: x\r\nThread-Index: AQ==\r\nContent-Type: text/html\r\n\r\n<body a='>'><img src=cid:%41></body>"))
 	f.Add([]byte("Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: message/rfc822\r\n\r\nSubject: in\r\n\r\nx\r\n--b\r\nContent-Type: a/(\r\nContent-ID: <a b>\r\nContent-Disposition: attachment; filename*=utf-8''%0D%0A\r\n\r\ny\r\n--b--"))
+	f.Add([]byte("Subject: " + strings.Repeat("W", 1000) + "\r\n\r\nx"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		m, err := eml.Parse(data)
 		if err != nil {
