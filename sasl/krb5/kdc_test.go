@@ -76,18 +76,30 @@ func newKDC(t testing.TB) *kdc {
 	k.add(t, "krbtgt/EXAMPLE.TEST@EXAMPLE.TEST", "", AES256SHA384)
 	k.add(t, "smtp/mail.example.test@EXAMPLE.TEST", "", AES256SHA1)
 
+	// One port for both. Windows reserves ranges of ports for one protocol only,
+	// and hands out neighbours in turn, so each protocol gets to choose.
 	var udp net.PacketConn
 	var tcp net.Listener
 	for try := 0; ; try++ {
 		var err error
-		if tcp, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
-			t.Fatal(err)
+		if try%2 == 0 {
+			if tcp, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
+				t.Fatal(err)
+			}
+			if udp, err = net.ListenPacket("udp", tcp.Addr().String()); err == nil {
+				break
+			}
+			tcp.Close()
+		} else {
+			if udp, err = net.ListenPacket("udp", "127.0.0.1:0"); err != nil {
+				t.Fatal(err)
+			}
+			if tcp, err = net.Listen("tcp", udp.LocalAddr().String()); err == nil {
+				break
+			}
+			udp.Close()
 		}
-		if udp, err = net.ListenPacket("udp", tcp.Addr().String()); err == nil {
-			break
-		}
-		tcp.Close()
-		if try == 20 {
+		if try == 40 {
 			t.Fatal(err)
 		}
 	}
