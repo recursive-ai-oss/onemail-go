@@ -9,6 +9,7 @@ import (
 	pgp "recursiveai.org/go/onecrypto/openpgp"
 	"recursiveai.org/go/onecrypto/openpgp/packet"
 	"recursiveai.org/go/onemail/crypto/openpgp"
+	"recursiveai.org/go/onemail/eml"
 )
 
 // RFC 3156 section 5: the second part of a signed message holds the signature.
@@ -46,13 +47,14 @@ func TestSignaturePartHoldsOnlySignatures(t *testing.T) {
 	}{
 		"as signed":       {block, true},
 		"text around it":  {"a note\r\n" + block + "\r\nanother", true},
-		"a key after it":  {block + "\r\n" + key, false},
+		"a key after it":  {block + "\r\n" + key, true},
 		"a key before it": {key + "\r\n" + block, false},
 		"two blocks":      {block + "\r\n" + block, true},
 		// RFC 9580 section 6.2: a header line starts its line, so this is text.
-		"an indented second": {block + "\r\n  " + block, true},
-		"message armor":      {strings.TrimSpace(message.String()), false},
-		"key packets inside": {armorSignature(t, append(dearmor(t, block), dearmor(t, string(public))...)), false},
+		"an indented second":       {block + "\r\n  " + block, true},
+		"not a key in a key block": {block + "\r\n" + armorAs(t, packet.ArmorPublicKey, dearmor(t, block)), false},
+		"message armor":            {strings.TrimSpace(message.String()), false},
+		"key packets inside":       {armorSignature(t, append(dearmor(t, block), dearmor(t, string(public))...)), false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := p.open(t, parse(t, signed[:start]+c.part+signed[end:]))
@@ -76,8 +78,13 @@ func TestSignaturePartHoldsOnlySignatures(t *testing.T) {
 
 func armorSignature(t testing.TB, data []byte) string {
 	t.Helper()
+	return armorAs(t, packet.ArmorSignature, data)
+}
+
+func armorAs(t testing.TB, label string, data []byte) string {
+	t.Helper()
 	var b bytes.Buffer
-	w, err := packet.NewArmorWriter(&b, packet.ArmorSignature, nil)
+	w, err := packet.NewArmorWriter(&b, label, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,6 +147,47 @@ func TestSignatureBlocks(t *testing.T) {
 		t.Errorf("within the limit: %v", r.Verify())
 	}
 	if r := open(good+"\r\n"+both(good, other)[1], limits); r.Layers[0].Status != openpgp.StatusLimitExceeded {
+		t.Errorf("over the limit: %s", r.Layers[0].Status)
+	}
+}
+
+// A public key that comes with a signature (RFC 9580 section 10.4 puts only
+// signatures there) is passed over: it proves nothing about who signed.
+func TestKeyBesideSignature(t *testing.T) {
+	p := cast(t)
+	stranger := newKey(t, "Alice <alice@example.org>")
+	withKey := func(by *pgp.Certificate) (*eml.Message, string) {
+		s := text(t, sign(t, by, parse(t, plain("alice@example.org", "x\r\n"))))
+		public, err := by.Armored()
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := strings.ReplaceAll(strings.TrimSpace(string(public)), "\n", "\r\n")
+		const last = "-----END PGP SIGNATURE-----"
+		return parse(t, strings.Replace(s, last, last+"\r\n"+key, 1)), key
+	}
+	const note = "A public key came along with the signature and was not used."
+
+	m, _ := withKey(p.alice)
+	r := p.open(t, m)
+	if s := openpgp.StatusHTML(r); r.Verify() != nil || !r.Authenticated() || !strings.Contains(s, `"ok"`) || !strings.Contains(s, note) {
+		t.Errorf("known signer: %v %s", r.Verify(), s)
+	}
+
+	m, key := withKey(stranger)
+	r = p.open(t, m)
+	s := openpgp.StatusHTML(r)
+	if r.Verify() == nil || r.Authenticated() || len(r.Signers) != 1 || r.Signers[0].Certificate != nil ||
+		r.Signers[0].Status != pgp.StatusNoKey || r.Layers[0].Status != openpgp.StatusSignerUnknown {
+		t.Errorf("stranger: %v, %d signers, %s", r.Verify(), len(r.Signers), r.Layers[0].Status)
+	}
+	if !strings.Contains(s, "which you have not supplied") || !strings.Contains(s, note) || strings.Contains(s, `"ok"`) {
+		t.Error(s)
+	}
+
+	// The limit on armored data is for the key block too.
+	limits := openpgp.WithLimits(openpgp.Limits{MaxArmoredBytes: int64(len(dearmor(t, key))) - 1})
+	if r := p.open(t, m, limits); r.Layers[0].Status != openpgp.StatusLimitExceeded {
 		t.Errorf("over the limit: %s", r.Layers[0].Status)
 	}
 }

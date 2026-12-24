@@ -430,7 +430,8 @@ func (o *opener) detached(l *Layer, e *eml.Entity) (*eml.Message, error) {
 		return o.content(l, signed)
 	}
 	// VerifyDetached gets the part as it is, so that it reads every signature
-	// block and refuses any other kind.
+	// block, passes over public keys that follow them, without trusting them,
+	// and refuses any other kind.
 	// For the limit on armored data.
 	if err = o.armoredWithin(sig); err != nil {
 		l.fail(statusOf(err), err)
@@ -463,6 +464,7 @@ func (o *opener) detached(l *Layer, e *eml.Entity) (*eml.Message, error) {
 		l.fail(statusOf(err), err)
 		return o.content(l, signed)
 	}
+	l.keyIgnored = res.IgnoredKeyBlocks > 0
 	o.judged(l, res.Signatures, StatusValid)
 	switch {
 	case l.Micalg == "":
@@ -474,13 +476,13 @@ func (o *opener) detached(l *Layer, e *eml.Entity) (*eml.Message, error) {
 }
 
 // armoredWithin applies the limit on an armored block to every block of a
-// signature part. A later block that cannot be decoded is left to
-// [pgp.VerifyDetached] to refuse.
+// signature part, public keys included. A later block that cannot be decoded
+// is left to [pgp.VerifyDetached] to refuse.
 func (o *opener) armoredWithin(data []byte) error {
 	if _, err := o.dearmor(data); err != nil {
 		return err
 	}
-	header := []byte("\n-----BEGIN " + packet.ArmorSignature + "-----")
+	header := []byte("\n-----BEGIN PGP ")
 	for at := bytes.Index(data, header); at >= 0; at = bytes.Index(data, header) {
 		data = data[at+1:]
 		if a, err := packet.DecodeArmor(data, nil); err == nil && int64(len(a.Data)) > o.cfg.limits.armored() {

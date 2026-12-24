@@ -169,6 +169,8 @@ func (s *SignerResult) Created() time.Time { return s.Signature.Created }
 type Layer struct {
 	// encryptedTo is the certificate whose key opened this layer.
 	encryptedTo []byte
+	// keyIgnored reports a public key that came along with the signature.
+	keyIgnored bool
 
 	Kind   LayerKind
 	Status Status

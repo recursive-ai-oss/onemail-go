@@ -63,6 +63,9 @@ func StatusHTML(r *Result) string {
 			say("The signature uses weak algorithms.")
 		}
 	}
+	if slices.ContainsFunc(r.Layers, func(l *Layer) bool { return l.keyIgnored }) {
+		say("A public key came along with the signature and was not used.")
+	}
 	if r.Encrypted() && len(signed) == 0 {
 		say("Encrypted but not signed: nothing shows who wrote it.")
 	}
