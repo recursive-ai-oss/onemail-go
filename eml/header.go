@@ -152,6 +152,11 @@ type Header struct {
 	// eol is the line ending new fields take; changed is set by edits.
 	eol     string
 	changed bool
+	// grown is the list this header last allocated to append to, and self the
+	// header that did. While both still hold, no other value shares the room
+	// past the fields, and appending need not copy them.
+	grown []Field
+	self  *Header
 }
 
 // Len returns the number of fields.

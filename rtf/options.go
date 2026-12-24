@@ -20,7 +20,7 @@ type Limits struct {
 	// plain text it returns. Default 64 MiB.
 	MaxTextBytes int
 	// MaxNodes is the most paragraphs, text runs, cells and pictures [ToHTML]
-	// builds. Default 1,000,000.
+	// builds. Default 250,000.
 	MaxNodes int
 	// MaxPictureBytes is the largest picture [ToHTML] keeps. Default 16 MiB.
 	MaxPictureBytes int
@@ -75,7 +75,7 @@ func newOptions(opts []Option) options {
 	}
 	setLimit(&l.MaxGroupDepth, 1000)
 	setLimit(&l.MaxTextBytes, 64<<20)
-	setLimit(&l.MaxNodes, 1_000_000)
+	setLimit(&l.MaxNodes, 250_000)
 	setLimit(&l.MaxPictureBytes, 16<<20)
 	setLimit(&l.MaxTotalPictureBytes, 64<<20)
 	setLimit(&l.MaxDefects, 256)

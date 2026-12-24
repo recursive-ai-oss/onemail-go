@@ -36,7 +36,7 @@ type Page struct {
 // render fails; a failure of w itself may leave a part of the file.
 //
 // The errors are those of reading the item and of w, [ErrOptions],
-// [ErrPageLimit], [ErrTimeLimit] and [ErrEngine].
+// [ErrPageLimit], [ErrSizeLimit], [ErrTimeLimit] and [ErrEngine].
 func PDF(w io.Writer, it item.Item, opts ...Option) (Result, error) {
 	return PDFContext(context.Background(), w, it, opts...)
 }
@@ -49,6 +49,9 @@ func PDFContext(ctx context.Context, w io.Writer, it item.Item, opts ...Option) 
 	}
 	defer j.finish(&res, &err)
 	if err := j.build(it); err != nil {
+		return Result{}, err
+	}
+	if err := j.fits(); err != nil {
 		return Result{}, err
 	}
 
@@ -119,6 +122,9 @@ func PNGContext(ctx context.Context, it item.Item, page func(Page) error, opts .
 		return Result{}, fmt.Errorf("%w: a page of %.0f by %.0f pixels", ErrOptions, pw, ph)
 	}
 	if err := j.build(it); err != nil {
+		return Result{}, err
+	}
+	if err := j.fits(); err != nil {
 		return Result{}, err
 	}
 
@@ -255,6 +261,53 @@ func (j *job) build(it item.Item) error {
 		}
 	}
 	return j.ctx.Err()
+}
+
+// fits refuses a document whose layout would cost out of proportion, before
+// any of it is done. A new line counts wherever it stands, since whether it
+// breaks a line depends on styles.
+func (j *job) fits() error {
+	most := j.o.limits.MaxElements
+	elements := 0
+	for rest := j.doc; elements <= most; elements++ {
+		i := strings.IndexByte(rest, '<')
+		if i < 0 {
+			break
+		}
+		rest = rest[i+1:]
+		// An end tag makes nothing of its own.
+		if strings.HasPrefix(rest, "/") {
+			elements--
+		}
+	}
+	if elements > most || strings.Count(j.doc, "\n") > most-elements {
+		return fmt.Errorf("%w: %w", ErrSizeLimit, &item.LimitError{Limit: "elements and lines", Max: int64(most)})
+	}
+	// Every selector may be tried against every element.
+	if selectors := selectorCount(j.doc); selectors > 0 && elements > matchesPerElement*most/selectors {
+		return fmt.Errorf("%w: %w", ErrSizeLimit,
+			&item.LimitError{Limit: "selectors times elements", Max: int64(matchesPerElement * most)})
+	}
+	return nil
+}
+
+// matchesPerElement times Limits.MaxElements is the most pairs of a selector
+// and an element a document may hold.
+const matchesPerElement = 100
+
+// selectorCount counts the selectors of the style elements of doc, a comma
+// or a rule's opening brace for each.
+func selectorCount(doc string) int {
+	n := 0
+	for {
+		_, rest, ok := strings.Cut(doc, "<style")
+		if !ok {
+			return n
+		}
+		sheet, after, _ := strings.Cut(rest, "</style")
+		n += strings.Count(sheet, "{") + strings.Count(sheet, ",")
+		doc = after
+	}
 }
 
 // oneLine makes a subject fit for a title.

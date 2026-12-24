@@ -160,7 +160,9 @@ func (m *Message) reader() (*TextReader, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &TextReader{chain: newChain(s, m.TextOffset, int64(m.DeclaredLength), m.Record.Offset), closer: closer}, nil
+	t := &TextReader{chain: newChain(s, m.TextOffset, int64(m.DeclaredLength), m.Record.Offset), closer: closer}
+	t.chain.budget, t.chain.message = s.texts, m.Position
+	return t, nil
 }
 
 // Open returns a [TextReader] over the message as stored, headers first. Close
@@ -206,6 +208,7 @@ func (m *Message) raw() ([]byte, Chain, error) {
 	}
 	defer r.Close()
 	walk := newChain(r.chain.src, m.TextOffset, int64(m.DeclaredLength), m.Record.Offset)
+	walk.budget, walk.message = r.chain.budget, m.Position
 	c, err := walk.measure()
 	if err != nil {
 		return nil, c, err

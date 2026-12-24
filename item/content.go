@@ -77,8 +77,8 @@ func (b *Body) Text() (string, error) {
 }
 
 // Incomplete reports whether c is known to hold less than what it stands for,
-// part of it having been lost to damage: a truncated stream, or missing blocks
-// of a store. A Content says so by having a method Incomplete() bool; one
+// part of it having been lost to damage, as with a truncated stream or missing
+// blocks of a store, or left out by a limit. A Content says so by having a method Incomplete() bool; one
 // without that method is taken to be whole. Bytes that are all there but wrong,
 // as a failed checksum shows, are not incomplete.
 func Incomplete(c Content) bool {

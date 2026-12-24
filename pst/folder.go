@@ -2,6 +2,7 @@ package pst
 
 import (
 	"errors"
+	"io"
 	"iter"
 	"slices"
 	"strings"
@@ -320,13 +321,8 @@ func (s *Store) readFolders() error {
 			}
 			if c, ok := tc.Column(uint16(mapi.PidTagDisplayName)); ok {
 				if v, ok := row.Cell(c); ok {
-					p, ok, err := r.property(c.ID, c.Type, v)
-					if err != nil {
+					if child.name, err = s.rowName(r, c, v, child.id); err != nil {
 						return false, err
-					}
-					if ok {
-						o := mapi.Object{Props: mapi.NewBag(p)}
-						child.name, _ = o.String(mapi.PidTagDisplayName)
 					}
 				}
 			}
@@ -340,6 +336,46 @@ func (s *Store) readFolders() error {
 		slices.Reverse(stack[first:])
 	}
 	return nil
+}
+
+// rowName returns the name a hierarchy table row gives a folder, cut as
+// [Store.cutName] cuts it. Of a name held outside the heap, which is far longer
+// than any folder's, only the start is read: every row may name the same one.
+func (s *Store) rowName(r *reading, c ltp.Column, v ltp.Value, id ndb.NID) (string, error) {
+	var p mapi.Property
+	var ok bool
+	var err error
+	if most := s.limits.MaxFolderName; v.Storage() == ltp.InSubnode && c.Type != mapi.TypeObject && most < 1<<20 {
+		rc, openErr := v.Open()
+		if errorIsUnreadable(openErr) {
+			r.report(DefectValueUnreadable)
+			return "", nil
+		}
+		if openErr != nil {
+			return "", openErr
+		}
+		defer rc.Close()
+		// Two bytes of UTF-16 make at least one of UTF-8, so this is enough to
+		// tell a name that is too long.
+		raw, readErr := io.ReadAll(io.LimitReader(rc, int64(2*most+4)))
+		if errorIsUnreadable(readErr) {
+			r.report(DefectValueUnreadable)
+			return "", nil
+		}
+		if readErr != nil {
+			return "", readErr
+		}
+		p, ok, err = r.made(c.ID, c.Type, raw)
+	} else {
+		p, ok, err = r.property(c.ID, c.Type, v)
+	}
+	if !ok || err != nil {
+		return "", err
+	}
+	o := mapi.Object{Props: mapi.NewBag(p)}
+	name, _ := o.String(mapi.PidTagDisplayName)
+	// The name may be all that is kept of the value it was read from.
+	return strings.Clone(s.cutName(name, id)), nil
 }
 
 // cutName bounds a folder's name, which a path repeats for every folder under

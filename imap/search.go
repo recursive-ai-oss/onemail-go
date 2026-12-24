@@ -335,7 +335,9 @@ func (c *Client) Search(ctx context.Context, criteria Criteria, opts ...SearchOp
 					res.ModSeq = n
 				case "ALL":
 					if set, err := ParseSeqSet(i.Value.Text()); err == nil {
-						if set.Count(0) > uint64(maxItems) {
+						// Held against what is left, so that a set that does not
+						// fit is not expanded: a line may name four billion.
+						if tooMany || set.Count(0) > uint64(maxItems-len(res.Numbers)) {
 							tooMany = true
 						} else {
 							take(set.Numbers(0, -1))

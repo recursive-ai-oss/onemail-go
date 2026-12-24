@@ -56,6 +56,9 @@ const (
 	// DefectUnlistedFile: a store holds a message file that Folders.dbx does
 	// not name. It is listed as a folder of its own.
 	DefectUnlistedFile item.Code = "dbx-unlisted-file"
+	// DefectTextLimit: the message is cut because the messages of its file
+	// together reach Limits.MaxTotalTextBytes.
+	DefectTextLimit item.Code = "dbx-text-limit-exceeded"
 	// DefectFolderLimit: Folders.dbx lists more folders than
 	// Limits.MaxFolders.
 	DefectFolderLimit item.Code = "dbx-folder-limit-exceeded"

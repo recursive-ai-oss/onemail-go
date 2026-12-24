@@ -20,18 +20,30 @@ type Limits struct {
 	// in one attribute. Default 256 Mi.
 	MaxTextLength int
 	// MaxRecordBytes is the memory one record may take: its names, attributes
-	// and text. Default 256 MiB.
+	// and text. Default 64 MiB.
 	MaxRecordBytes int64
 	// MaxExpansionRatio is the decompressed bytes of an entry for each
 	// compressed byte, judged past 32 MiB. Default 1000.
 	MaxExpansionRatio int64
+	// MaxRecords is the number of records read from one record file; those
+	// after it are left out. Default 1024 and one for each byte the file takes
+	// in the archive.
+	MaxRecords int
 	// MaxEntries is the number of zip entries read. Default 50,000,000.
 	MaxEntries int64
 	// MaxDirectoryBytes is the size of the zip directory read. Default 4 GiB.
 	MaxDirectoryBytes int64
-	// MaxTotalBytes is the declared decompressed size of the entries together.
-	// An entry that would pass it is left out. Default 1 TiB.
+	// MaxTotalBytes is the declared decompressed size of the entries together,
+	// counted in the order of the zip directory. An entry that would pass it is
+	// left out. It keeps what reading a small file costs small: many entries
+	// that each expand far would otherwise add up. Default 128 MiB, or 64 times
+	// the file if that is more.
 	MaxTotalBytes int64
+	// MaxDecoderBytes is the memory the decompressor of one entry may set up,
+	// for the methods whose entries say how much that is (LZMA and PPMd).
+	// Outlook uses neither. An entry that asks for more is left out. Default
+	// 16 MiB.
+	MaxDecoderBytes int64
 	// MaxRecoveryBytes bounds the bytes [WithRecovery] passes over or reads
 	// again while it searches a damaged file. Default 16 GiB.
 	MaxRecoveryBytes int64
@@ -52,11 +64,11 @@ func DefaultLimits() Limits {
 		MaxXMLDepth:       64,
 		MaxElements:       1_000_000,
 		MaxTextLength:     256 << 20,
-		MaxRecordBytes:    256 << 20,
+		MaxRecordBytes:    64 << 20,
 		MaxExpansionRatio: 1000,
 		MaxEntries:        50_000_000,
 		MaxDirectoryBytes: 4 << 30,
-		MaxTotalBytes:     1 << 40,
+		MaxDecoderBytes:   16 << 20,
 		MaxRecoveryBytes:  16 << 30,
 		MaxFolders:        100_000,
 		MaxFolderDepth:    64,
@@ -106,9 +118,13 @@ func newConfig(opts []Option) config {
 	l.MaxTextLength = bound(l.MaxTextLength, d.MaxTextLength, math.MaxInt)
 	l.MaxRecordBytes = bound(l.MaxRecordBytes, d.MaxRecordBytes, math.MaxInt64)
 	l.MaxExpansionRatio = bound(l.MaxExpansionRatio, d.MaxExpansionRatio, math.MaxInt64)
+	// Zero stays: the default depends on the size of the record file.
+	l.MaxRecords = bound(l.MaxRecords, 0, math.MaxInt)
 	l.MaxEntries = bound(l.MaxEntries, d.MaxEntries, math.MaxInt64)
 	l.MaxDirectoryBytes = bound(l.MaxDirectoryBytes, d.MaxDirectoryBytes, math.MaxInt64)
-	l.MaxTotalBytes = bound(l.MaxTotalBytes, d.MaxTotalBytes, math.MaxInt64)
+	// Zero stays: the default depends on the size of the file.
+	l.MaxTotalBytes = bound(l.MaxTotalBytes, 0, math.MaxInt64)
+	l.MaxDecoderBytes = bound(l.MaxDecoderBytes, d.MaxDecoderBytes, -1)
 	l.MaxRecoveryBytes = bound(l.MaxRecoveryBytes, d.MaxRecoveryBytes, -1)
 	l.MaxFolders = bound(l.MaxFolders, d.MaxFolders, math.MaxInt)
 	l.MaxFolderDepth = bound(l.MaxFolderDepth, d.MaxFolderDepth, math.MaxInt)

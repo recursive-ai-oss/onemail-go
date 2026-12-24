@@ -271,6 +271,8 @@ func (l *live) covers(at int64) bool {
 func survey(src *source) (*live, error) {
 	quiet := *src
 	quiet.log = &defectLog{max: src.limits.MaxDefects}
+	// Recovery gives each segment to one message of its own accord.
+	quiet.texts = nil
 	// All of a live message is live, however much of it a reader is given.
 	quiet.limits.MaxMessageBytes = math.MaxInt64
 	l := &live{segments: map[int64]bool{}, texts: map[[sha256.Size]byte]bool{}}

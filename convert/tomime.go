@@ -207,10 +207,9 @@ func (ex *exporter) message(m *mapi.Message, path string, depth int) (*eml.Entit
 	if err := header.Set("MIME-Version", "1.0"); err != nil {
 		return nil, err
 	}
-	for i, f := range fields(header) {
-		if err := root.Header.Insert(i, f); err != nil {
-			return nil, err
-		}
+	// The message's fields stand before those of the body.
+	if err := root.Header.InsertAll(0, fields(header)...); err != nil {
+		return nil, err
 	}
 
 	// What a recipient row says beyond the address has no header field. In a

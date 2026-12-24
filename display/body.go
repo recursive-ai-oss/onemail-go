@@ -432,7 +432,7 @@ func candidates(it item.Item, o *options) (bodies, error) {
 
 func stored(kind BodyKind, contentType string, b *item.Body, o *options) (Body, error) {
 	text, cut, err := readBody(b, o.limits.MaxInput)
-	return Body{Kind: kind, ContentType: contentType, Charset: b.Charset, Text: text, Truncated: cut}, err
+	return Body{Kind: kind, ContentType: contentType, Charset: b.Charset, Text: text, Truncated: cut || item.Incomplete(b.Content)}, err
 }
 
 // unwrapped returns what the rich text body of an item wraps or can be
@@ -467,5 +467,12 @@ func unwrapped(it item.Item, o *options) (Body, error) {
 	if err != nil || c.HTML == "" {
 		return Body{}, nil
 	}
-	return made(HTMLBody, "text/html", c.HTML, OriginRTFConverted), nil
+	body := made(HTMLBody, "text/html", c.HTML, OriginRTFConverted)
+	for _, d := range c.Defects {
+		if d.Code == rtf.DefectContentLimitExceeded {
+			body.Truncated = true
+			body.Defects = append(body.Defects, d)
+		}
+	}
+	return body, nil
 }

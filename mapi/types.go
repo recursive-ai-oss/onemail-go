@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"recursiveai.org/go/onemail/internal/brief"
 )
 
 // PropType is the type of a property value (MS-OXCDATA section 2.11.1). Types
@@ -161,10 +163,11 @@ type PropertyName struct {
 }
 
 // String returns the set and the name, such as
-// "00062002-0000-0000-c000-000000000046/0x8208".
+// "00062002-0000-0000-c000-000000000046/0x8208". A name of more than 256
+// bytes is cut and ends in an ellipsis, here and in loss reports.
 func (n PropertyName) String() string {
 	if n.Name != "" {
-		return n.Set.String() + "/" + n.Name
+		return n.Set.String() + "/" + brief.Name(n.Name)
 	}
 	return fmt.Sprintf("%s/0x%04X", n.Set, n.LID)
 }

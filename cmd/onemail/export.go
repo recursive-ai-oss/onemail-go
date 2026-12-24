@@ -145,12 +145,13 @@ type layout struct {
 	root  string
 	names map[string]string // source path, NUL separated, to output path
 	taken map[string]bool   // output paths in lower case
+	next  map[string]int    // how many numbered forms of a path are taken
 	n     int
 }
 
 func newLayout(root string) *layout {
 	// "_items" is where calendar and contact items go.
-	return &layout{root: root, names: map[string]string{}, taken: map[string]bool{"_items": true}}
+	return &layout{root: root, names: map[string]string{}, next: map[string]int{}, taken: map[string]bool{"_items": true}}
 }
 
 // maxDepth is how many levels of folders are kept apart; deeper ones share the
@@ -181,8 +182,10 @@ func (l *layout) directory(folder []string) string {
 
 func (l *layout) unique(path string) string {
 	out := path
-	for i := 2; l.taken[strings.ToLower(out)]; i++ {
-		out = path + "~" + strconv.Itoa(i)
+	// The number to try next is kept, so that many of one name cost no more
+	// than as many names.
+	for key := strings.ToLower(path); l.taken[strings.ToLower(out)]; l.next[key]++ {
+		out = path + "~" + strconv.Itoa(l.next[key]+2)
 	}
 	l.taken[strings.ToLower(out)] = true
 	return out
@@ -209,6 +212,7 @@ type exporter struct {
 	// mailboxes maps a source folder to its Maildir++ folder.
 	mailboxes map[string]string
 	taken     map[string]bool
+	next      map[string]int // for mailbox names, as layout.next
 	// document is the calendar or card file written last.
 	document *contentline.Document
 }
@@ -247,7 +251,7 @@ func exportCommand(args []string, w io.Writer) error {
 		return err
 	}
 	x := &exporter{format: format, noOther: noOther, out: newLayout(output), report: r,
-		mboxes: map[string]bool{}, mailboxes: map[string]string{}, taken: map[string]bool{}}
+		mboxes: map[string]bool{}, mailboxes: map[string]string{}, taken: map[string]bool{}, next: map[string]int{}}
 	if format == "maildir" {
 		if x.store, err = maildir.NewStore(maildir.Dir(output)); err != nil {
 			return err
@@ -398,8 +402,8 @@ func (x *exporter) mailbox(folder []string) string {
 		parts = append(parts, p)
 	}
 	name := strings.Join(parts, ".")
-	for i := 2; name != "" && x.taken[strings.ToLower(name)]; i++ {
-		name = strings.Join(parts, ".") + "~" + strconv.Itoa(i)
+	for base := name; name != "" && x.taken[strings.ToLower(name)]; x.next[strings.ToLower(base)]++ {
+		name = base + "~" + strconv.Itoa(x.next[strings.ToLower(base)]+2)
 	}
 	x.taken[strings.ToLower(name)] = true
 	x.mailboxes[key] = name

@@ -406,17 +406,24 @@ func (d *decoder) object(p *parts, kind objectKind) (*object, error) {
 			}
 		}
 	}
-	count := 0
-	used := make(map[uint32]bool, len(entries)/entrySize)
-	for ; len(entries) >= entrySize; entries = entries[entrySize:] {
-		if count == d.limits.MaxProperties {
-			o.once(DefectLimitReached)
-			break
-		}
-		count++
-		e := entries[:entrySize]
+	count := len(entries) / entrySize
+	if count > d.limits.MaxProperties {
+		count = d.limits.MaxProperties
+		o.once(DefectLimitReached)
+	}
+	// A tag entered twice counts once, as its last entry: the entries share one
+	// value stream and one name, which each of them would otherwise give again.
+	last := make(map[uint32]int, count)
+	for i := range count {
+		last[binary.LittleEndian.Uint32(entries[i*entrySize:])] = i
+	}
+	for i := range count {
+		e := entries[i*entrySize:][:entrySize]
 		tag := binary.LittleEndian.Uint32(e)
-		used[tag] = true
+		if last[tag] != i {
+			o.once(mapi.DefectAmbiguousDuplicateProperty)
+			continue
+		}
 		if err := d.property(o, kind, tag, e[4:], false); err != nil {
 			return nil, err
 		}
@@ -424,7 +431,7 @@ func (d *decoder) object(p *parts, kind objectKind) (*object, error) {
 	// Streams without an entry, in tag order.
 	for _, tag := range slices.Sorted(maps.Keys(p.values)) {
 		t := mapi.PropType(tag)
-		if used[tag] {
+		if _, used := last[tag]; used {
 			// A value of fixed width lives in its entry; a stream of the same tag is
 			// no part of the format.
 			if inlineSize(t) > 0 {
@@ -450,7 +457,7 @@ func (d *decoder) object(p *parts, kind objectKind) (*object, error) {
 	var stray *elementKey
 	for k := range p.elements {
 		t := mapi.PropType(k.tag)
-		if p.values[k.tag] == nil && !used[k.tag] || !multiple(t) || lengthSize(t.Element()) == 0 {
+		if _, used := last[k.tag]; p.values[k.tag] == nil && !used || !multiple(t) || lengthSize(t.Element()) == 0 {
 			if stray == nil || k.tag < stray.tag || k.tag == stray.tag && k.index < stray.index {
 				stray = &k
 			}

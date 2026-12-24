@@ -20,6 +20,10 @@ var (
 	// ErrPageLimit reports a PDF that needs more pages than
 	// [Limits.MaxPDFPages], or a PNG render of more than 100,000 pages.
 	ErrPageLimit = errors.New("render: page limit")
+	// ErrSizeLimit reports a document of more than [Limits.MaxElements]
+	// elements and lines, or whose style sheets would take too long to match;
+	// see [Limits.MaxElements].
+	ErrSizeLimit = errors.New("render: document too large")
 	// ErrTimeLimit reports a render that took longer than
 	// [Limits.MaxDuration].
 	ErrTimeLimit = errors.New("render: time limit")
@@ -66,6 +70,13 @@ type Limits struct {
 	// MaxPNGPages is the most PNG pages written; the rest are left out and
 	// reported. Default 100.
 	MaxPNGPages int
+	// MaxElements is the elements and the lines of the document to lay out,
+	// together; a larger one fails with [ErrSizeLimit] before any layout.
+	// Each costs some kilobytes of memory, so a small message can ask for
+	// gigabytes. It also bounds styling: the selectors of the style sheets
+	// times the elements may be at most 100 times it, since each may be tried
+	// against each. Default 50,000, about a thousand pages of plain lines.
+	MaxElements int
 	// MaxDuration is the longest a render may take before it fails with
 	// [ErrTimeLimit]. It is checked between steps of the work, so a render
 	// can run a little over. Default 2 minutes.
@@ -91,6 +102,9 @@ func (l Limits) withDefaults() Limits {
 		}
 	}
 	pdfPages, pngPages, dur := int64(l.MaxPDFPages), int64(l.MaxPNGPages), int64(l.MaxDuration)
+	elements := int64(l.MaxElements)
+	def(&elements, 50_000)
+	l.MaxElements = int(min(elements, math.MaxInt32))
 	def(&pdfPages, 2000)
 	def(&pngPages, 100)
 	def(&dur, int64(2*time.Minute))

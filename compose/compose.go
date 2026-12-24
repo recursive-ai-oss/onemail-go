@@ -616,15 +616,16 @@ func (c *composer) message(h headers, root *eml.Entity) (*eml.Message, error) {
 	if h.date.IsZero() {
 		fields.Del("Date")
 	}
-	at := 0
+	var own []eml.Field
 	for f := range fields.All() {
 		if len(f.Name()) >= 8 && strings.EqualFold(f.Name()[:8], "Content-") {
 			continue
 		}
-		if err := root.Header.Insert(at, f); err != nil {
-			return nil, err
-		}
-		at++
+		own = append(own, f)
+	}
+	// These stand before the fields of the body.
+	if err := root.Header.InsertAll(0, own...); err != nil {
+		return nil, err
 	}
 	return eml.NewMessage(root), nil
 }

@@ -10,11 +10,12 @@ import (
 	cl "recursiveai.org/go/onemail/contentline"
 )
 
-// maxRules bounds the RRULEs, and the EXRULEs, of one component; RFC 5545
-// expects one. maxQueued bounds the instances held back to keep order, which
-// only an override that moves a long series far back can reach.
+// maxRules bounds the RRULEs, and the EXRULEs, of one component: every one is
+// walked for every instance, and RFC 5545 section 3.8.5.3 expects one.
+// maxQueued bounds the instances held back to keep order, which only an
+// override that moves a long series far back can reach.
 const (
-	maxRules  = 100
+	maxRules  = 16
 	maxQueued = 1 << 17
 )
 

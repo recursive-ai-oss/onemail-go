@@ -5,6 +5,7 @@ import (
 	"io"
 	"io/fs"
 	"iter"
+	"math"
 	"os"
 
 	"recursiveai.org/go/onemail/internal/formaterr"
@@ -55,6 +56,11 @@ func NewFile(r io.ReaderAt, size int64, opts ...Option) (*File, error) {
 }
 
 func newFile(src source) (*File, error) {
+	most := src.limits.MaxTotalTextBytes
+	if most == 0 {
+		most = max(1<<20, min(src.size, math.MaxInt64/4)*4)
+	}
+	src.texts = &textBudget{left: most, granted: map[int]int64{}}
 	var head [headerRoot + 4]byte
 	n := min(max(src.size, 0), int64(len(head)))
 	if err := src.read(head[:n], 0); err != nil {

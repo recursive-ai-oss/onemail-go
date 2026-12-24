@@ -32,6 +32,7 @@ const directoryRecord = 46
 // Archive is an open archive. It is safe for concurrent use if its io.ReaderAt
 // is, as *os.File and *bytes.Reader are.
 type Archive struct {
+	size   int64
 	cfg    config
 	zip    *zip.Reader
 	src    *source
@@ -155,7 +156,7 @@ func Open(name string, opts ...Option) (*Archive, error) {
 // [WithRecovery], a file with nothing to recover opens as an empty archive
 // whose [Archive.Damage] says so.
 func NewFile(r io.ReaderAt, size int64, opts ...Option) (*Archive, error) {
-	a := &Archive{cfg: newConfig(opts), src: &source{r: r}, folder: map[folderKey]*Folder{}}
+	a := &Archive{cfg: newConfig(opts), src: &source{r: r}, size: size, folder: map[folderKey]*Folder{}}
 	a.log = &defectLog{max: a.cfg.limits.MaxDefects}
 	a.damage.max = a.cfg.limits.MaxDefects
 	var err error
@@ -222,7 +223,10 @@ func openZip(r io.ReaderAt, size int64, cfg *config) (*zip.Reader, error) {
 			// Outlook compresses with Deflate, so a large Zstandard window is only a
 			// way to use memory.
 			MaxWindowSize: 8 << 20,
-			MaxEntries:    zip.Unlimited, MaxEntrySize: zip.Unlimited, MaxTotalSize: zip.Unlimited,
+			// A PPMd or LZMA entry states the size of its model. Readers that
+			// are open together each hold one.
+			MaxMemory:  cfg.limits.MaxDecoderBytes,
+			MaxEntries: zip.Unlimited, MaxEntrySize: zip.Unlimited, MaxTotalSize: zip.Unlimited,
 			MaxExpansionRatio: cfg.limits.MaxExpansionRatio,
 			MaxNameLength:     math.MaxUint16, MaxNameDepth: zip.Unlimited,
 		}),
@@ -297,6 +301,10 @@ type located struct {
 func (a *Archive) walk(every func(*zip.Entry), fn func(located) bool) error {
 	l := &a.cfg.limits
 	var count, directory, total int64
+	most := l.MaxTotalBytes
+	if most == 0 {
+		most = max(128<<20, min(a.size, math.MaxInt64/64)*64)
+	}
 	var pending *zip.Entry
 	flush := func(next int64) bool {
 		if pending == nil {
@@ -331,7 +339,7 @@ func (a *Archive) walk(every func(*zip.Entry), fn func(located) bool) error {
 			a.log.add(DefectArchiveLimit, "")
 			break
 		}
-		if e.Size < 0 || e.Size > l.MaxTotalBytes-total {
+		if e.Size < 0 || e.Size > most-total {
 			a.log.add(DefectArchiveLimit, e.Name)
 			continue
 		}
@@ -542,8 +550,20 @@ func (a *Archive) readEntry(l located, index *int64, yield func(*Item, error) bo
 		return true
 	}
 	defer r.Close()
+	// A record of a few bytes is still an item to build. The default ties their
+	// number to the bytes the file takes in the archive, which real records are
+	// far larger than.
+	records := a.cfg.limits.MaxRecords
+	if records == 0 {
+		records = int(min(1024+l.length, math.MaxInt32))
+	}
+	seen, capped := 0, false
 	var listErr error
 	emit := func(el *Element, place int) bool {
+		if seen++; seen > records {
+			capped = true
+			return false
+		}
 		it, err := a.newItem(el, l, place, path, mail, *index, damaged)
 		if err != nil {
 			listErr = err
@@ -558,6 +578,8 @@ func (a *Archive) readEntry(l located, index *int64, yield func(*Item, error) bo
 	case listErr != nil:
 		yield(nil, listErr)
 		return false
+	case capped:
+		a.log.add(DefectArchiveLimit, e.Name)
 	case stopped:
 		return false
 	case err == nil:

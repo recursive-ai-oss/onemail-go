@@ -2,6 +2,7 @@ package mapi
 
 import (
 	"io"
+	"slices"
 
 	"recursiveai.org/go/onemail/charset"
 	"recursiveai.org/go/onemail/item"
@@ -115,6 +116,11 @@ func decodedBody(contentType, text string) *item.Body {
 	return &item.Body{ContentType: contentType, Charset: "utf-8", Content: item.Bytes([]byte(text))}
 }
 
+// cutContent is a body that a limit cut short; see [item.Incomplete].
+type cutContent struct{ item.Content }
+
+func (cutContent) Incomplete() bool { return true }
+
 func (m *Message) htmlFromRTF() (*item.Body, error) {
 	data, err := m.rtf()
 	if data == nil {
@@ -133,7 +139,11 @@ func (m *Message) htmlFromRTF() (*item.Body, error) {
 			// Data that is not rich text gives no body.
 			return nil, nil
 		}
-		return decodedBody("text/html", page.HTML), nil
+		body := decodedBody("text/html", page.HTML)
+		if slices.ContainsFunc(page.Defects, func(d item.Defect) bool { return d.Code == rtf.DefectContentLimitExceeded }) {
+			body.Content = cutContent{body.Content}
+		}
+		return body, nil
 	}
 	return nil, nil
 }

@@ -12,6 +12,8 @@ type source struct {
 	limits Limits
 	log    *defectLog
 	name   string // the file's name within a store, "" for a single file
+	// texts holds what is left of Limits.MaxTotalTextBytes; nil for none.
+	texts *textBudget
 	// onNode, when not nil, is told of each index node walked.
 	onNode func(at int64)
 }

@@ -19,6 +19,12 @@ First release.
   could be read, and a conversion reports them as a loss.
 - Messages built to repeat or contain themselves cost time, memory and output
   in proportion to what was put in them.
+- A small file cannot add limited steps into an unlimited sum: archive entries
+  that expand far, one text or name used from many places, entries given
+  twice, many recurrence rules, search results and style rules are all held to
+  a bound, and what is left out is reported. `olm`, `dbx` and `render` have
+  new limits for this, and the defaults of `olm`, `rtf`, `msg` writing and
+  `render` are lower.
 - Safe display HTML and calendar cards.
 - SMTP, IMAP and POP3 clients, SASL with a Kerberos client, DKIM and ARC.
 - S/MIME and OpenPGP in the `crypto` module, PDF and PNG output in the

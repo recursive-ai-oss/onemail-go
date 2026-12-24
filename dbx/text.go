@@ -3,6 +3,7 @@ package dbx
 import (
 	"io"
 	"slices"
+	"sync"
 
 	"recursiveai.org/go/onemail/item"
 )
@@ -72,7 +73,11 @@ type Chain struct {
 
 // chain follows the linked segments of one message.
 type chain struct {
-	src      *source
+	src *source
+	// budget is shared by the messages of a file, and message is this one's
+	// place in the listing.
+	budget   *textBudget
+	message  int
 	declared int64 // the length the record states, -1 for none
 	record   int64 // the record's position, for a length that differs
 	next     int64
@@ -154,6 +159,12 @@ func (c *chain) step() ([]byte, error) {
 	if cut {
 		n = s.limits.MaxMessageBytes - c.info.Length
 	}
+	over := false
+	if c.budget != nil {
+		if allowed := c.budget.take(c.message, c.info.Length+n); allowed < c.info.Length+n {
+			n, over = allowed-c.info.Length, true
+		}
+	}
 	text, err := c.at(off+segmentHeader, int(n))
 	if err != nil {
 		return nil, err
@@ -161,6 +172,10 @@ func (c *chain) step() ([]byte, error) {
 	c.info.Length += n
 	c.info.Segments++
 
+	if over {
+		c.stop(DefectTextLimit, off)
+		return text, nil
+	}
 	if cut {
 		c.stop(DefectChainLoop, off)
 		return text, nil
@@ -177,6 +192,31 @@ func (c *chain) step() ([]byte, error) {
 		c.report(DefectAmbiguousDeclaredLength, c.record)
 	}
 	return text, nil
+}
+
+// textBudget is what the messages of a file may still read between them. A
+// message read again costs nothing more.
+type textBudget struct {
+	mu      sync.Mutex
+	left    int64
+	granted map[int]int64 // by the message's place in the listing
+}
+
+// take returns how much of length bytes the message may read.
+func (b *textBudget) take(message int, length int64) int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	have := b.granted[message]
+	if length <= have {
+		return length
+	}
+	more := min(length-have, b.left)
+	if more > 0 {
+		b.left -= more
+		have += more
+		b.granted[message] = have
+	}
+	return have
 }
 
 // measure follows the chain to its end without keeping the text.

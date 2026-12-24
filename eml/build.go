@@ -353,6 +353,20 @@ func (h *Header) edit() []Field {
 	return append(make([]Field, 0, len(h.fields)+1), h.fields...)
 }
 
+// push appends f. The list grows by doubling, so that a block built field by
+// field costs in proportion to its size.
+func (h *Header) push(f Field) {
+	h.changed = true
+	n := len(h.fields)
+	if h.self != h || n == 0 || len(h.grown) == 0 || &h.grown[0] != &h.fields[0] || n >= len(h.grown) {
+		h.grown = make([]Field, 2*n+4)
+		h.self = h
+		copy(h.grown, h.fields)
+	}
+	h.grown[n] = f
+	h.fields = h.grown[: n+1 : n+1]
+}
+
 // Set gives the field a new value: the first field of that name is replaced
 // where it stands and any others are removed; with none, one is appended.
 //
@@ -405,7 +419,7 @@ func (h *Header) Add(name, value string) error {
 	if err != nil {
 		return err
 	}
-	h.fields = append(h.edit(), f)
+	h.push(f)
 	return nil
 }
 
@@ -418,7 +432,31 @@ func (h *Header) Insert(i int, f Field) error {
 	if i < 0 || i > len(h.fields) {
 		return errIndex
 	}
+	if i == len(h.fields) {
+		h.push(h.adapt(f))
+		return nil
+	}
 	h.fields = slices.Insert(h.edit(), i, h.adapt(f))
+	return nil
+}
+
+// InsertAll is [Header.Insert] of several fields in their order, at the cost
+// of one insertion. It leaves the block as it was when it returns an error.
+func (h *Header) InsertAll(i int, fields ...Field) error {
+	if slices.ContainsFunc(fields, func(f Field) bool { return f.line == nil }) {
+		return ErrInvalidHeader
+	}
+	if i < 0 || i > len(h.fields) {
+		return errIndex
+	}
+	if len(fields) == 0 {
+		return nil
+	}
+	added := make([]Field, len(fields))
+	for j, f := range fields {
+		added[j] = h.adapt(f)
+	}
+	h.fields = slices.Insert(h.edit(), i, added...)
 	return nil
 }
 

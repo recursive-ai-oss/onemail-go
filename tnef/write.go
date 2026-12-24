@@ -15,6 +15,7 @@ import (
 	"unicode/utf16"
 
 	"recursiveai.org/go/onemail/charset"
+	"recursiveai.org/go/onemail/internal/brief"
 	"recursiveai.org/go/onemail/internal/mapisize"
 	"recursiveai.org/go/onemail/item"
 	"recursiveai.org/go/onemail/mapi"
@@ -173,7 +174,7 @@ func lossName(k mapi.Key) string {
 	switch k := k.(type) {
 	case mapi.PropertyName:
 		if k.Name != "" {
-			return fmt.Sprintf("{%s}/%q", k.Set, k.Name)
+			return fmt.Sprintf("{%s}/%q", k.Set, brief.Name(k.Name))
 		}
 		return fmt.Sprintf("{%s}/\"%d\"", k.Set, k.LID)
 	case mapi.ID:

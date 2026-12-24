@@ -35,7 +35,8 @@ type WriteLimits struct {
 	// most 10,000 at all depths together and none that is attached to itself;
 	// either is refused as too deep.
 	MaxDepth int
-	// MaxValues is the number of values of one property. Default 1,048,576.
+	// MaxValues is the number of values of one property. Each takes about 200
+	// bytes of the file however short it is. Default 16,384.
 	MaxValues int
 	// MaxValueBytes is the length of one value. Default 1 GiB.
 	MaxValueBytes int64
@@ -54,7 +55,7 @@ func DefaultWriteLimits() WriteLimits {
 		MaxRecipients:  2048,
 		MaxAttachments: 2048,
 		MaxDepth:       32,
-		MaxValues:      1 << 20,
+		MaxValues:      1 << 14,
 		MaxValueBytes:  1 << 30,
 		MaxTotalBytes:  1 << 30,
 		MaxNamed:       maxNamed,

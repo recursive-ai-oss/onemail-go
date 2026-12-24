@@ -17,6 +17,12 @@ type Limits struct {
 	// MaxMessageBytes is the length of one message. A longer one is cut.
 	// Default 2 GiB.
 	MaxMessageBytes int64
+	// MaxTotalTextBytes is the text of the messages of one file together,
+	// each message counted once however often it is read. Messages of a sound
+	// file share none, so together they are smaller than it; a damaged one may
+	// name the same text from every message. A message that does not fit is
+	// cut. Default 1 MiB, or 4 times the file if that is more.
+	MaxTotalTextBytes int64
 	// MaxFolders is the number of folders a [Store] lists from Folders.dbx.
 	// Default 100,000.
 	MaxFolders int
@@ -59,6 +65,8 @@ func newConfig(opts []Option) config {
 	d, l := DefaultLimits(), &c.limits
 	l.MaxRecordBytes = bound(l.MaxRecordBytes, d.MaxRecordBytes, math.MaxInt)
 	l.MaxTreeDepth = bound(l.MaxTreeDepth, d.MaxTreeDepth, math.MaxInt)
+	// Zero stays: the default depends on the size of the file.
+	l.MaxTotalTextBytes = bound(l.MaxTotalTextBytes, 0, math.MaxInt64)
 	l.MaxMessageBytes = bound(l.MaxMessageBytes, d.MaxMessageBytes, math.MaxInt64)
 	l.MaxFolders = bound(l.MaxFolders, d.MaxFolders, math.MaxInt)
 	l.MaxDefects = bound(l.MaxDefects, d.MaxDefects, math.MaxInt)

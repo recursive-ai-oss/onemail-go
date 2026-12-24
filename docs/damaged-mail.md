@@ -178,13 +178,15 @@ fmt.Println(len(m.Root.Parts()), m.Defects()[0].Code)
 | Package | Main defaults |
 |---|---|
 | `eml` | nesting 64, 10,000 entities, header block 1 MiB, field 256 KiB, input 2 GiB |
-| `msg` | embedded depth 32, one value 1 GiB |
+| `msg` | embedded depth 32, one value 1 GiB; writing, 16,384 values of one property |
 | `pst` | folder depth 256, embedded depth 32, 256 MiB of properties for a message |
 | `tnef` | embedded depth 16, 10,000 messages written, attribute 1 GiB |
-| `olm` | XML depth 64, record 1 GiB, expansion ratio 1000 |
-| `rtf` | 256 MiB decompressed, expansion ratio 20, group depth 1000 |
+| `olm` | XML depth 64, record 64 MiB, expansion ratio 1000, 128 MiB or 64 times the file of entries together, 16 MiB for a decompressor |
+| `dbx` | 1 MiB or 4 times the file of text for the messages of a file together |
+| `render` | 50,000 elements and lines of a document, style selectors times elements 5,000,000, 2,000 pages of a PDF, 2 minutes |
+| `rtf` | 256 MiB decompressed, expansion ratio 20, group depth 1000, 250,000 nodes of a document |
 | `display` | input 8,000,000 bytes, element depth 256, output 64 MiB |
-| `calendar` | 100,000 occurrences; 5,000,000 instances examined for one expansion |
+| `calendar` | 100,000 occurrences; 5,000,000 instances examined for one expansion; 16 `RRULE`s and 16 `EXRULE`s of one component, the rest reported as `invalid-rule` |
 | `contentline` | component depth 32, line 16 MiB, input 512 MiB |
 
 Lower them for input from strangers on a shared server. Where a limit is
