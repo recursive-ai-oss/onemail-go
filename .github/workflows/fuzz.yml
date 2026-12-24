@@ -1,0 +1,70 @@
+# Fuzzes every Fuzz target of the root, crypto, render and cmd/onemail modules,
+# spread over parallel jobs. Started by hand. A target that fails does not stop
+# the others: the run turns red at the end, the job summaries have one line per
+# target, and the artifacts hold the failing inputs with their logs
+# (fuzz-crashers-N) and the grown corpus (fuzz-corpus-N).
+name: fuzz
+on:
+  workflow_dispatch:
+    inputs:
+      parser_seconds:
+        description: Seconds per target that parses outside input
+        default: "900"
+      writer_seconds:
+        description: Seconds per writer or builder target
+        default: "300"
+      targets:
+        description: 'Targets to run: a regular expression over "directory FuzzName"'
+        default: "."
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: fuzz (share ${{ matrix.share }})
+    runs-on: ubuntu-latest
+    # At the default seconds a share takes about three quarters of an hour. fuzz.sh
+    # refuses one that would not fit here.
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        share: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: stable
+          # A restored cache would bring an old corpus along.
+          cache: false
+      # The nested modules require a placeholder version of the root module,
+      # so they build only in a workspace that says where it is.
+      - name: workspace
+        run: |
+          printf '%s\n' 'go 1.24.0' 'use .' 'use ./crypto' 'use ./render' 'use ./cmd/onemail' \
+            'replace recursiveai.org/go/onemail v0.0.0-00010101000000-000000000000 => ./' >go.work
+      - name: fuzz
+        env:
+          FUZZ_OUT: ${{ runner.temp }}/fuzz
+          PARSER_SECONDS: ${{ inputs.parser_seconds }}
+          WRITER_SECONDS: ${{ inputs.writer_seconds }}
+          TARGETS: ${{ inputs.targets }}
+          SHARE: ${{ matrix.share }}
+          SHARES: ${{ strategy.job-total }}
+        run: bash .github/fuzz.sh "$SHARE" "$SHARES"
+      - name: upload failing inputs and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-crashers-${{ matrix.share }}
+          path: ${{ runner.temp }}/fuzz/crashers
+          if-no-files-found: ignore
+      - name: upload corpus
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-corpus-${{ matrix.share }}
+          path: ${{ runner.temp }}/fuzz/corpus
+          if-no-files-found: ignore
