@@ -2,6 +2,7 @@ package wkd_test
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -72,6 +73,16 @@ func ExampleSource() {
 func TestOversizedAnswer(t *testing.T) {
 	a := answers{status: 200, body: strings.Repeat("x", openpgp.DefaultLimits().MaxCertificateBytes+1)}
 	if _, err := source(a).Find(context.Background(), "bob@example.org"); !errors.Is(err, onecrypto.ErrLimit) {
+		t.Fatal(err)
+	}
+}
+
+// An answer whose only key is too large to have a fingerprint is not "no key".
+func TestUnreadableKeyIsAnError(t *testing.T) {
+	body := append([]byte{4, 0, 0, 0, 1, 100}, make([]byte, 70000)...)
+	key := append(binary.BigEndian.AppendUint32([]byte{0xC6, 0xFF}, uint32(len(body))), body...)
+	_, err := source(answers{status: 200, body: string(key)}).Find(context.Background(), "bob@example.org")
+	if !errors.Is(err, onecrypto.ErrUnsupported) {
 		t.Fatal(err)
 	}
 }

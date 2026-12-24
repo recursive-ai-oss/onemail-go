@@ -33,6 +33,15 @@
 // block quoted or repeated inside protected content is text, not another
 // layer.
 //
+// # Limits
+//
+// What a limit stops has [StatusLimitExceeded] or an error matching
+// [onecrypto.ErrLimit]; it is not thereby wrong, revoked or unknown. With
+// several signatures, one that is not judged is marked by
+// [SignerResult.Unchecked], and the layer is not OK though another holds.
+// Compressed content is bounded in proportion to the message, see
+// [Limits.MaxDecompressionRatio].
+//
 // Do not let displayed content load anything from the network, do not join
 // decrypted text to the text around it, and do not let a sender learn whether
 // a message failed to decrypt.

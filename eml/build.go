@@ -487,6 +487,26 @@ func (h *Header) Del(name string) {
 	h.fields = slices.DeleteFunc(h.edit(), func(f Field) bool { return isName(f.name(), name) })
 }
 
+// DeleteFunc removes every field for which del returns true, keeping the
+// others in their order, as [slices.DeleteFunc] does. del is called once for
+// each field. Removing many fields this way costs one pass over the block,
+// where each call to Remove copies it. With nothing to remove, the block is
+// left as it is.
+func (h *Header) DeleteFunc(del func(Field) bool) {
+	i := slices.IndexFunc(h.fields, del)
+	if i < 0 {
+		return
+	}
+	fields := h.edit()
+	out := fields[:i]
+	for _, f := range fields[i+1:] {
+		if !del(f) {
+			out = append(out, f)
+		}
+	}
+	h.fields = out
+}
+
 // SetAddresses sets an address field such as To. Display names are quoted or
 // encoded as needed. With no addresses the field is removed.
 func (h *Header) SetAddresses(name string, list ...Address) error {

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -62,6 +63,37 @@ func writeOptions(opts []WriteOption) (*writeConfig, error) {
 		}
 	}
 	return cfg, nil
+}
+
+// checkSigners refuses to sign with another key than the newest one because
+// that could not be judged.
+func (c *writeConfig) checkSigners(signers []pgp.Signer) error {
+	for _, s := range signers {
+		if s.Certificate == nil || s.Subkey != nil {
+			continue
+		}
+		// An error here is one that signing gives too.
+		if k, err := s.Certificate.SigningKey(c.at, c.policy); err == nil &&
+			passedOver(s.Certificate, []*pgp.Key{k}, pgp.UsageSign, c.at, c.policy) {
+			return fmt.Errorf("openpgp: signer %X: %w", s.Certificate.Fingerprint(), errUnjudged)
+		}
+	}
+	return nil
+}
+
+// checkRecipients is checkSigners for the keys to encrypt to.
+func (c *writeConfig) checkRecipients(to pgp.Keyring) error {
+	to, _, err := joinCopies(to)
+	if err != nil {
+		return err
+	}
+	for _, r := range to {
+		// With no key at all, encrypting gives the error.
+		if keys := r.EncryptionKeys(c.at, c.policy); len(keys) > 0 && passedOver(r, keys, encryption, c.at, c.policy) {
+			return fmt.Errorf("openpgp: recipient %X: %w", r.Fingerprint(), errUnjudged)
+		}
+	}
+	return nil
 }
 
 func (c *writeConfig) signersWithHash(signers []pgp.Signer) []pgp.Signer {
@@ -222,6 +254,11 @@ func header(outer []eml.Field) *bytes.Buffer {
 // transport could change re-encoded. The other header fields, From and Subject
 // among them, stay outside and are not signed; [WithProtectedHeaders] signs a
 // copy of them. Bcc and Resent-Bcc are left out of the new message.
+//
+// The error matches [onecrypto.ErrLimit] when a signer's key cannot be judged
+// within the limit on signature checks. That includes a signer without a named
+// subkey whose newer signing subkey may have been left unjudged: another key
+// is not used in its place.
 func Sign(m *eml.Message, signers []pgp.Signer, opts ...WriteOption) (*eml.Message, error) {
 	cfg, err := writeOptions(opts)
 	if err != nil {
@@ -229,6 +266,9 @@ func Sign(m *eml.Message, signers []pgp.Signer, opts ...WriteOption) (*eml.Messa
 	}
 	if len(signers) == 0 {
 		return nil, errors.New("openpgp: no signer")
+	}
+	if err := cfg.checkSigners(signers); err != nil {
+		return nil, err
 	}
 	outer, c, err := split(m)
 	if err != nil {
@@ -316,6 +356,11 @@ func firstPart(data []byte) ([]byte, error) {
 // encrypting the result of Sign instead keeps the signature a separate layer.
 // Given the same [WithProtectedHeaders] as that Sign, only the outer fields are
 // written.
+//
+// Nothing is written and the error matches [onecrypto.ErrLimit] when a
+// recipient's or signer's key cannot be judged within the limit on signature
+// checks, also where an older key could be: the newer one may be what the
+// owner means to be used, or may revoke the older.
 func Encrypt(m *eml.Message, to pgp.Keyring, opts ...WriteOption) (*eml.Message, error) {
 	cfg, err := writeOptions(opts)
 	if err != nil {
@@ -323,6 +368,12 @@ func Encrypt(m *eml.Message, to pgp.Keyring, opts ...WriteOption) (*eml.Message,
 	}
 	if len(to) == 0 && len(cfg.passwords) == 0 {
 		return nil, errors.New("openpgp: no recipient")
+	}
+	if err := cfg.checkSigners(cfg.signers); err != nil {
+		return nil, err
+	}
+	if err := cfg.checkRecipients(to); err != nil {
+		return nil, err
 	}
 	outer, c, err := split(m)
 	if err != nil {

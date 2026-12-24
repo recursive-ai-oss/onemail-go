@@ -15,6 +15,7 @@ package wkd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"recursiveai.org/go/onecrypto"
@@ -39,9 +40,10 @@ func WithLimits(l openpgp.Limits) Option { return func(c *config) { c.limits = l
 // cannot be read, gives no certificates and no error: the address has no key.
 // [openpgp.ResolveRecipients] then lists it as missing, and the caller must not
 // send to it unencrypted without being asked to. The errors are that of ctx,
-// when it is done, and one matching [onecrypto.ErrLimit] for an answer larger
-// than [openpgp.Limits.MaxCertificateBytes] (100 KiB by default), which is not
-// parsed.
+// when it is done, one matching [onecrypto.ErrLimit] for an answer larger than
+// [openpgp.Limits.MaxCertificateBytes] (100 KiB by default), which is not
+// parsed, and one matching [onecrypto.ErrUnsupported] for an answer whose keys
+// are all of a version or size that cannot be read.
 //
 // The certificates are what the directory chose to give, and are candidates
 // only: [openpgp.ResolveRecipients] uses one only if its own key certified a
@@ -63,6 +65,10 @@ func Source(d *online.WKD, opts ...Option) openpgp.KeySource {
 		if stopped := ctx.Err(); stopped != nil {
 			return nil, stopped
 		}
+		// A limit is not an answer of "no key".
+		if errors.Is(err, onecrypto.ErrLimit) {
+			return nil, err
+		}
 		if err != nil || found.Key == nil {
 			return nil, nil
 		}
@@ -70,6 +76,10 @@ func Source(d *online.WKD, opts ...Option) openpgp.KeySource {
 			return nil, fmt.Errorf("wkd: the directory's answer is over the size limit: %w", onecrypto.ErrLimit)
 		}
 		ring, err := found.Key.Certificates(nil)
+		// Nor is an answer whose only keys cannot be read.
+		if errors.Is(err, onecrypto.ErrLimit) || errors.Is(err, onecrypto.ErrUnsupported) {
+			return nil, err
+		}
 		if err != nil {
 			return nil, nil
 		}

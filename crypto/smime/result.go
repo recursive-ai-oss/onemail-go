@@ -5,9 +5,11 @@ import (
 	"encoding/asn1"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"time"
 
+	"recursiveai.org/go/onecrypto"
 	"recursiveai.org/go/onecrypto/cms"
 	"recursiveai.org/go/onecrypto/pkix/validate"
 	"recursiveai.org/go/onecrypto/policy"
@@ -187,6 +189,8 @@ type Layer struct {
 	// Signers, Covered, Micalg and Certificates are of signed layers.
 	Signers []*SignerResult
 	// Covered holds exactly the bytes whose digest the signature covers.
+	// [Result.Message] and [Result.Content] may read the same memory, so the
+	// bytes must not be modified.
 	Covered []byte
 	// CoveredOffset and CoveredLength locate the signed part in the bytes this
 	// layer was read from (the message, or the content of the layer around it).
@@ -260,6 +264,7 @@ type Result struct {
 	// source is the message opened, shown its form for display, and
 	// headersShown that the signed header fields are in it.
 	source, shown *eml.Message
+	contentSource *io.SectionReader
 	headersShown  bool
 }
 
@@ -325,6 +330,9 @@ func (s Status) soundSignature() bool {
 	return s == StatusUntrustedChain || s == StatusRevocationUnknown
 }
 
+// errNotJudged is what [Result.Verify] returns when a limit was reached.
+var errNotJudged = fmt.Errorf("%w: %w", ErrNotOpened, onecrypto.ErrLimit)
+
 // Verify returns nil only if the message is signed, the content and not just
 // its encrypted form is what was signed (signing, encrypting and signing again,
 // as in RFC 2634 section 1.1, is accepted), every signature is sound,
@@ -340,12 +348,16 @@ func (s Status) soundSignature() bool {
 // nothing else is wrong. A signer can also be removed from a message with several without any sign; a caller that
 // needs a particular one must look for it in Signers.
 //
+// A layer over a limit, or more layers than are opened, give an error matching
+// both [ErrNotOpened] and [onecrypto.ErrLimit]; a signature already found
+// wrong gives [ErrSignature] first.
+//
 // Verify says nothing about headers other than the
 // address in From: the display name, subject, date and recipients of a message
 // are normally not signed, and a signed message can be sent on to others.
 func (r *Result) Verify() error {
 	signed := false
-	var opened, untrusted, unchecked bool
+	var opened, untrusted, unchecked, limited bool
 	for _, l := range r.Layers {
 		if l.signed() {
 			signed = true
@@ -359,14 +371,17 @@ func (r *Result) Verify() error {
 					untrusted = untrusted || !s.Trusted
 				}
 			}
-			if l.Status == StatusStructureInvalid || l.Status == StatusMalformed || l.Status == StatusLimitExceeded {
+			if l.Status == StatusStructureInvalid || l.Status == StatusMalformed {
 				return ErrSignature
 			}
 		}
+		limited = limited || l.Status == StatusLimitExceeded
 		opened = opened || !l.OK() && !l.Status.soundSignature()
 	}
 	switch {
-	case opened || r.depthReached:
+	case limited || r.depthReached:
+		return errNotJudged
+	case opened:
 		return ErrNotOpened
 	case !signed || len(r.Signers) == 0:
 		return ErrNotSigned

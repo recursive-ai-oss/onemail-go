@@ -17,6 +17,8 @@ import (
 // When there is no content, as after a failed decryption, it has the header
 // fields and an empty body. It is nil only for a message that is not S/MIME,
 // unlike Content and Unverified, so show this, or use [Render].
+// It may read the memory of [Layer.Covered] and of the content, so those bytes
+// must not be modified.
 func (r *Result) Message() *eml.Message { return r.shown }
 
 // build makes what [Result.Message] returns.
@@ -41,14 +43,19 @@ func (r *Result) build() {
 	}
 	if len(replaced) > 0 {
 		protected = show.HeaderEntity(content)
+		// The protected fields may be many: they are looked up in a set.
+		set := make(map[string]bool, len(replaced))
+		for _, n := range replaced {
+			set[n] = true
+		}
 		for f := range r.source.Root.Header.All() {
 			n := lower(f.Name())
-			if slices.Contains(show.Displayed, n) && !slices.Contains(replaced, n) {
+			if slices.Contains(show.Displayed, n) && !set[n] && !slices.Contains(dropped, n) {
 				dropped = append(dropped, n)
 			}
 		}
 	}
-	if r.shown = show.Message(r.source.Root, content, protected, replaced, dropped); r.shown == nil {
+	if r.shown = show.Message(r.source.Root, content, r.contentSource, protected, replaced, dropped); r.shown == nil {
 		r.shown = show.HeadersOnly(r.source.Root)
 		return
 	}

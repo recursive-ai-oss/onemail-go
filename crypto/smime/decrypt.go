@@ -11,6 +11,7 @@ import (
 	"recursiveai.org/go/onecrypto"
 	"recursiveai.org/go/onecrypto/cms"
 	"recursiveai.org/go/onecrypto/policy"
+	"recursiveai.org/go/onemail/crypto/internal/bound"
 	"recursiveai.org/go/onemail/eml"
 )
 
@@ -23,7 +24,7 @@ var (
 
 // pkcs7 opens an application/pkcs7-mime entity (RFC 8551 section 3.2) and
 // returns its content, or nil when there is none to give.
-func (o *opener) pkcs7(l *Layer, e *eml.Entity, how int) ([]byte, error) {
+func (o *opener) pkcs7(l *Layer, e *eml.Entity, how int) ([][]byte, error) {
 	_, params := e.ContentType()
 	smimeType := lower(params.Get("smime-type"))
 	switch smimeType {
@@ -74,6 +75,7 @@ func (o *opener) pkcs7(l *Layer, e *eml.Entity, how int) ([]byte, error) {
 		return nil, nil
 	}
 	var content []byte
+	var pieces [][]byte
 	switch l.Kind {
 	case SignedOpaque:
 		content = o.opaque(l, data)
@@ -81,7 +83,7 @@ func (o *opener) pkcs7(l *Layer, e *eml.Entity, how int) ([]byte, error) {
 			want = []string{"certs-only"}
 		}
 	case Compressed:
-		content = o.decompress(l, data)
+		pieces = o.decompress(l, data)
 	default:
 		content = o.decrypt(l, data)
 	}
@@ -91,7 +93,10 @@ func (o *opener) pkcs7(l *Layer, e *eml.Entity, how int) ([]byte, error) {
 	case !slices.Contains(want, smimeType):
 		l.Defects = append(l.Defects, defect(DefectSMIMETypeMismatch))
 	}
-	return content, nil
+	if content != nil {
+		pieces = [][]byte{content}
+	}
+	return pieces, nil
 }
 
 func (o *opener) opaque(l *Layer, data []byte) []byte {
@@ -260,15 +265,12 @@ func (o *opener) remaining() *policy.Policy {
 	return p
 }
 
-func (o *opener) decompress(l *Layer, data []byte) []byte {
-	var out bytes.Buffer
-	if _, err := cms.Decompress(&out, bytes.NewReader(data), &cms.DecompressOptions{Policy: o.remaining()}); err != nil {
+func (o *opener) decompress(l *Layer, data []byte) [][]byte {
+	out := &bound.Buffer{Left: o.left, Over: onecrypto.ErrLimit}
+	if _, err := cms.Decompress(out, bytes.NewReader(data), &cms.DecompressOptions{Policy: o.remaining()}); err != nil {
 		l.failFor(err)
 		return nil
 	}
 	l.Status = StatusDecompressed
-	if out.Len() == 0 {
-		return []byte{}
-	}
-	return out.Bytes()
+	return out.Pieces()
 }

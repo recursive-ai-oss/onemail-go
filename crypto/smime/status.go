@@ -74,6 +74,8 @@ func StatusHTML(r *Result) string {
 			say("The signature of " + who + " does not hold: " + describe(s.Status) + ".")
 		case revoked(s):
 			say("The certificate of " + who + " has been revoked.")
+		case s.Status == StatusLimitExceeded:
+			say("The certificate of " + who + " was not judged: it takes more than the limit on signature checks.")
 		case !quoted(s) && s.OverEncrypted:
 			say("The encrypted form of the message was signed with a certificate that is not trusted.")
 		case !quoted(s):

@@ -18,10 +18,15 @@ type Limits struct {
 	MaxDepth int
 	// MaxContentBytes is the most content the layers may hold together,
 	// decrypted and decompressed content and signed parts included. Default
-	// 256 MiB. The memory held for that content can be about twice as much.
+	// 256 MiB; see MaxDecompressionRatio for the bound on short messages. Content
+	// that is decrypted or decompressed is held once; a layer signed inside
+	// another is copied to be read.
 	MaxContentBytes int64
-	// MaxDecompressionRatio is the most output decompression produces per byte
-	// of input. Default 1000.
+	// MaxDecompressionRatio bounds the content of all layers together by the
+	// size of the message's outermost protected part: at most this many bytes
+	// for each of its bytes, so that a short message cannot make a huge one.
+	// The first 32 MiB are allowed whatever the size. Default 200; a negative
+	// value leaves MaxContentBytes alone to bound the content.
 	MaxDecompressionRatio int
 	// MaxSigners is the most signers of all layers together. Default 64.
 	MaxSigners int
@@ -95,7 +100,7 @@ func (l Limits) policy(p *policy.Policy) *policy.Policy {
 	content := l.content()
 	p.Limits.MaxContentSize = content
 	p.Limits.MaxDecompressedSize = content
-	p.Limits.MaxDecompressionRatio = pick(l.MaxDecompressionRatio, 1000, 0)
+	p.Limits.MaxDecompressionRatio = 0
 	p.Limits.MaxSigners = l.signers()
 	p.Limits.MaxCertificates = pick(l.MaxCertificates, defaultCertificates, unlimited)
 	p.Limits.MaxCertificateSize = pick(l.MaxCertificateBytes, defaultCertificateBytes, unlimited)

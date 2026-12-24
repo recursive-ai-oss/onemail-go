@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"slices"
 
 	"recursiveai.org/go/onemail/item"
 )
@@ -616,6 +617,11 @@ func writeEntity(w io.Writer, e *Entity) (int64, error) {
 		if rest == nil && len(data) < heldSize {
 			return g.hold(data)
 		}
+		// A short range of the source is gathered too: copied by itself, each
+		// would cost a buffer larger than it is.
+		if s, ok := rest.(*spanContent); ok && s.n < heldSize {
+			return g.span(s)
+		}
 		if err := g.flush(); err != nil {
 			return err
 		}
@@ -683,6 +689,25 @@ func (g *gatherer) hold(data []byte) error {
 	g.borrow()
 	g.held = append(g.held, data...)
 	return nil
+}
+
+func (g *gatherer) span(c *spanContent) error {
+	n := int(c.n)
+	if len(g.held)+n > heldSize {
+		if err := g.flush(); err != nil {
+			return err
+		}
+	}
+	g.borrow()
+	at := len(g.held)
+	g.held = slices.Grow(g.held, n)
+	read, err := io.ReadFull(c.reader(), g.held[at:at+n])
+	g.held = g.held[:at+read]
+	// The source ended inside the range.
+	if err == io.EOF {
+		err = io.ErrUnexpectedEOF
+	}
+	return err
 }
 
 func (g *gatherer) encode(c *encodedContent, t textContent) error {

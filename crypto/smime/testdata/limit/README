@@ -1,0 +1,3 @@
+Throwaway keys, certificates and signatures made for these tests with
+recursiveai.org/go/onecrypto and the Go standard library. Judging some of them
+takes more signature checks than are spent on one; none protects anything.

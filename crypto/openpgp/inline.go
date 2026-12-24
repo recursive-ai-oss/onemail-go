@@ -7,6 +7,7 @@ import (
 	pgp "recursiveai.org/go/onecrypto/openpgp"
 	"recursiveai.org/go/onecrypto/openpgp/packet"
 	"recursiveai.org/go/onemail/charset"
+	"recursiveai.org/go/onemail/crypto/internal/bound"
 	"recursiveai.org/go/onemail/eml"
 	"recursiveai.org/go/onemail/item"
 )
@@ -199,10 +200,8 @@ func (o *opener) inline(l *Layer, e *eml.Entity, found *inline) (*eml.Message, e
 	if !sevenBit(plain) {
 		head += "Content-Transfer-Encoding: 8bit\r\n"
 	}
-	var buf bytes.Buffer
-	buf.WriteString(head + "\r\n")
-	buf.Write(plain)
-	m, err := eml.Parse(buf.Bytes())
+	m, source, err := bound.Parse([]byte(head+"\r\n"), plain)
+	o.source = source
 	if err != nil {
 		return nil, readError{err}
 	}
@@ -239,7 +238,10 @@ func (o *opener) readInline(l *Layer, b *inline) reading {
 		}
 		l.Protection = pgp.ProtectionNone
 		text := o.message(l, data, true)
-		return reading{l.Status, text}
+		if text == nil {
+			return reading{status: l.Status}
+		}
+		return reading{l.Status, text.Bytes()}
 	}
 	l.Kind = InlineSigned
 	if int64(len(b.block)) > o.cfg.limits.armored() {

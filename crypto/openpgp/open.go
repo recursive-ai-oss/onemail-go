@@ -3,6 +3,7 @@ package openpgp
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	pgp "recursiveai.org/go/onecrypto/openpgp"
 	"recursiveai.org/go/onecrypto/openpgp/packet"
 	"recursiveai.org/go/onecrypto/policy"
+	"recursiveai.org/go/onemail/crypto/internal/bound"
 	"recursiveai.org/go/onemail/crypto/internal/sender"
 	"recursiveai.org/go/onemail/eml"
 	"recursiveai.org/go/onemail/item"
@@ -61,6 +63,9 @@ type opener struct {
 	// content and signatures that the layers to come may still use.
 	budget  int64
 	signers int
+	// source is what the content read last was read from, and shownFrom that
+	// of the content to show.
+	source, shownFrom *io.SectionReader
 	// encryptedTo is the certificate that the content now being opened was
 	// encrypted to; nil outside encryption, or when no certificate's key
 	// opened it.
@@ -124,6 +129,9 @@ func (o *opener) run(m *eml.Message) error {
 			r.Defects = append(r.Defects, defect(DefectDepthLimit))
 			break
 		}
+		if len(r.Layers) == 0 {
+			o.budget = bound.Content(e, o.budget, o.cfg.limits.MaxDecompressionRatio)
+		}
 		l := &Layer{Entity: e, CoveredOffset: -1, Protection: pgp.NotEncrypted}
 		r.Layers = append(r.Layers, l)
 		if e != msg.Root {
@@ -160,6 +168,7 @@ func (o *opener) run(m *eml.Message) error {
 			break
 		}
 		content, msg = next, next
+		o.shownFrom = o.source
 		// Text in an inline block is text, whatever it looks like.
 		if how == inlineBlock {
 			break
@@ -267,7 +276,7 @@ func structure(l *Layer, why string) {
 	l.fail(StatusStructureInvalid, errors.New("openpgp: "+why))
 }
 
-var errArmored = errors.New("openpgp: the armored block is over the limit")
+var errArmored = fmt.Errorf("openpgp: the armored block is over the limit: %w", onecrypto.ErrLimit)
 
 // dearmor returns the binary packets of data, which is armored or binary.
 func (o *opener) dearmor(data []byte) ([]byte, error) {
@@ -578,28 +587,10 @@ func (o *opener) encrypted(l *Layer, e *eml.Entity) (*eml.Message, error) {
 	if plain == nil {
 		return nil, nil
 	}
-	return o.content(l, plain)
+	return o.content(l, plain.Pieces()...)
 }
 
-var errContent = errors.New("openpgp: the content is over the limit")
-
-type limitBuffer struct {
-	bytes.Buffer
-	left int64
-}
-
-func (b *limitBuffer) Write(p []byte) (int, error) {
-	if int64(len(p)) > b.left {
-		return 0, errContent
-	}
-	b.left -= int64(len(p))
-	return b.Buffer.Write(p)
-}
-
-// ReadFrom is hidden so that copies go through Write.
-func (b *limitBuffer) ReadFrom(r io.Reader) (int64, error) {
-	return io.Copy(struct{ io.Writer }{b}, r)
-}
+var errContent = fmt.Errorf("openpgp: the content is over the limit: %w", onecrypto.ErrLimit)
 
 // leadTag returns the tag of the first packet that is not a session key.
 func leadTag(data []byte) packet.Tag {
@@ -621,7 +612,7 @@ func leadTag(data []byte) packet.Tag {
 // message opens a binary OpenPGP message: encrypted, or, when unencrypted is
 // allowed, signed. It returns the content only when the data is whole; the
 // layer then says how its signatures fared.
-func (o *opener) message(l *Layer, data []byte, unencrypted bool) []byte {
+func (o *opener) message(l *Layer, data []byte, unencrypted bool) *bound.Buffer {
 	lead := leadTag(data)
 	switch lead {
 	case packet.TagLiteralData, packet.TagCompressedData, packet.TagOnePassSignature, packet.TagSignature:
@@ -631,17 +622,23 @@ func (o *opener) message(l *Layer, data []byte, unencrypted bool) []byte {
 		}
 		l.Protection = pgp.NotEncrypted
 	}
-	out := &limitBuffer{left: o.budget}
+	out := &bound.Buffer{Left: o.budget, Over: errContent}
+	// Decompression stops soon after the content does, with room for the
+	// packets around it.
+	decrypt, verify := o.decrypt.Clone(), o.verifyOptions()
+	decrypt.Limits.MaxDecompressedSize = o.budget + 1<<20
+	verify.Policy = verify.Policy.Clone()
+	verify.Policy.Limits.MaxDecompressedSize = o.budget + 1<<20
 	res, err := pgp.Decrypt(out, bytes.NewReader(data), o.cfg.secrets, &pgp.DecryptOptions{
 		Passphrase:           o.cfg.unlock,
 		Passwords:            o.cfg.passwords,
 		External:             o.cfg.external,
 		AllowUnauthenticated: o.cfg.legacy,
 		AllowUnencrypted:     unencrypted,
-		Verify:               o.verifyOptions(),
-		Policy:               o.decrypt,
+		Verify:               verify,
+		Policy:               decrypt,
 	})
-	o.budget -= int64(out.Len())
+	o.budget -= out.Len()
 	if res == nil {
 		if errors.Is(err, onecrypto.ErrPolicy) && lead == packet.TagSymmetricallyEncrypted && !o.cfg.legacy {
 			l.fail(StatusUnauthenticatedEncryption, err)
@@ -672,18 +669,16 @@ func (o *opener) message(l *Layer, data []byte, unencrypted bool) []byte {
 		l.fail(ok, nil)
 		l.add(DefectEncryptedUnsigned)
 	}
-	if out.Len() == 0 {
-		return []byte{}
-	}
-	return out.Bytes()
+	return out
 }
 
 // content reads protected bytes as a MIME entity.
-func (o *opener) content(l *Layer, data []byte) (*eml.Message, error) {
-	if !looksMIME(data) {
-		data = append([]byte("Content-Type: application/octet-stream\r\n\r\n"), data...)
+func (o *opener) content(l *Layer, pieces ...[]byte) (*eml.Message, error) {
+	if !looksMIME(pieces[0]) {
+		pieces = append([][]byte{[]byte("Content-Type: application/octet-stream\r\n\r\n")}, pieces...)
 	}
-	m, err := eml.Parse(data)
+	m, source, err := bound.Parse(pieces...)
+	o.source = source
 	if err != nil {
 		return nil, readError{err}
 	}

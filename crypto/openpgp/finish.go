@@ -1,9 +1,10 @@
 package openpgp
 
 import (
-	"errors"
+	"fmt"
 	"slices"
 
+	"recursiveai.org/go/onecrypto"
 	pgp "recursiveai.org/go/onecrypto/openpgp"
 	"recursiveai.org/go/onemail/crypto/internal/sender"
 	"recursiveai.org/go/onemail/crypto/internal/show"
@@ -15,7 +16,7 @@ func (o *opener) identify(l *Layer) {
 	// The limit is on the signatures of all layers together.
 	if len(l.Signers) > o.signers {
 		l.Signers = l.Signers[:max(o.signers, 0)]
-		l.fail(StatusLimitExceeded, errors.New("openpgp: more signatures than the limit"))
+		l.fail(StatusLimitExceeded, fmt.Errorf("openpgp: more signatures than the limit: %w", onecrypto.ErrLimit))
 	}
 	o.signers -= len(l.Signers)
 	for _, s := range l.Signers {
@@ -38,11 +39,20 @@ func (o *opener) identify(l *Layer) {
 				l.add(DefectWeakAlgorithms)
 			}
 		}
-		if c := s.Certificate; c != nil {
+		// The user IDs of a certificate that could not be judged are not
+		// looked at: each would take as long again.
+		if c := s.Certificate; c != nil && !s.Unchecked() {
+			var unjudged []string
 			for _, u := range c.UserIDs {
+				if u.Attribute != nil {
+					continue
+				}
 				// A user ID the key did not sign can be added to a public
 				// certificate by anyone.
-				if u.Attribute != nil || c.UserIDState(u, sig.Created, o.verify).Signature == nil {
+				if state := c.UserIDState(u, sig.Created, o.verify); state.Signature == nil {
+					if state.LimitReached {
+						unjudged = append(unjudged, u.Email())
+					}
 					continue
 				}
 				s.UserIDs = append(s.UserIDs, u.ID)
@@ -50,9 +60,25 @@ func (o *opener) identify(l *Layer) {
 					s.addresses = append(s.addresses, a)
 				}
 			}
+			// The sender's user ID left unjudged is a limit reached, not a
+			// certificate that does not name the sender.
+			if l.OK() && o.unjudgedSender(unjudged, s.addresses) {
+				l.fail(StatusLimitExceeded, fmt.Errorf("openpgp: the sender's user ID was not judged: %w", onecrypto.ErrLimit))
+			}
 		}
 		o.res.Signers = append(o.res.Signers, s)
 	}
+}
+
+// unjudgedSender reports an author of the message among unjudged that no
+// judged address names.
+func (o *opener) unjudgedSender(unjudged, judged []string) bool {
+	if len(unjudged) == 0 || o.outer == nil {
+		return false
+	}
+	var outer sender.Authors
+	outer.Add(o.outer)
+	return outer.Present() && !outer.CoveredBy(judged) && outer.CoveredBy(append(unjudged, judged...))
 }
 
 // claim notes the authors that the content of a layer names, in its own header
@@ -161,7 +187,7 @@ func (o *opener) finish(content *eml.Message, bad bool) {
 		r.Defects = append(r.Defects, defect(DefectHeadersNotProtected))
 	}
 	if content != nil {
-		r.shown = show.Message(o.outer, content, protected, replaced, r.Outside.Dropped)
+		r.shown = show.Message(o.outer, content, o.shownFrom, protected, replaced, r.Outside.Dropped)
 	}
 	if r.shown == nil {
 		r.shown = show.HeadersOnly(o.outer)
@@ -173,9 +199,14 @@ func (o *opener) finish(content *eml.Message, bad bool) {
 func (o *opener) replace(protected *eml.Entity) []string {
 	r := o.res
 	replaced := r.Outside.ProtectedHeaders
+	// The protected fields may be many: they are looked up in a set.
+	set := make(map[string]bool, len(replaced))
+	for _, n := range replaced {
+		set[n] = true
+	}
 	for f := range o.outer.Header.All() {
 		n := lower(f.Name())
-		if slices.Contains(show.Displayed, n) && !slices.Contains(replaced, n) && !slices.Contains(r.Outside.Dropped, n) {
+		if slices.Contains(show.Displayed, n) && !set[n] && !slices.Contains(r.Outside.Dropped, n) {
 			r.Outside.Dropped = append(r.Outside.Dropped, n)
 		}
 	}

@@ -27,6 +27,13 @@ First release.
   `render` are lower.
 - Safe display HTML and calendar cards.
 - SMTP, IMAP and POP3 clients, SASL with a Kerberos client, DKIM and ARC.
+- What a limit stops in S/MIME and OpenPGP is reported as a limit, never as a
+  wrong signature or a missing key. A key that cannot be judged is not replaced
+  by an older one, and compressed content is bounded in proportion to the
+  message. A certificate with more than 32 bound subkeys newer than the one
+  that would be used is refused in this way. A key file that cannot be read is
+  reported, and an Autocrypt header too large to read leaves none to be used.
+  `eml.Header.DeleteFunc` removes many fields in one pass.
 - S/MIME and OpenPGP in the `crypto` module, PDF and PNG output in the
   `render` module, and the `onemail` command.
 - Text from a sender in the header block and attachment list cannot reorder,

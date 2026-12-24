@@ -47,19 +47,11 @@ func split(m *eml.Message) (outer []eml.Field, entity *eml.Message, err error) {
 			outer = append(outer, f)
 		}
 	}
-	for i := h.Len() - 1; i >= 0; i-- {
-		if !strings.HasPrefix(lower(h.At(i).Name()), "content-") {
-			h.Remove(i)
-		}
-	}
+	h.DeleteFunc(func(f eml.Field) bool { return !strings.HasPrefix(lower(f.Name()), "content-") })
 	// A message wrapped to have its header fields protected keeps none of the
 	// hidden recipients either.
 	if in := show.HeaderEntity(c); in != c.Root {
-		for i := in.Header.Len() - 1; i >= 0; i-- {
-			if sender.IsBcc(in.Header.At(i).Name()) {
-				in.Header.Remove(i)
-			}
-		}
+		in.Header.DeleteFunc(func(f eml.Field) bool { return sender.IsBcc(f.Name()) })
 	}
 	return outer, c, nil
 }
@@ -223,7 +215,11 @@ func trimLines(data []byte, boundaries []string) []byte {
 
 // toCRLF makes every CR, LF and CRLF a CRLF.
 func toCRLF(data []byte) []byte {
-	out := make([]byte, 0, len(data)+len(data)/32)
+	// Content may be large: it is copied only if a line ending has to change.
+	if n := bytes.Count(data, []byte("\r\n")); bytes.Count(data, []byte("\n")) == n && bytes.Count(data, []byte("\r")) == n {
+		return data
+	}
+	out := make([]byte, 0, len(data)+bytes.Count(data, []byte("\n"))+bytes.Count(data, []byte("\r")))
 	for i := 0; i < len(data); i++ {
 		switch c := data[i]; c {
 		case '\r':

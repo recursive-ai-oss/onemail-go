@@ -12,8 +12,10 @@ import (
 // than [Limits.MaxCertificateBytes] (100 KiB by default) is refused before it
 // is parsed, with an error matching [onecrypto.ErrLimit]; the zero Limits means
 // the defaults. The data is binary or armored, as for
-// [pgp.ReadLookupResponse], and secret keys are refused. Nothing shows that a
-// certificate belongs to who it names.
+// [pgp.ReadLookupResponse], and secret keys are refused. A key of an unknown
+// version, or too long to have a fingerprint, is left out; when the data holds
+// nothing else, the error matches [onecrypto.ErrUnsupported]. Nothing shows
+// that a certificate belongs to who it names.
 //
 // A [KeySource] over a key server should read its answers with this.
 func ParseUntrustedCertificates(data []byte, l Limits) (pgp.Keyring, error) {

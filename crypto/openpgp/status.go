@@ -42,12 +42,15 @@ func StatusHTML(r *Result) string {
 	signed := r.covering()
 	for _, s := range r.Signers {
 		who := "key " + hex.EncodeToString(s.KeyFingerprint)
+		if len(s.KeyFingerprint) == 0 {
+			who = "an unknown key"
+		}
 		if a := s.shownAddress(); a != "" {
 			who = a + " (" + who + ")"
 		}
 		switch {
 		case s.Unchecked():
-			say("The signature of " + who + " was not checked: there are more signatures than are checked.")
+			say("The signature of " + who + " was not checked: it takes more than the limit on signature checks.")
 		case s.Certificate == nil && s.Status == pgp.StatusNoKey:
 			say("Signed with " + who + ", which you have not supplied: nothing shows who wrote this.")
 		case !s.Valid():

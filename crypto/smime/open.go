@@ -9,6 +9,7 @@ import (
 
 	"recursiveai.org/go/onecrypto"
 	"recursiveai.org/go/onecrypto/policy"
+	"recursiveai.org/go/onemail/crypto/internal/bound"
 	"recursiveai.org/go/onemail/crypto/internal/sender"
 	"recursiveai.org/go/onemail/eml"
 	"recursiveai.org/go/onemail/item"
@@ -80,10 +81,16 @@ func (o *opener) run(m *eml.Message) error {
 		}
 		layer := &Layer{Entity: e, CoveredOffset: -1}
 		r.Layers = append(r.Layers, layer)
-		var inner []byte
+		if len(r.Layers) == 1 {
+			o.left = bound.Content(e, o.left, o.cfg.limits.MaxDecompressionRatio)
+		}
+		var inner [][]byte
 		var err error
 		if how == multipartSigned {
-			inner, err = o.detached(layer, e)
+			var signed []byte
+			if signed, err = o.detached(layer, e); signed != nil {
+				inner = [][]byte{signed}
+			}
 		} else {
 			inner, err = o.pkcs7(layer, e, how)
 		}
@@ -91,11 +98,15 @@ func (o *opener) run(m *eml.Message) error {
 			return err
 		}
 		// The content of every layer stays reachable, so one budget covers all.
-		if int64(len(inner)) > o.left {
+		size := int64(0)
+		for _, p := range inner {
+			size += int64(len(p))
+		}
+		if size > o.left {
 			layer.fail(StatusLimitExceeded, onecrypto.ErrLimit)
 			inner = nil
 		}
-		o.left -= int64(len(inner))
+		o.left -= size
 		var next *eml.Message
 		if inner != nil {
 			if next, err = o.parseContent(layer, inner); err != nil {
@@ -122,6 +133,7 @@ func (o *opener) run(m *eml.Message) error {
 			break
 		}
 		content, msg = next, next
+		r.contentSource = o.source
 	}
 	r.markOverEncrypted()
 	for _, s := range r.Signers {
@@ -144,7 +156,9 @@ type opener struct {
 	// content names itself.
 	from, claimed sender.Authors
 	// What is left of the content and signer limits.
-	left        int64
+	left int64
+	// source is what the content read last was read from.
+	source      *io.SectionReader
 	signersLeft int
 }
 
@@ -223,19 +237,19 @@ func find(root *eml.Entity) (*eml.Entity, int, []*eml.Entity) {
 }
 
 // parseContent reads protected bytes as a MIME entity.
-func (o *opener) parseContent(layer *Layer, data []byte) (*eml.Message, error) {
-	if !looksMIME(data) {
+func (o *opener) parseContent(layer *Layer, pieces [][]byte) (*eml.Message, error) {
+	if !looksMIME(pieces[0]) {
 		layer.Defects = append(layer.Defects, defect(DefectContentNotMIME))
-		data = append([]byte("Content-Type: application/octet-stream\r\n\r\n"), data...)
+		pieces = append([][]byte{[]byte("Content-Type: application/octet-stream\r\n\r\n")}, pieces...)
 	}
-	m, err := eml.Parse(data)
+	m, source, err := bound.Parse(pieces...)
+	o.source = source
 	if err != nil {
 		return nil, readError{err}
 	}
 	return m, nil
 }
 
-// looksMIME reports whether data starts with a header field or an empty line.
 func looksMIME(data []byte) bool {
 	if bytes.HasPrefix(data, []byte("\r\n")) || bytes.HasPrefix(data, []byte("\n")) {
 		return true

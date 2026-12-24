@@ -3,6 +3,7 @@ package openpgp
 import (
 	"crypto"
 	"math"
+	"recursiveai.org/go/onemail/crypto/internal/bound"
 	"slices"
 	"time"
 
@@ -32,6 +33,12 @@ type Limits struct {
 	// an attached key part, a Web Key Directory answer, or the input of
 	// [ParseUntrustedCertificates]. Default 100 KiB.
 	MaxCertificateBytes int
+	// MaxDecompressionRatio bounds the content of all layers together by the
+	// size of the message's outermost protected part: at most this many bytes
+	// for each of its bytes, so that a short message cannot make a huge one.
+	// The first 32 MiB are allowed whatever the size. Default 200; a negative
+	// value leaves MaxContentBytes alone to bound the content.
+	MaxDecompressionRatio int
 	// MaxRecipients is the most session key packets of one message. Default
 	// 1024.
 	MaxRecipients int
@@ -45,7 +52,7 @@ type Limits struct {
 // DefaultLimits returns the limits used when none are given.
 func DefaultLimits() Limits {
 	return Limits{MaxDepth: defaultDepth, MaxContentBytes: defaultContent, MaxInlineBytes: defaultInline,
-		MaxArmoredBytes: defaultContent, MaxSigners: 64, MaxCertificateBytes: defaultCertificateBytes, MaxRecipients: 1024, MaxPackets: 1 << 20,
+		MaxArmoredBytes: defaultContent, MaxSigners: 64, MaxCertificateBytes: defaultCertificateBytes, MaxDecompressionRatio: bound.DefaultRatio, MaxRecipients: 1024, MaxPackets: 1 << 20,
 		MaxPacketBytes: 16 << 20}
 }
 

@@ -228,7 +228,7 @@ func (o *opener) signers(l *Layer, sd *cms.SignedData, res *cms.Result, err erro
 		l.failFor(err)
 		return
 	}
-	var invalid, untrusted, revoked, unchecked *SignerResult
+	var invalid, untrusted, revoked, unchecked, limited *SignerResult
 	for _, c := range res.Signers {
 		s := signerResult(c)
 		l.Signers = append(l.Signers, s)
@@ -236,6 +236,13 @@ func (o *opener) signers(l *Layer, sd *cms.SignedData, res *cms.Result, err erro
 		case !s.SignatureValid:
 			if invalid == nil {
 				invalid = s
+			}
+		case errors.Is(c.ChainError, onecrypto.ErrLimit):
+			// Neither trusted nor shown not to be: the chain or a revocation
+			// of it was left unchecked.
+			s.Status = StatusLimitExceeded
+			if limited == nil {
+				limited = s
 			}
 		case s.Chain == cms.ChainRevocationUnknown:
 			s.Status = StatusRevocationUnknown
@@ -268,6 +275,10 @@ func (o *opener) signers(l *Layer, sd *cms.SignedData, res *cms.Result, err erro
 		}
 		revoked.Status = StatusUntrustedChain
 		l.fail(StatusUntrustedChain, why)
+	case limited != nil:
+		// Also with AllowUntrustedSigner: a revocation may be among what was
+		// not checked.
+		l.fail(StatusLimitExceeded, limited.Err)
 	case untrusted != nil && !o.cfg.untrusted:
 		why := untrusted.Err
 		if why == nil {

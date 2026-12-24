@@ -2,6 +2,7 @@ package openpgp
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -75,6 +76,9 @@ const (
 	// More keys were attached than are read, or an attached key part is larger
 	// than [Limits.MaxCertificateBytes].
 	DefectAttachmentLimit item.Code = "attachment-limit-reached"
+	// An attached key part was not read: the keys in it are of a version or
+	// size that is not supported.
+	DefectAttachmentUnsupported item.Code = "attachment-key-unsupported"
 )
 
 // LayerKind is what one layer of a message is.
@@ -151,12 +155,16 @@ type SignerResult struct {
 	addresses []string
 }
 
-// Unchecked reports a signature that was not looked at because the layer has
-// more than are checked: over 16 of version 6, each of which needs a hash of
-// the content of its own. Its Status is [pgp.StatusRejected]; it is neither
-// valid nor shown to be wrong.
+// Unchecked reports a signature that was not judged because a limit was
+// reached: there are over 16 of version 6, each of which needs a hash of the
+// content of its own, or judging the signer's certificate takes more signature
+// checks than are spent on one. Its Status is [pgp.StatusRejected] or
+// [pgp.StatusKeyNotValid] and its Signature.Err matches [onecrypto.ErrLimit];
+// it is neither valid nor shown to be wrong, and its key is not shown to be
+// revoked. The layer then has [StatusLimitExceeded] unless another signature
+// of it fails a check.
 func (s *SignerResult) Unchecked() bool {
-	return s.Status == pgp.StatusRejected && s.Signature != nil && errors.Is(s.Signature.Err, onecrypto.ErrLimit)
+	return s.Status != pgp.StatusValid && s.Signature != nil && errors.Is(s.Signature.Err, onecrypto.ErrLimit)
 }
 
 // Valid reports a sound signature. It says nothing about who signed.
@@ -188,7 +196,8 @@ type Layer struct {
 	Micalg string
 	// Covered holds exactly the bytes a signature was checked against: the
 	// signed part of a multipart/signed, or the text of a cleartext
-	// signature.
+	// signature. [Result.Message] and [Result.Content] may read the same
+	// memory, so the bytes must not be modified.
 	Covered []byte
 	// CoveredOffset and CoveredLength locate the signed part of a
 	// multipart/signed in the bytes the message was parsed from. The offset is
@@ -340,6 +349,8 @@ func (r *Result) HeadersProtected() bool {
 // message's own fields. When there is no content, as after a failed
 // decryption, it has the header fields and an empty body. It is nil only for a
 // message that is not OpenPGP, unlike Content and Unverified, so show this.
+// It may read the memory of [Layer.Covered] and of the content, so those bytes
+// must not be modified.
 func (r *Result) Message() *eml.Message { return r.shown }
 
 // The errors of [Result.Verify].
@@ -364,6 +375,9 @@ var (
 // text around an inline block. A signature over encrypted data does not count
 // ([ErrSignedCiphertext]).
 //
+// A layer over a limit, or more layers than are opened, give an error matching
+// both [ErrNotOpened] and [onecrypto.ErrLimit].
+//
 // It says nothing about header fields other than the address in From: the
 // display name, subject, date and recipients of a message are normally not
 // signed, and a signed message can be sent on to others.
@@ -371,6 +385,8 @@ func (r *Result) Verify() error {
 	for _, l := range r.Layers {
 		switch {
 		case l.OK():
+		case l.Status == StatusLimitExceeded:
+			return errNotJudged
 		case l.Status == StatusSignerUnknown:
 			return ErrUntrusted
 		case l.Status == StatusSignatureInvalid, l.Status == StatusKeyNotValid, l.Status == StatusMicalgMismatch,
@@ -381,7 +397,7 @@ func (r *Result) Verify() error {
 		}
 	}
 	if r.depthReached {
-		return ErrNotOpened
+		return errNotJudged
 	}
 	signed := r.covering()
 	switch {
@@ -398,6 +414,9 @@ func (r *Result) Verify() error {
 	}
 	return nil
 }
+
+// errNotJudged is what [Result.Verify] returns for a layer over a limit.
+var errNotJudged = fmt.Errorf("%w: %w", ErrNotOpened, onecrypto.ErrLimit)
 
 // has reports whether the message or a layer carries the defect.
 func (r *Result) has(c item.Code) bool {

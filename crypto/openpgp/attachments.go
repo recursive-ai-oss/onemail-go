@@ -7,8 +7,10 @@ import (
 	"strconv"
 	"strings"
 
+	"recursiveai.org/go/onecrypto"
 	pgp "recursiveai.org/go/onecrypto/openpgp"
 	"recursiveai.org/go/onecrypto/openpgp/packet"
+	"recursiveai.org/go/onemail/crypto/internal/bound"
 	"recursiveai.org/go/onemail/eml"
 )
 
@@ -81,6 +83,13 @@ func (o *opener) attachments(outer *eml.Entity, content *eml.Message) {
 					continue
 				}
 				certs, err := ParseUntrustedCertificates(raw, o.cfg.limits)
+				if errors.Is(err, onecrypto.ErrLimit) && !o.res.has(DefectAttachmentLimit) {
+					o.res.Defects = append(o.res.Defects, defect(DefectAttachmentLimit))
+				}
+				// A key that is there and cannot be read is not no key.
+				if errors.Is(err, onecrypto.ErrUnsupported) && !o.res.has(DefectAttachmentUnsupported) {
+					o.res.Defects = append(o.res.Defects, defect(DefectAttachmentUnsupported))
+				}
 				if err != nil || len(certs) == 0 {
 					continue
 				}
@@ -202,6 +211,7 @@ func OpenAttachment(e *eml.Entity, opts ...OpenOption) (*AttachmentResult, error
 		l.fail(statusOf(err), err)
 		return a, nil
 	}
+	o.budget = bound.Content(e, o.budget, o.cfg.limits.MaxDecompressionRatio)
 	plain := o.message(l, data, true)
 	if l.Protection == pgp.NotEncrypted {
 		l.Kind = InlineMessage
@@ -213,7 +223,7 @@ func OpenAttachment(e *eml.Entity, opts ...OpenOption) (*AttachmentResult, error
 		}
 	}
 	if l.OK() {
-		a.Data = plain
+		a.Data = plain.Bytes()
 	}
 	return a, nil
 }

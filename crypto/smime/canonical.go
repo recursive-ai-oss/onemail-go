@@ -51,19 +51,11 @@ func canonical(m *eml.Message) (headers, entity []byte, err error) {
 		}
 		outer.Write(sender.FieldLine(f))
 	}
-	for i := h.Len() - 1; i >= 0; i-- {
-		if !strings.HasPrefix(lower(h.At(i).Name()), "content-") {
-			h.Remove(i)
-		}
-	}
+	h.DeleteFunc(func(f eml.Field) bool { return !strings.HasPrefix(lower(f.Name()), "content-") })
 	// A message wrapped to have its header fields protected keeps none of the
 	// hidden recipients either.
 	if in := signedHeaders(c); in != c.Root {
-		for i := in.Header.Len() - 1; i >= 0; i-- {
-			if sender.IsBcc(in.Header.At(i).Name()) {
-				in.Header.Remove(i)
-			}
-		}
+		in.Header.DeleteFunc(func(f eml.Field) bool { return sender.IsBcc(f.Name()) })
 	}
 	buf = bytes.Buffer{}
 	if _, err := c.WriteTo(&buf); err != nil {
