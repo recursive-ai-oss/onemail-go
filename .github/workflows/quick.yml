@@ -1,0 +1,46 @@
+name: quick
+
+# One Linux job for pushes to branches that ci.yml does not cover.
+on:
+  push:
+    branches-ignore: [main, 'ci-check/**', 'release/**']
+    paths-ignore: ['README.md', 'docs/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quick-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quick:
+    name: quick (linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: stable
+      - name: go.work for the nested modules
+        run: |
+          cat > go.work <<'EOF2'
+          go 1.24.0
+          use .
+          use ./crypto
+          use ./render
+          use ./cmd/onemail
+          replace recursiveai.org/go/onemail v0.0.0-00010101000000-000000000000 => ./
+          EOF2
+      - name: vet
+        run: go vet ./...
+      - name: test
+        run: go test -race -short -count=1 -timeout 15m ./...
+      - name: nested modules
+        if: ${{ !cancelled() }}
+        run: |
+          for m in crypto render cmd/onemail; do
+            go -C $m vet ./...
+            go -C $m test -race -short -count=1 -timeout 15m ./...
+          done
