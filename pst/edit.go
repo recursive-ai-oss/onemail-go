@@ -109,7 +109,10 @@ func WithAutoCommit(rows int) EditOption {
 // A message or folder is placed both by its own node and by the tables of the
 // folders. A file where the two disagree is damaged, and even when
 // [ndb.RiskDamage] is allowed, deleting or moving what they disagree about
-// gives [ErrMembership].
+// gives [ErrMembership]. A folder that two tables list, one of them that of the
+// folder it names itself, is under the latter for the Editor: other changes to
+// it are written to its row there, and the other row is left as it was. A
+// [Store], which goes by the tables, may show it under the other folder.
 //
 // So that memory stays bounded, an Editor also commits by itself at the end of
 // an operation when 20,000 changes of table rows are waiting: see
@@ -136,6 +139,9 @@ type Editor struct {
 	// astray holds the messages and folders whose own record of their folder
 	// and the tables that list them disagree, each with the folders involved.
 	astray map[ndb.NID][]ndb.NID
+	// home is the folder each folder of astray names as its own, where that
+	// folder's table lists it too.
+	home map[ndb.NID]ndb.NID
 	// applied is set once the operation under way has made its change.
 	applied bool
 	nidErr  error
@@ -229,6 +235,7 @@ func (e *Editor) load() error {
 		}
 		e.folders[f.ID] = v
 	}
+	e.placeHome()
 	e.wastebasket = nidDeletedItems
 	if id, ok := s.props.Binary(mapi.ID(0x35e3)); ok && len(id) == 24 {
 		e.wastebasket = ndb.NID(le.Uint32(id[20:]))

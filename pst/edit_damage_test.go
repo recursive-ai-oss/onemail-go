@@ -128,6 +128,50 @@ func TestEditMembershipDisagrees(t *testing.T) {
 	}
 }
 
+// A folder that a second table lists too stays where it says it is, also when
+// the walk over the tables comes to the other listing first.
+func TestEditFolderListedTwice(t *testing.T) {
+	base := editable(t)
+	e, _ := edit(t, base)
+	inbox, archive, old := folderByName(t, e, "Inbox"), folderByName(t, e, "Archive"), folderByName(t, e, "Old")
+	hierarchy := func(id ndb.NID) ndb.NID { return id&^31 | ndb.NID(ndb.NIDTypeHierarchyTable) }
+	data := damage(t, base, func(db *ndb.Editor) {
+		a, _, err := db.Node(hierarchy(archive))
+		must(t, err)
+		b, _, err := db.Node(hierarchy(inbox))
+		must(t, err)
+		must(t, db.AddRef(a.Data))
+		if a.Sub != 0 {
+			must(t, db.AddRef(a.Sub))
+		}
+		must(t, db.SetNode(ndb.Node{NID: b.NID, Data: a.Data, Sub: a.Sub, Parent: b.Parent}))
+	})
+	e, d := edit(t, data, pst.WithEditorOptions(ndb.AllowRisks(ndb.RiskDamage)))
+	check := func(when string) {
+		t.Helper()
+		f, err := e.Folder(old)
+		must(t, err)
+		if f.Parent != archive {
+			t.Fatalf("%s: under %#x, not %#x", when, f.Parent, archive)
+		}
+		if err := e.MoveFolder(archive, old); !errors.Is(err, pst.ErrFolderOperation) {
+			t.Fatalf("%s: moved a folder under its own subfolder: %v", when, err)
+		}
+	}
+	check("opened")
+	before := take(t, data)
+	must(t, e.RenameFolder(old, "Renamed"))
+	must(t, e.Commit())
+	check("committed")
+	after := take(t, d.data)
+	if got := after.rows[hierarchy(archive)][uint32(old)]; got == before.rows[hierarchy(archive)][uint32(old)] {
+		t.Error("the row of the folder is as it was:", got)
+	}
+	if got, was := after.rows[hierarchy(inbox)][uint32(old)], before.rows[hierarchy(inbox)][uint32(old)]; got != was {
+		t.Errorf("the other row changed: %s, was %s", got, was)
+	}
+}
+
 // Two properties on one subnode: rewriting either would take the other's data.
 func TestEditSharedSubnode(t *testing.T) {
 	big := item.Bytes(long(5000, 1))

@@ -80,14 +80,46 @@ func (e *Editor) checkMembership() error {
 			}
 		}
 	}
+	e.home = map[ndb.NID]ndb.NID{}
 	for id, n := range nodes {
+		if folders[id] && n.listed && e.astray[id] != nil && id != ndb.NIDRootFolder {
+			e.home[id] = n.parent
+		}
 		// The root folder is its own parent. What is under no folder at all is
 		// in no table and out of the editor's reach.
 		if !n.listed && id != ndb.NIDRootFolder && folders[n.parent] {
 			astray(id, n.parent)
 		}
 	}
+	e.placeHome()
 	return ndbhook.CountDamage(e.db, len(e.astray))
+}
+
+// placeHome puts each folder of e.home under that folder. The walk over the
+// hierarchy tables takes a folder where it is listed first, which may not be
+// where it is, and which a move of another folder can change; a change must go
+// to the row in its own folder's table.
+func (e *Editor) placeHome() {
+	left := map[*editFolder]bool{}
+	var came []*editFolder
+	for _, id := range slices.Sorted(maps.Keys(e.home)) {
+		f, p := e.folders[id], e.folders[e.home[id]]
+		if f == nil || p == nil || p == f || f.parent == p.id {
+			continue
+		}
+		if old := e.folders[f.parent]; old != nil {
+			left[old] = true
+		}
+		f.parent = p.id
+		came = append(came, f)
+	}
+	for p := range left {
+		p.children = slices.DeleteFunc(p.children, func(c ndb.NID) bool { return e.folders[c].parent != p.id })
+	}
+	for _, f := range came {
+		p := e.folders[f.parent]
+		p.children = append(p.children, f.id)
+	}
 }
 
 // inPlace refuses to delete or move what the tables and its node place
