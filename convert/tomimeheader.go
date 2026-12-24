@@ -1,6 +1,7 @@
 package convert
 
 import (
+	"bytes"
 	"encoding/base64"
 	"slices"
 	"strings"
@@ -364,47 +365,72 @@ func isMapped(name string) bool {
 	return slices.ContainsFunc(mappedOnce, func(n string) bool { return strings.EqualFold(n, name) })
 }
 
+// isAddressList reports whether the field of that name holds addresses.
+func isAddressList(name string) bool {
+	return slices.ContainsFunc([]string{"From", "Sender", "Reply-To", "To", "Cc", "Bcc", "Resent-From",
+		"Resent-Sender", "Resent-To", "Resent-Cc", "Resent-Bcc"}, func(n string) bool { return strings.EqualFold(n, name) })
+}
+
 func fieldName(s string) bool {
 	return len(s) <= 900 && strings.IndexFunc(s, func(r rune) bool { return r <= ' ' || r >= 0x7F || r == ':' }) < 0
 }
 
-// add writes one field, as encoded words where the value alone would not be
-// ASCII, and leaves out one that cannot be folded into lines of mail.
+// add writes one field, and reports one that cannot be written.
 func (b *headerBuilder) add(h *eml.Header, d *definition) error {
-	n := h.Len()
-	if err := d.write(h); err != nil || h.Len() == n {
-		return nil
-	}
-	f := h.At(h.Len() - 1)
-	if !plain(f.Raw()) {
-		if err := h.Replace(h.Len()-1, f); err != nil {
-			return err
-		}
-		h.Remove(h.Len() - 1)
-		if err := h.Add(d.name, eml.EncodeWords(f.Text())); err != nil || !plain(h.At(h.Len()-1).Raw()) {
-			if err == nil {
-				h.Remove(h.Len() - 1)
-			}
-			b.ex.r.Add(item.Loss{Family: item.FamilyMIME, Name: d.name, Path: b.path, Kind: item.LossDropped,
-				Code: CodeValueOutOfRange, Reason: "the value cannot be written in a header field"})
-		}
+	if !b.write(h, d) {
+		b.lost(d.name)
 	}
 	return nil
 }
 
-// plain reports whether a field's value is printable ASCII in lines no longer
-// than mail allows.
-func plain(raw []byte) bool {
+func (b *headerBuilder) lost(name string) {
+	b.ex.r.Add(item.Loss{Family: item.FamilyMIME, Name: name, Path: b.path, Kind: item.LossDropped,
+		Code: CodeValueOutOfRange, Reason: "the value cannot be written in a header field"})
+}
+
+// write writes one field, as encoded words where the value alone would not be
+// ASCII. It reports false, and writes nothing, when the value cannot be folded
+// into lines of mail.
+func (b *headerBuilder) write(h *eml.Header, d *definition) bool {
+	n := h.Len()
+	if err := d.write(h); err != nil {
+		return false
+	}
+	if h.Len() == n {
+		return true
+	}
+	f := h.At(h.Len() - 1)
+	if plain(f) {
+		return true
+	}
+	h.Remove(h.Len() - 1)
+	if err := h.Add(d.name, eml.EncodeWords(f.Text())); err != nil {
+		return false
+	}
+	if !plain(h.At(h.Len() - 1)) {
+		h.Remove(h.Len() - 1)
+		return false
+	}
+	return true
+}
+
+// plain reports whether a field is printable ASCII in lines, the name's
+// included, no longer than RFC 5322 section 2.1.1 allows.
+func plain(f eml.Field) bool {
+	var whole bytes.Buffer
+	if err := eml.NewWriter(&whole).WriteField(f); err != nil {
+		return false
+	}
 	line := 0
-	for _, c := range raw {
+	for _, c := range whole.Bytes() {
 		switch {
 		case c == '\n':
 			line = 0
-		case c == '\r' || c == '\t':
-		case c < ' ' || c >= 0x7F:
+		case c == '\r':
+		case c < ' ' && c != '\t' || c >= 0x7F:
 			return false
 		default:
-			if line++; line > 900 {
+			if line++; line > 998 {
 				return false
 			}
 		}
@@ -469,13 +495,27 @@ func (b *headerBuilder) assemble(m *mapi.Message, used keySet) (*eml.Header, err
 	if err != nil {
 		return nil, err
 	}
-	// keep copies a received field, rewriting one that mail cannot carry.
-	keep := func(f eml.Field) error {
-		if plain(f.Raw()) {
+	// keep copies a received field, rewriting one that mail cannot carry. d is
+	// the field the properties give, when it says the same.
+	keep := func(f eml.Field, d *definition) error {
+		if plain(f) {
 			return h.Insert(h.Len(), f)
 		}
-		value := cleanLine(f.Text())
-		return b.add(h, &definition{name: f.Name(), write: func(h *eml.Header) error { return h.Add(f.Name(), value) }})
+		name, value := f.Name(), cleanLine(f.Text())
+		if b.write(h, &definition{name: name, write: func(h *eml.Header) error { return h.Add(name, value) }}) {
+			return nil
+		}
+		// A list without white space folds only when it is written anew.
+		if list, defects := eml.ParseAddresses(f.Raw()); isAddressList(name) && len(list) > 0 && len(defects) == 0 {
+			var one eml.Header
+			if one.SetAddresses(name, list...) == nil && plain(one.At(0)) {
+				return h.Insert(h.Len(), one.At(0))
+			}
+		}
+		if d == nil || !b.write(h, d) {
+			b.lost(name)
+		}
+		return nil
 	}
 	for _, f := range fields(received) {
 		name := f.Name()
@@ -485,7 +525,7 @@ func (b *headerBuilder) assemble(m *mapi.Message, used keySet) (*eml.Header, err
 		}
 		d := b.byName[strings.ToLower(name)]
 		if d == nil {
-			if err := keep(f); err != nil {
+			if err := keep(f, nil); err != nil {
 				return nil, err
 			}
 			continue
@@ -493,7 +533,7 @@ func (b *headerBuilder) assemble(m *mapi.Message, used keySet) (*eml.Header, err
 		if d.done {
 			// A second field of a name the properties give once.
 			if !isMapped(name) {
-				if err := keep(f); err != nil {
+				if err := keep(f, nil); err != nil {
 					return nil, err
 				}
 			}
@@ -506,7 +546,7 @@ func (b *headerBuilder) assemble(m *mapi.Message, used keySet) (*eml.Header, err
 				b.ex.r.Add(item.Loss{Family: item.FamilyMIME, Name: d.name, Path: b.path, Kind: item.LossApproximated,
 					Code: CodeAddressSpellingFromTransportHeader, Reason: "the received spelling is kept"})
 			}
-			err = keep(f)
+			err = keep(f, d)
 		default:
 			b.ex.r.Add(item.Loss{Family: item.FamilyMIME, Name: d.name, Path: b.path, Kind: item.LossOverridden,
 				Code: CodeTransportHeaderOverridden, Reason: "the property differs"})

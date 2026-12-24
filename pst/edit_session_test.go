@@ -391,7 +391,8 @@ func inject(t *testing.T, data []byte, kind int, r *rand.Rand) ([]byte, string) 
 			ref(db, b.Data, b.Sub)
 		})
 	case "lost-block":
-		data = loseBlock(t, data)
+		// A store whose messages all came out small has no block to lose.
+		data, _ = loseBlockIfAny(t, data)
 	case "lost-subnode", "attach-shared", "attach-uncounted":
 		var target ndb.Node
 		var entries ndb.Subnodes
@@ -933,6 +934,8 @@ func FuzzEditSession(f *testing.F) {
 	for kind := range len(storeKinds) {
 		f.Add(byte(kind), []byte{})
 	}
+	// Steering that keeps every size small: a store with no data tree to lose.
+	f.Add(byte(slices.Index(storeKinds, "lost-block")), bytes.Repeat([]byte{'Q'}, 512))
 	f.Fuzz(func(t *testing.T, kind byte, steer []byte) {
 		sequence(t, int(kind)%len(storeKinds), steer)
 	})

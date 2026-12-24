@@ -107,7 +107,9 @@ func fold(name, value, eol string, width int) (line []byte, ok bool) {
 		}
 		// After the colon a break is only worth it if the word then fits.
 		size := lead + len(part)
-		if n+size > limit && (!first || size <= limit) {
+		// A first word that would pass the line limit beside the name goes on
+		// a line of its own however long it is.
+		if n+size > limit && (!first || size <= limit || n+size > maxLine) {
 			out = append(out, eol...)
 			n, words = 0, false
 		}
@@ -512,7 +514,12 @@ func appendPhrase(out []byte, name string, utf8Header bool, room int) []byte {
 	case plain:
 		return append(out, name...)
 	}
-	return appendQuoted(out, name)
+	// Quoting can double the length. A quoted string that may not fit a line
+	// after its leading space is written as encoded words.
+	if quoted := appendQuoted(out, name); len(quoted)-len(out) < maxLine-1 || strings.IndexByte(name, ' ') >= 0 {
+		return quoted
+	}
+	return appendWords(out, name, charset.UTF8, 75)
 }
 
 func appendQuoted(out []byte, s string) []byte {

@@ -51,8 +51,19 @@ func storeOf(t testing.TB, list ...*mapi.Message) ([]byte, []ndb.NID) {
 }
 
 // loseBlock makes the first data tree of the store name a block that is not
-// there, in place of one of its children.
+// there, in place of one of its children. The store must have one.
 func loseBlock(t testing.TB, data []byte) []byte {
+	t.Helper()
+	out, ok := loseBlockIfAny(t, data)
+	if !ok {
+		t.Fatal("no data tree")
+	}
+	return out
+}
+
+// loseBlockIfAny is loseBlock for a store that may hold no data tree, which it
+// returns as it is.
+func loseBlockIfAny(t testing.TB, data []byte) ([]byte, bool) {
 	t.Helper()
 	f, err := ndb.NewFile(bytes.NewReader(data), int64(len(data)))
 	must(t, err)
@@ -70,10 +81,9 @@ func loseBlock(t testing.TB, data []byte) []byte {
 		binary.LittleEndian.PutUint64(out[b.Offset+8+8:], 0xffff00)
 		trailer := b.Offset + int64(ndb.Unicode.BlockExtent(b.Size)) - 16
 		binary.LittleEndian.PutUint32(out[trailer+4:], ndb.CRC(0, out[b.Offset:b.Offset+int64(b.Size)]))
-		return out
+		return out, true
 	}
-	t.Fatal("no data tree")
-	return nil
+	return data, false
 }
 
 func has(list []item.Defect, c item.Code) bool {

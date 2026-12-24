@@ -155,7 +155,7 @@ func (ex *exporter) signedRoot(m *mapi.Message, class string) (*eml.Entity, erro
 			switch f := root.Header.At(i); {
 			case !hasPrefixFold(f.Name(), "Content-"):
 				root.Header.Remove(i)
-			case !plain(f.Raw()) || !fieldName(f.Name()):
+			case !plain(f) || !fieldName(f.Name()):
 				return nil, nil
 			}
 		}

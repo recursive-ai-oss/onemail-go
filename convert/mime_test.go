@@ -2,6 +2,7 @@ package convert_test
 
 import (
 	"bytes"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -243,4 +244,47 @@ func FuzzToMIME(f *testing.F) {
 			fromMIME(t, out)
 		}
 	})
+}
+
+// RFC 5322 section 2.1.1: no line is longer than 998 characters, the field name
+// included. A received line that is longer is folded anew, not copied.
+func TestLongReceivedHeaderLine(t *testing.T) {
+	name := "X-" + strings.Repeat("n", 400)
+	text := strings.Repeat("W", 600)
+	id := strings.Repeat("i", 600) + "@a.example"
+	var list []string
+	for i := range 60 {
+		list = append(list, fmt.Sprintf("user%02d@b.example", i))
+	}
+	m, _ := fromMIME(t, []byte(name+":"+text+"\r\n"+
+		"List-"+strings.Repeat("l", 400)+":<"+id+">\r\n"+
+		"To:"+strings.Join(list, ",")+"\r\n"+
+		"Resent-To:"+strings.Join(list, ",")+"\r\n"+
+		"Received:"+strings.Repeat("r", 1100)+"\r\n\r\nbody"))
+	out, report := toMIME(t, m)
+	wellFormed(t, out)
+	back, err := eml.Parse(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &back.Root.Header
+	if f, _ := h.Lookup(name); f.Text() != text {
+		t.Errorf("%d characters of text came back", len(f.Text()))
+	}
+	if f, _ := h.Lookup("List-" + strings.Repeat("l", 400)); f.Text() != "<"+id+">" {
+		t.Errorf("long token: %q", f.Text())
+	}
+	for _, n := range []string{"To", "Resent-To"} {
+		f, _ := h.Lookup(n)
+		if got := f.Addresses(); len(got) != len(list) || got[59].Addr != list[59] {
+			t.Errorf("%s: %d addresses", n, len(got))
+		}
+	}
+	// Nothing can fold 1100 characters without white space.
+	if _, ok := h.Lookup("Received"); ok {
+		t.Error("Received was written")
+	}
+	if !slices.ContainsFunc(report, func(l item.Loss) bool { return l.Name == "Received" && l.Code == convert.CodeValueOutOfRange }) {
+		t.Errorf("the loss is not reported: %v", report)
+	}
 }

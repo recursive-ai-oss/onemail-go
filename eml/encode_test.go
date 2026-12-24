@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"math/rand/v2"
+	"strings"
 	"testing"
 
 	"recursiveai.org/go/onemail/item"
@@ -55,5 +56,32 @@ func TestEncodeAnyWriteSize(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// RFC 5322 section 2.1.1: a value that does not fit beside its name starts on
+// a line of its own, and a quoted name too long for any line is encoded.
+func TestLongFirstWordAndName(t *testing.T) {
+	var h Header
+	id := "<" + strings.Repeat("i", 990) + ">"
+	if err := h.Set("Message-ID", id); err != nil {
+		t.Fatal(err)
+	}
+	quotes := strings.Repeat(`"`, 499)
+	if err := h.SetAddresses("To", Address{Name: quotes, Addr: "a@b.example"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range h.Len() {
+		for line := range strings.SplitSeq("Message-ID:"+string(h.At(i).Raw()), "\r\n") {
+			if len(line) > 998 {
+				t.Errorf("line of %d", len(line))
+			}
+		}
+	}
+	if got := h.At(0).Text(); got != id {
+		t.Errorf("id of %d characters", len(got))
+	}
+	if got := h.At(1).Addresses(); len(got) != 1 || got[0].Name != quotes {
+		t.Errorf("address: %v", got)
 	}
 }
