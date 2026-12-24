@@ -167,6 +167,24 @@ func TestEditStaleRolledBackAndAutoCommit(t *testing.T) {
 	refused(t, s, m.Message)
 }
 
+// An attached message that is still to be loaded when the lists have been read
+// is gone with the change that made its holder, also after later changes have
+// taken new blocks.
+func TestEditStaleAttachedAfterRollback(t *testing.T) {
+	s := newHolding(t, 10)
+	must(t, s.e.ReplaceMessage(s.id, sample(3, 40_000)))
+	m := s.read(t)
+	attachments, err := m.AttachmentTable()
+	must(t, err)
+	must(t, s.e.Rollback())
+	_, err = s.e.AddMessage(s.other, sample(4, 40_000))
+	must(t, err)
+	if _, err := attachments[1].Message(); !errors.Is(err, pst.ErrStale) {
+		t.Error("attached message:", err)
+	}
+	refused(t, s, m.Message)
+}
+
 // Commits, moves and changes of other things leave a message readable, and so
 // does rolling back its removal.
 func TestEditStillReadable(t *testing.T) {

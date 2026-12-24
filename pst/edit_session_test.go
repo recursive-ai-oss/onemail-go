@@ -247,7 +247,11 @@ func logicalRest(adjusted bool, m *mapi.Message) string {
 		}
 		if x.HasMessage() {
 			in, err := x.Message()
-			if err == nil && in != nil {
+			if err != nil {
+				// Said, so that a message that is stale is not taken for one that
+				// reads short without saying so.
+				fmt.Fprint(&b, "msg ", err)
+			} else if in != nil {
 				b.WriteString("msg" + logicalObject(adjusted, &in.Object, 0x67f2) + logicalRest(adjusted, in))
 			}
 		}
@@ -806,8 +810,13 @@ func sequence(t *testing.T, kind int, steer []byte) {
 				trace = append(trace, fmt.Sprintf("peek(%x)%v,%v", h.m.ID, rerr, aerr))
 			case 1:
 				got := logicalObject(adjusted, &h.m.Object) + logicalRest(adjusted, h.m.Message)
-				if !adjusted && got != h.whole && !strings.Contains(got, pst.ErrStale.Error()) {
+				stale := strings.Contains(got, pst.ErrStale.Error())
+				if !adjusted && got != h.whole && !stale {
 					fail("held %x reads short without an error\n was %s\n now %s", h.m.ID, h.whole, got)
+				}
+				// Writers ask this, and must hear it too.
+				if stale && !errors.Is(h.m.Stale(), pst.ErrStale) {
+					fail("held %x is stale and says %v", h.m.ID, h.m.Stale())
 				}
 				trace = append(trace, fmt.Sprintf("read(%x)", h.m.ID))
 			case 2:

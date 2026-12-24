@@ -120,7 +120,9 @@ func checkOutput(t testing.TB, html string, allowRemote bool) {
 						checkDeclaration(t, d, loads)
 					}
 				case "id", "class", "headers":
-					for _, w := range strings.Fields(v) {
+					// HTML splits these at ASCII white space only: a no-break space is
+					// part of a name.
+					for _, w := range strings.FieldsFunc(v, func(r rune) bool { return strings.ContainsRune("\t\n\f\r ", r) }) {
 						if !wrapper && !strings.HasPrefix(w, "om-") {
 							fail("%s %q is not prefixed", attr, w)
 						}
