@@ -13,6 +13,10 @@
 # $GOCACHE/fuzz) and, per target that did not pass, crashers/<target>/ with the
 # log and the failing input, if the go command wrote one.
 #
+# A target that runs for two minutes or more and makes fewer than 8 executions
+# a second is STARVED: it passed without really being fuzzed. The slowest honest
+# one, which renders pages, makes about 15 to 30.
+#
 # Exit status 1 if a target did not pass, or if "go test -list" and the
 # sources disagree about which targets exist.
 set -uo pipefail
@@ -83,14 +87,20 @@ one() { # seconds directory name
 	[ "$dir" != . ] || key=root_$name
 	log=$out/log/$key.log
 	start=$SECONDS
+	# Minimising is bounded by runs, not by time: with a large seed, such as a
+	# whole PST, a time limit is used up on every new input.
 	# The outer limit covers the build and a fuzzer that never comes back.
-	(cd "$dir" && timeout -k 10 $((secs + 300)) go test -run '^$' -fuzz "^$name\$" -fuzztime "${secs}s" -parallel 2 .) >"$log" 2>&1
+	(cd "$dir" && timeout -k 10 $((secs + 300)) go test -run '^$' -fuzz "^$name\$" -fuzztime "${secs}s" -fuzzminimizetime 10x -parallel 2 .) >"$log" 2>&1
 	rc=$?
 	execs=$(grep -oE 'execs: [0-9]+' "$log" | tail -1 | grep -oE '[0-9]+')
 	new=$(grep -oE 'new interesting: [0-9]+' "$log" | tail -1 | grep -oE '[0-9]+')
 	if ((rc == 0)); then
 		result=ok
-		((${execs:-0} > 0)) || result='NO EXECUTIONS'
+		if ((${execs:-0} == 0)); then
+			result='NO EXECUTIONS'
+		elif ((secs >= 120 && execs < 8 * secs)); then
+			result=STARVED
+		fi
 	elif grep -qE '\[(build|setup) failed\]' "$log"; then
 		result='BUILD FAILED'
 	elif grep -qE 'signal: killed|out of memory|cannot allocate memory' "$log"; then

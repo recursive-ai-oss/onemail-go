@@ -2,6 +2,8 @@ package rtf
 
 import (
 	"bytes"
+	"fmt"
+	"html"
 	"regexp"
 	"strings"
 	"testing"
@@ -56,26 +58,45 @@ var (
 	allowed = regexp.MustCompile(`^(div|p|h[1-6]|br|b|i|u|s|sup|sub|span|a|img|ul|ol|li|table|tr|td)$`)
 )
 
+var attribute = regexp.MustCompile(` ([a-z-]+)="([^"<>]*)"`)
+
 // checkHTML fails unless every element is one the converter writes, closed in
 // order, with no handler, and no address that runs or loads anything.
 func checkHTML(t *testing.T, page string) {
+	if err := unsafeHTML(page); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func unsafeHTML(page string) error {
+	// An attribute whose value escapes its quotes leaves a tag that does not
+	// match, and so stray markup.
 	if strings.ContainsAny(tags.ReplaceAllString(page, ""), "<>") {
-		t.Fatalf("stray markup: %q", page)
+		return fmt.Errorf("stray markup: %q", page)
 	}
 	var open []string
 	for _, m := range tags.FindAllStringSubmatch(page, -1) {
-		name, attributes := m[2], strings.ToLower(m[3])
+		name := m[2]
 		if !allowed.MatchString(name) {
-			t.Fatalf("element %s", name)
+			return fmt.Errorf("element %s", name)
 		}
-		for _, bad := range []string{" on", `href="javascript:`, `href="data:`, `href="vbscript:`, "url("} {
-			if strings.Contains(attributes, bad) && !strings.HasPrefix(attributes, ` href="http`) {
-				t.Fatalf("attributes %q", attributes)
+		// Names and values apart: a value may say anything that is only text,
+		// such as the name of a font.
+		for _, a := range attribute.FindAllStringSubmatch(m[3], -1) {
+			key, value := a[1], strings.ToLower(strings.TrimSpace(html.UnescapeString(a[2])))
+			bad := strings.HasPrefix(key, "on")
+			switch key {
+			case "href":
+				for _, scheme := range []string{"javascript:", "data:", "vbscript:"} {
+					bad = bad || strings.HasPrefix(value, scheme)
+				}
+			case "src":
+				bad = !strings.HasPrefix(value, "data:image/") && !strings.HasPrefix(value, "cid:")
+			case "style":
+				bad = strings.Contains(value, "url(")
 			}
-		}
-		if i := strings.Index(attributes, `src="`); i >= 0 {
-			if src := attributes[i+5:]; !strings.HasPrefix(src, "data:image/") && !strings.HasPrefix(src, "cid:") {
-				t.Fatalf("source %q", src)
+			if bad {
+				return fmt.Errorf("attribute %s in %q", key, m[0])
 			}
 		}
 		switch {
@@ -83,13 +104,44 @@ func checkHTML(t *testing.T, page string) {
 		case m[1] == "":
 			open = append(open, name)
 		case len(open) == 0 || open[len(open)-1] != name:
-			t.Fatalf("unbalanced </%s> in %q", name, page)
+			return fmt.Errorf("unbalanced </%s> in %q", name, page)
 		default:
 			open = open[:len(open)-1]
 		}
 	}
 	if len(open) != 0 {
-		t.Fatalf("unclosed %v in %q", open, page)
+		return fmt.Errorf("unclosed %v in %q", open, page)
+	}
+	return nil
+}
+
+// The fuzz targets are only as good as this check.
+func TestCheckHTML(t *testing.T) {
+	for _, page := range []string{
+		`<p style="font-family:'a on'">x</p>`,
+		`<a href="http://a/ on?url(">x</a>`,
+		`<img src="cid:a" alt="turn on javascript: url(">`,
+	} {
+		if err := unsafeHTML(page); err != nil {
+			t.Error(err)
+		}
+	}
+	for _, page := range []string{
+		`<p onclick="x">x</p>`,
+		`<a href="http://a" onclick="x">x</a>`,
+		`<a href="#"" onclick="x">x</a>`,
+		`<img src="cid:a" alt=""><script>">`,
+		`<p style="font-family:'a" x'">x</p>`,
+		`<a href="JavaScript:x">x</a>`,
+		`<a href=" data:x">x</a>`,
+		`<img src="http://a">`,
+		`<p style="background:URL(http://a)">x</p>`,
+		`<script></script>`,
+		`<p>x`,
+	} {
+		if unsafeHTML(page) == nil {
+			t.Errorf("passed: %s", page)
+		}
 	}
 }
 
@@ -97,6 +149,8 @@ func FuzzToHTML(f *testing.F) {
 	for _, s := range seeds {
 		f.Add([]byte(s))
 	}
+	// A font name that holds " on", which is no handler.
+	f.Add([]byte(`{\rtf{\fonttbl{\f0A on}}\f!`))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		limits := WithLimits(Limits{MaxTextBytes: 1 << 16, MaxNodes: 1 << 12})
 		r, err := ToHTML(data, limits)
