@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	pgp "recursiveai.org/go/onecrypto/openpgp"
 	"recursiveai.org/go/onemail/crypto/internal/sender"
 )
 
@@ -33,7 +34,7 @@ func StatusHTML(r *Result) string {
 			say("Not verified: the signature could not be read.")
 		} else if !l.OK() && len(l.Signers) == 0 {
 			say("Not verified: " + describe(l.Status) + ".")
-		} else if l.Status == StatusMicalgMismatch {
+		} else if l.Status == StatusMicalgMismatch || l.Status == StatusSignatureInvalid {
 			say("Not verified: " + describe(l.Status) + ".")
 		}
 	}
@@ -47,7 +48,7 @@ func StatusHTML(r *Result) string {
 		switch {
 		case s.Unchecked():
 			say("The signature of " + who + " was not checked: there are more signatures than are checked.")
-		case s.Certificate == nil:
+		case s.Certificate == nil && s.Status == pgp.StatusNoKey:
 			say("Signed with " + who + ", which you have not supplied: nothing shows who wrote this.")
 		case !s.Valid():
 			say("The signature of " + who + " does not hold: " + s.Status.String() + ".")

@@ -429,14 +429,10 @@ func (o *opener) detached(l *Layer, e *eml.Entity) (*eml.Message, error) {
 		l.fail(StatusLimitExceeded, onecrypto.ErrLimit)
 		return o.content(l, signed)
 	}
-	// VerifyDetached gets the part as it is, so that it can refuse another
-	// kind of block. It reads only the first of several signature blocks.
-	if armorBlocks(sig) > 1 {
-		l.fail(StatusMalformed, errors.New("openpgp: the signature part holds more than one armored block"))
-		return o.content(l, signed)
-	}
+	// VerifyDetached gets the part as it is, so that it reads every signature
+	// block and refuses any other kind.
 	// For the limit on armored data.
-	if _, err = o.dearmor(sig); err != nil {
+	if err = o.armoredWithin(sig); err != nil {
 		l.fail(statusOf(err), err)
 		return o.content(l, signed)
 	}
@@ -477,19 +473,21 @@ func (o *opener) detached(l *Layer, e *eml.Entity) (*eml.Message, error) {
 	return o.content(l, signed)
 }
 
-// armorBlocks counts the armored blocks that start in data. Binary packets
-// have none.
-func armorBlocks(data []byte) int {
-	if len(data) > 0 && data[0]&0x80 != 0 {
-		return 0
+// armoredWithin applies the limit on an armored block to every block of a
+// signature part. A later block that cannot be decoded is left to
+// [pgp.VerifyDetached] to refuse.
+func (o *opener) armoredWithin(data []byte) error {
+	if _, err := o.dearmor(data); err != nil {
+		return err
 	}
-	n := 0
-	for line := range bytes.SplitSeq(data, []byte("\n")) {
-		if bytes.HasPrefix(bytes.TrimSpace(line), []byte("-----BEGIN PGP ")) {
-			n++
+	header := []byte("\n-----BEGIN " + packet.ArmorSignature + "-----")
+	for at := bytes.Index(data, header); at >= 0; at = bytes.Index(data, header) {
+		data = data[at+1:]
+		if a, err := packet.DecodeArmor(data, nil); err == nil && int64(len(a.Data)) > o.cfg.limits.armored() {
+			return errArmored
 		}
 	}
-	return n
+	return nil
 }
 
 func modified(r *pgp.Result) bool {

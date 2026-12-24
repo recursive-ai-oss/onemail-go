@@ -6,13 +6,14 @@ import (
 	"strings"
 	"testing"
 
+	pgp "recursiveai.org/go/onecrypto/openpgp"
 	"recursiveai.org/go/onecrypto/openpgp/packet"
 	"recursiveai.org/go/onemail/crypto/openpgp"
 )
 
 // RFC 3156 section 5: the second part of a signed message holds the signature.
-// Anything else in it would pass for something that was checked.
-func TestSignaturePartHoldsOneSignature(t *testing.T) {
+// Another kind of block in it would pass for something that was checked.
+func TestSignaturePartHoldsOnlySignatures(t *testing.T) {
 	p := cast(t)
 	signed := text(t, sign(t, p.alice, parse(t, plain("alice@example.org", "x\r\n"))))
 	start := strings.Index(signed, "-----BEGIN PGP SIGNATURE-----")
@@ -43,12 +44,13 @@ func TestSignaturePartHoldsOneSignature(t *testing.T) {
 		part  string
 		holds bool
 	}{
-		"as signed":          {block, true},
-		"text around it":     {"a note\r\n" + block + "\r\nanother", true},
-		"a key after it":     {block + "\r\n" + key, false},
-		"a key before it":    {key + "\r\n" + block, false},
-		"two blocks":         {block + "\r\n" + block, false},
-		"an indented second": {block + "\r\n  " + block, false},
+		"as signed":       {block, true},
+		"text around it":  {"a note\r\n" + block + "\r\nanother", true},
+		"a key after it":  {block + "\r\n" + key, false},
+		"a key before it": {key + "\r\n" + block, false},
+		"two blocks":      {block + "\r\n" + block, true},
+		// RFC 9580 section 6.2: a header line starts its line, so this is text.
+		"an indented second": {block + "\r\n  " + block, true},
 		"message armor":      {strings.TrimSpace(message.String()), false},
 		"key packets inside": {armorSignature(t, append(dearmor(t, block), dearmor(t, string(public))...)), false},
 	} {
@@ -86,4 +88,58 @@ func armorSignature(t testing.TB, data []byte) string {
 		t.Fatal(err)
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// Several signatures mean the same in one armored block or in several (RFC 9580
+// section 10.4), and one that fails is never hidden by one that holds.
+func TestSignatureBlocks(t *testing.T) {
+	p := cast(t)
+	signed := func(by *pgp.Certificate, body string) (string, string) {
+		s := text(t, sign(t, by, parse(t, plain("alice@example.org", body))))
+		const last = "-----END PGP SIGNATURE-----"
+		return s, s[strings.Index(s, "-----BEGIN PGP SIGNATURE-----") : strings.Index(s, last)+len(last)]
+	}
+	message, good := signed(p.alice, "x\r\n")
+	_, other := signed(p.mallory, "x\r\n")
+	_, bad := signed(p.mallory, "other\r\n")
+	both := func(a, b string) []string {
+		return []string{a + "\r\n" + b, armorSignature(t, append(dearmor(t, a), dearmor(t, b)...))}
+	}
+	open := func(part string, opts ...openpgp.OpenOption) *openpgp.Result {
+		return p.open(t, parse(t, strings.Replace(message, good, part, 1)), opts...)
+	}
+
+	for _, part := range both(good, other) {
+		if r := open(part); r.Verify() != nil || !r.Authenticated() || len(r.Signers) != 2 {
+			t.Errorf("two good: %v, %d signers", r.Verify(), len(r.Signers))
+		}
+	}
+	for _, part := range append(both(good, bad), both(bad, good)...) {
+		r := open(part)
+		if !errors.Is(r.Verify(), openpgp.ErrSignature) || r.Authenticated() || len(r.Signers) != 2 {
+			t.Errorf("one bad: %v, %d signers", r.Verify(), len(r.Signers))
+		}
+		s := openpgp.StatusHTML(r)
+		if !strings.Contains(s, "Not verified: signature invalid.") || !strings.Contains(s, "does not hold") ||
+			strings.Contains(s, "not supplied") || strings.Contains(s, `"ok"`) {
+			t.Error(s)
+		}
+	}
+	for name, second := range map[string]string{
+		"cut off": other[:len(other)-60],
+		"empty":   "-----BEGIN PGP SIGNATURE-----\r\n\r\n-----END PGP SIGNATURE-----",
+	} {
+		r := open(good + "\r\n" + second)
+		if !errors.Is(r.Verify(), openpgp.ErrNotOpened) || r.Authenticated() || r.Layers[0].Status != openpgp.StatusMalformed {
+			t.Errorf("%s: %v, %s", name, r.Verify(), r.Layers[0].Status)
+		}
+	}
+	// The limit is for each block, the later ones too.
+	limits := openpgp.WithLimits(openpgp.Limits{MaxArmoredBytes: int64(len(dearmor(t, good))) + 8})
+	if r := open(both(good, other)[0], limits); r.Verify() != nil {
+		t.Errorf("within the limit: %v", r.Verify())
+	}
+	if r := open(good+"\r\n"+both(good, other)[1], limits); r.Layers[0].Status != openpgp.StatusLimitExceeded {
+		t.Errorf("over the limit: %s", r.Layers[0].Status)
+	}
 }
