@@ -47,6 +47,17 @@ func NewEncoder(w io.Writer, e TransferEncoding, opts ...WriterOption) io.WriteC
 	return &encoder{w: w, encoding: e, eol: cfg.eol, binary: cfg.binary}
 }
 
+// appendEncoded appends p, encoded as encoderFor would write it, to dst.
+func appendEncoded(dst, p []byte, t TransferEncoding, eol string) []byte {
+	// With no writer the output stays in e.out, and e itself on the stack.
+	e := encoder{encoding: t, eol: eol, keepCR: eol == "\n", out: dst}
+	if !e.encode(p) {
+		return append(dst, p...)
+	}
+	e.finish()
+	return e.out
+}
+
 type encoder struct {
 	w        io.Writer
 	encoding TransferEncoding
@@ -80,6 +91,22 @@ func (e *encoder) Write(p []byte) (int, error) {
 		borrowed = outputs.Get().(*[]byte)
 		e.out = (*borrowed)[:0]
 	}
+	if !e.encode(p) {
+		var m int
+		m, e.err = e.w.Write(p)
+		return m, e.err
+	}
+	e.flush()
+	if borrowed != nil {
+		*borrowed, e.out = e.out, nil
+		outputs.Put(borrowed)
+	}
+	return n, e.err
+}
+
+// encode adds p to the output, reporting false for an encoding that leaves
+// bytes as they are.
+func (e *encoder) encode(p []byte) bool {
 	switch e.encoding {
 	case EncodingBase64:
 		e.base64(p)
@@ -102,16 +129,9 @@ func (e *encoder) Write(p []byte) (int, error) {
 	case EncodingUUEncode:
 		e.uuencode(p)
 	default:
-		var m int
-		m, e.err = e.w.Write(p)
-		return m, e.err
+		return false
 	}
-	e.flush()
-	if borrowed != nil {
-		*borrowed, e.out = e.out, nil
-		outputs.Put(borrowed)
-	}
-	return n, e.err
+	return true
 }
 
 // outputs holds buffers for what is gathered before it is written: by the
@@ -122,6 +142,9 @@ var outputs = sync.Pool{New: func() any {
 }}
 
 func (e *encoder) flush() {
+	if e.w == nil {
+		return
+	}
 	if e.err == nil && len(e.out) > 0 {
 		_, e.err = e.w.Write(e.out)
 	}
@@ -134,6 +157,13 @@ func (e *encoder) Close() error {
 		return e.err
 	}
 	e.ended = true
+	e.finish()
+	e.flush()
+	return e.err
+}
+
+// finish adds what the end of the content adds.
+func (e *encoder) finish() {
 	switch e.encoding {
 	case EncodingBase64:
 		if e.n > 0 {
@@ -159,8 +189,6 @@ func (e *encoder) Close() error {
 		e.out = append(e.out, e.lineEnding()...)
 		e.out = append(e.out, "end"...)
 	}
-	e.flush()
-	return e.err
 }
 
 func (e *encoder) lineEnding() string {

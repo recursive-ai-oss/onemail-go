@@ -183,32 +183,46 @@ func encodeWords(s string, c charset.Encoding, first, longest int) string {
 	if !need(s) && len(s) <= longest {
 		return s
 	}
-	tokens := strings.Split(s, " ")
-	var out []byte
-	for i := 0; i < len(tokens); {
-		if i > 0 {
+	// next is where the token that starts at i ends. Tokens are what single
+	// spaces separate, so some are empty.
+	next := func(i int) int {
+		if n := strings.IndexByte(s[i:], ' '); n >= 0 {
+			return i + n
+		}
+		return len(s)
+	}
+	// Most values fit here, so only the result is allocated.
+	var buf [384]byte
+	out := buf[:0]
+	for start := 0; start <= len(s); {
+		if start > 0 {
 			out = append(out, ' ')
 		}
-		if !need(tokens[i]) {
-			out = append(out, tokens[i]...)
-			i++
+		end := next(start)
+		if !need(s[start:end]) {
+			out = append(out, s[start:end]...)
+			start = end + 1
 			continue
 		}
 		// A decoder drops the space between two words, so a stretch of
-		// tokens that need encoding goes into one run, spaces and all.
-		j := i + 1
-		for j < len(tokens) && (need(tokens[j]) || tokens[j] == "") {
-			j++
-		}
-		for j > i+1 && tokens[j-1] == "" {
-			j--
+		// tokens that need encoding goes into one run, spaces and all. The
+		// run ends at the last of them, not at the spaces that follow.
+		for k := end; k < len(s); {
+			e := next(k + 1)
+			if t := s[k+1 : e]; t != "" {
+				if !need(t) {
+					break
+				}
+				end = e
+			}
+			k = e
 		}
 		room := 75
-		if i == 0 {
+		if start == 0 {
 			room = first
 		}
-		out = appendWords(out, strings.Join(tokens[i:j], " "), c, room)
-		i = j
+		out = appendWords(out, s[start:end], c, room)
+		start = end + 1
 	}
 	return string(out)
 }
@@ -235,7 +249,14 @@ func appendWords(out []byte, s string, c charset.Encoding, first int) []byte {
 		}
 		return q
 	}
-	all := encode(s)
+	// UTF-8 is the string's own bytes, which for a short one stay on the stack.
+	var scratch [128]byte
+	var all []byte
+	if c == charset.UTF8 {
+		all = append(scratch[:0], s...)
+	} else {
+		all = encode(s)
+	}
 	useQ := qLength(all) <= (len(all)+2)/3*4
 	for room := first - overhead; len(s) > 0; room = 75 - overhead {
 		n := 0

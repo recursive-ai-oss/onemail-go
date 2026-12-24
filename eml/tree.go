@@ -692,11 +692,8 @@ func (g *gatherer) encode(c *encodedContent, t textContent) error {
 		}
 	}
 	g.borrow()
-	enc := encoderFor(&g.held, c.encoding, c.eol)
-	if _, err := enc.Write(t); err != nil {
-		return err
-	}
-	return enc.Close()
+	g.held = appendEncoded(g.held, t, c.encoding, c.eol)
+	return nil
 }
 
 // appender gathers what is written to it.
