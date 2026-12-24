@@ -264,7 +264,8 @@ func Detect(r io.ReaderAt, size int64) bool {
 	return false
 }
 
-// Close closes the file if Open opened it.
+// Close closes the file if Open opened it. An attachment read afterwards
+// gives an error matching [io/fs.ErrClosed], as does listing more items.
 func (a *Archive) Close() error {
 	if a.file != nil {
 		return a.file.Close()

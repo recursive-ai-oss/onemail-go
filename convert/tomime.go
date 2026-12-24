@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"slices"
 	"strconv"
 	"strings"
@@ -518,9 +520,15 @@ func (ex *exporter) attachment(a *mapi.Attachment, path string, depth int) (*exp
 			}
 			ex.r.property(mapi.PidTagAttachDataBinary, path, item.LossApproximated, CodeAttachmentIncomplete, "part of the data is not there")
 		}
-		if ex.c.wholeAttachments && !whole(data) {
-			drop(CodeAttachmentWithoutData, "the attachment's data cannot be read whole")
-			return nil, nil
+		if ex.c.wholeAttachments {
+			ok, err := whole(data)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				drop(CodeAttachmentWithoutData, "the attachment's data cannot be read whole")
+				return nil, nil
+			}
 		}
 		used.add(mapi.PidTagAttachDataBinary)
 		kind := "application/octet-stream"
@@ -687,17 +695,20 @@ func withProperty(m *mapi.Message, p mapi.Property) (*mapi.Message, error) {
 	return out, nil
 }
 
-// whole reports whether all of c can be read.
-func whole(c item.Content) bool {
+// whole reports whether all of c can be read. The error is for a file that was
+// closed, which says nothing about the content.
+func whole(c item.Content) (bool, error) {
 	size, err := c.Size()
-	if err != nil {
-		return false
+	var n int64
+	if err == nil {
+		var r io.ReadCloser
+		if r, err = c.Open(); err == nil {
+			defer r.Close()
+			n, err = io.Copy(io.Discard, r)
+		}
 	}
-	r, err := c.Open()
-	if err != nil {
-		return false
+	if errors.Is(err, fs.ErrClosed) {
+		return false, err
 	}
-	defer r.Close()
-	n, err := io.Copy(io.Discard, r)
-	return err == nil && n >= size && !item.Incomplete(c)
+	return err == nil && n >= size && !item.Incomplete(c), nil
 }

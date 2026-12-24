@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
+	"io/fs"
 	"slices"
 	"strings"
 	"time"
@@ -174,7 +175,12 @@ func (a *Archive) newAttachment(it *Item, el *Element) (at item.Attachment, lost
 	if a.cfg.recovery {
 		// Once for each entry, however many records name it.
 		if _, done := a.checked.LoadOrStore(e.Name, true); !done {
-			if err := a.drainAttachment(e); err != nil {
+			err := a.drainAttachment(e)
+			// A file that cannot be read, closed for one, is not a damaged entry.
+			if failed := a.src.failure(); failed != nil {
+				return at, false, failed
+			}
+			if err != nil {
 				a.entryFailed(e.Name, err)
 				a.damage.add(Damage{Kind: DamagedEntry, Offset: e.Offset, Length: e.CompressedSize, Entry: e.Name})
 			}
@@ -188,12 +194,14 @@ func (a *Archive) newAttachment(it *Item, el *Element) (at item.Attachment, lost
 func (a *Archive) drainAttachment(e *zip.Entry) error {
 	r, err := e.Open()
 	if err != nil {
-		a.short.Store(e.Name, int64(0))
+		if a.src.failure() == nil {
+			a.short.Store(e.Name, int64(0))
+		}
 		return err
 	}
 	defer r.Close()
 	n, err := io.Copy(io.Discard, r)
-	if err != nil && n < e.Size {
+	if err != nil && n < e.Size && a.src.failure() == nil {
 		a.short.Store(e.Name, n)
 	}
 	return err
@@ -259,7 +267,8 @@ type contentReader struct {
 func (r *contentReader) Read(p []byte) (int, error) {
 	n, err := r.r.Read(p)
 	r.n += int64(n)
-	if err != nil && err != io.EOF {
+	// A reader or a file that the caller closed says nothing about the entry.
+	if err != nil && err != io.EOF && !errors.Is(err, fs.ErrClosed) {
 		r.c.lacks(r.n)
 		err = r.c.failed(err)
 		// With recovery, what decoded is the content.
@@ -270,6 +279,8 @@ func (r *contentReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// Close may be called while a Read is running. A Read after it returns an
+// error matching [fs.ErrClosed].
 func (r *contentReader) Close() error { return r.r.Close() }
 
 func (it *Item) defect(code item.Code) {

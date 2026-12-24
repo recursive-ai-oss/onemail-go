@@ -200,7 +200,11 @@ func (f *File) Defects() []item.Defect {
 // keep. It is complete once Defects has been called.
 func (f *File) DroppedDefects() int { return f.decoder.dropped + f.decoder.overflow }
 
-// Close releases a file opened by [Open]. What was not read by then cannot be.
+// Close releases a file opened by [Open]. Of a file over 4 MiB, what was not
+// read by then cannot be: reading content and listing attachments return an
+// error matching fs.ErrClosed, and accessors that cannot return an error,
+// such as the subject, report the value as absent. A smaller file is held in
+// memory and stays readable.
 func (f *File) Close() error {
 	if f.closer == nil {
 		return nil

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"html"
 	"io"
+	"io/fs"
 	"slices"
 	"strings"
 	"time"
@@ -669,9 +670,9 @@ func (c *composer) carry(a item.Attachment, inline bool, depth int) (*eml.Entity
 		c.defect(DefectAttachmentSkipped)
 		return nil, nil
 	case a.Content != nil && mediaType == "message/rfc822":
-		data, ok := c.take(a.Content)
+		data, ok, terr := c.take(a.Content)
 		if !ok {
-			return nil, nil
+			return nil, terr
 		}
 		m, perr := eml.Parse(data)
 		if perr != nil {
@@ -681,6 +682,9 @@ func (c *composer) carry(a item.Attachment, inline bool, depth int) (*eml.Entity
 		part, err = eml.NewMessagePart(m)
 	case a.Content != nil:
 		size, serr := a.Content.Size()
+		if errors.Is(serr, fs.ErrClosed) {
+			return nil, serr
+		}
 		if serr != nil || size > c.limits.MaxCarriedBytes-c.carried {
 			c.defect(DefectAttachmentSkipped)
 			return nil, nil
@@ -688,8 +692,8 @@ func (c *composer) carry(a item.Attachment, inline bool, depth int) (*eml.Entity
 		// It is read through now, so that one that cannot be read whole is
 		// left out here rather than failing, or being cut, when the message is
 		// written. It is not held: the message reads it again.
-		if !c.verify(a.Content, size) {
-			return nil, nil
+		if ok, verr := c.verify(a.Content, size); !ok {
+			return nil, verr
 		}
 		// A raw name is one quoted string, which may not fit a line; RFC 2231
 		// continuations then carry all of it.
@@ -697,6 +701,9 @@ func (c *composer) carry(a item.Attachment, inline bool, depth int) (*eml.Entity
 		return leafPart(a, inline, raw)
 	case a.Embedded != nil && depth < maxRebuilt:
 		it, eerr := a.Embedded()
+		if errors.Is(eerr, fs.ErrClosed) {
+			return nil, eerr
+		}
 		if eerr != nil {
 			c.defect(DefectAttachmentSkipped)
 			return nil, nil
@@ -721,7 +728,9 @@ func (c *composer) carry(a item.Attachment, inline bool, depth int) (*eml.Entity
 }
 
 // take reads content that still fits in what may be carried.
-func (c *composer) take(content item.Content) ([]byte, bool) {
+// The error is for content of a file that was closed: the new message would
+// silently depend on when that happened, so it is not made.
+func (c *composer) take(content item.Content) ([]byte, bool, error) {
 	left := c.limits.MaxCarriedBytes - c.carried
 	r, err := content.Open()
 	if err == nil {
@@ -730,16 +739,19 @@ func (c *composer) take(content item.Content) ([]byte, bool) {
 		data, err = io.ReadAll(io.LimitReader(r, min(left, 1<<62)+1))
 		if err == nil && int64(len(data)) <= left {
 			c.carried += int64(len(data))
-			return data, true
+			return data, true, nil
 		}
 	}
+	if errors.Is(err, fs.ErrClosed) {
+		return nil, false, err
+	}
 	c.defect(DefectAttachmentSkipped)
-	return nil, false
+	return nil, false, nil
 }
 
 // verify reads through content that still fits in what may be carried, and
-// reports whether all size bytes of it are there.
-func (c *composer) verify(content item.Content, size int64) bool {
+// reports whether all size bytes of it are there. The error is as for take.
+func (c *composer) verify(content item.Content, size int64) (bool, error) {
 	left := c.limits.MaxCarriedBytes - c.carried
 	r, err := content.Open()
 	if err == nil {
@@ -748,11 +760,14 @@ func (c *composer) verify(content item.Content, size int64) bool {
 		n, err = io.Copy(io.Discard, io.LimitReader(r, min(left, 1<<62)+1))
 		if err == nil && n >= size && n <= left {
 			c.carried += n
-			return true
+			return true, nil
 		}
 	}
+	if errors.Is(err, fs.ErrClosed) {
+		return false, err
+	}
 	c.defect(DefectAttachmentSkipped)
-	return false
+	return false, nil
 }
 
 // leafPart takes the part a draft makes for an attachment, so that names and
@@ -1003,9 +1018,9 @@ func (c *composer) rebuild(it item.Item, depth int) (*eml.Message, error) {
 		if body == nil {
 			continue
 		}
-		data, ok := c.take(body.Content)
+		data, ok, err := c.take(body.Content)
 		if !ok {
-			return nil, nil
+			return nil, err
 		}
 		s := strings.ToValidUTF8(string(data), "\uFFFD")
 		if body.Decode != nil {
